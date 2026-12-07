@@ -1,6 +1,8 @@
 use v5.40;
 use Data::Dump;
 use experimental 'class';
+use utf8;
+$|++;
 
 package Xeno v0.0.1 {
 
@@ -9,6 +11,9 @@ package Xeno v0.0.1 {
     class Xeno::File { }
 
     class Xeno::Language {
+        method check_main($source) {...}
+        method load()              {...}
+        method xeno ()             {...}
     }
 
     class Xeno::Lanuage::ascendc : isa(Xeno::Language) { }
@@ -44,18 +49,605 @@ package Xeno v0.0.1 {
     class Xeno::Lanuage::swift : isa(Xeno::Language) { }
 
     class Xeno::Lanuage::zig : isa(Xeno::Language) { }
+    #
+    class Xeno::UX {
+        field $is_windows = ( $^O eq 'MSWin32' );
+        field $orig_mode_in;
+        field $orig_mode_out;
+        field $orig_cp;
+        field $h_in;
+        field $h_out;
+        field $termios;
+        field $orig_lflag;
+        field $raw_active    = false;
+        field $in_alt_screen = false;
 
-    class Xeno::Option {
-        field $prompt : param;
-        field $default : param = undef;
-        method prompt() { }
+        # Accessibility
+        field $no_color       : reader : param = ( exists $ENV{NO_COLOR} && length( $ENV{NO_COLOR} ) > 0 ) || ( ( $ENV{TERM} // '' ) eq 'dumb' );
+        field $ascii_mode     : reader : param = ( $ENV{LANG} // '' ) !~ /utf-?8/i && ( $ENV{LC_ALL} // '' ) !~ /utf-?8/i && !$is_windows;
+        field $spinner_frames : reader : param
+            = $ascii_mode ? [ '[ - ]', '[ \\ ]', '[ | ]', '[ / ]' ] : [ '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏' ];
+
+        # Task Monitor State
+        field $tasks                 = [];
+        field $task_logs             = [];
+        field $task_max_logs : param = 4;
+        field $task_spinner_idx      = 0;
+        field $task_rendered_lines   = 0;
+        #
+        ADJUST {    # Windows UTF-8 code page setup (this persists for the entire process so...!)
+            return unless $is_windows;
+            state $done = 0;
+            return if $done;
+            $done = 1;
+            require Win32::API;
+            my $GetConsoleOutputCP = Win32::API->new( 'kernel32', 'UINT GetConsoleOutputCP()' );
+            my $SetConsoleOutputCP = Win32::API->new( 'kernel32', 'BOOL SetConsoleOutputCP(UINT wCodePageID)' );
+            my $SetConsoleCP       = Win32::API->new( 'kernel32', 'BOOL SetConsoleCP(UINT wCodePageID)' );
+            $orig_cp = $GetConsoleOutputCP->Call();
+            $SetConsoleOutputCP->Call(65001);
+            $SetConsoleCP->Call(65001);
+        }
+        method bold($s)    { $no_color ? $s : "\e[1m$s\e[0m" }
+        method dim($s)     { $no_color ? $s : "\e[2m$s\e[0m" }
+        method rev($s)     {"\e[7m$s\e[0m"}
+        method red($s)     { $no_color ? $s : "\e[31m$s\e[0m" }
+        method green($s)   { $no_color ? $s : "\e[32m$s\e[0m" }
+        method yellow($s)  { $no_color ? $s : "\e[33m$s\e[0m" }
+        method magenta($s) { $no_color ? $s : "\e[35m$s\e[0m" }
+        method cyan($s)    { $no_color ? $s : "\e[36m$s\e[0m" }
+        method gray($s)    { $no_color ? $s : "\e[90m$s\e[0m" }
+        #
+        method is_interactive() { ( -t STDIN && -t STDOUT && !$self->is_ci() ) }
+        method is_ci()          { ( exists $ENV{CI} || exists $ENV{CONTINUOUS_INTEGRATION} ) }
+
+        method get_size() {
+            my ( $rows, $cols ) = !$is_windows && qx[stty size 2>/dev/null] =~ /^(\d+)\s+(\d+)$/ ? ( $1, $2 ) : ( 24, 80 );
+            $rows = $ENV{LINES}   if defined $ENV{LINES}   && $ENV{LINES}   =~ /^\d+$/;
+            $cols = $ENV{COLUMNS} if defined $ENV{COLUMNS} && $ENV{COLUMNS} =~ /^\d+$/;
+            return ( $rows, $cols );
+        }
+        method show_cursor() { print "\e[?25h" if $self->is_interactive; }
+        method hide_cursor() { print "\e[?25l" if $self->is_interactive; }
+
+        method enter_alt_screen() {
+            return if $in_alt_screen || !$self->is_interactive;
+            print "\e[?1049h\e[H";
+            $in_alt_screen = 1;
+        }
+
+        method leave_alt_screen() {
+            return if !$in_alt_screen;
+            print "\e[?1049l";
+            $in_alt_screen = 0;
+        }
+
+        method enable_raw() {
+            return if $raw_active || !$self->is_interactive;
+            if ($is_windows) {
+                require Win32::API;
+                my $GetStdHandle   = Win32::API->new( 'kernel32', 'HANDLE GetStdHandle(DWORD nStdHandle)' );
+                my $GetConsoleMode = Win32::API->new( 'kernel32', 'BOOL GetConsoleMode(HANDLE hConsoleHandle, LPDWORD lpMode)' );
+                my $SetConsoleMode = Win32::API->new( 'kernel32', 'BOOL SetConsoleMode(HANDLE hConsoleHandle, DWORD dwMode)' );
+                $h_in  = $GetStdHandle->Call(-10);
+                $h_out = $GetStdHandle->Call(-11);
+                my $buf_in  = pack 'L', 0;
+                my $buf_out = pack 'L', 0;
+                $GetConsoleMode->Call( $h_in,  $buf_in );
+                $GetConsoleMode->Call( $h_out, $buf_out );
+                $orig_mode_in  = unpack 'L', $buf_in;
+                $orig_mode_out = unpack 'L', $buf_out;
+                my $raw_in  = ( $orig_mode_in & ~( 0x0002 | 0x0004 ) ) | 0x0200;
+                my $raw_out = $orig_mode_out | 0x0004;
+                $SetConsoleMode->Call( $h_in,  $raw_in );
+                $SetConsoleMode->Call( $h_out, $raw_out );
+            }
+            else {
+                require POSIX;
+                $termios = POSIX::Termios->new;
+                $termios->getattr( fileno STDIN );
+                $orig_lflag = $termios->getlflag;
+                $termios->setlflag( $orig_lflag & ~( POSIX::ECHO() | POSIX::ICANON() ) );
+                $termios->setattr( fileno STDIN, POSIX::TCSANOW() );
+            }
+            $self->hide_cursor();
+            $raw_active = 1;
+        }
+
+        method restore() {
+            $self->leave_alt_screen();
+            $self->show_cursor();
+            if ($is_windows) {
+                require Win32::API;
+                if ( defined $orig_mode_in ) {
+                    my $SetConsoleMode = Win32::API->new( 'kernel32', 'BOOL SetConsoleMode(HANDLE hConsoleHandle, DWORD dwMode)' );
+                    $SetConsoleMode->Call( $h_in,  $orig_mode_in );
+                    $SetConsoleMode->Call( $h_out, $orig_mode_out );
+                }
+            }
+            elsif ( defined $termios && $raw_active ) {
+                $termios->setlflag($orig_lflag);
+                $termios->setattr( fileno(STDIN), POSIX::TCSANOW() );
+            }
+            $raw_active = 0;
+        }
+
+        method cleanup_process() {
+            $self->restore();
+            if ( $is_windows && defined $orig_cp ) {
+                require Win32::API;
+                my $SetConsoleOutputCP = Win32::API->new( 'kernel32', 'BOOL SetConsoleOutputCP(UINT wCodePageID)' );
+                my $SetConsoleCP       = Win32::API->new( 'kernel32', 'BOOL SetConsoleCP(UINT wCodePageID)' );
+                $SetConsoleOutputCP->Call($orig_cp);
+                $SetConsoleCP->Call($orig_cp);
+            }
+        }
+
+        method read_key( $timeout = undef ) {
+            my $rin = '';
+            vec( $rin, fileno STDIN, 1 ) = 1;
+            if ( defined $timeout ) {
+                my $found = select( my $rout = $rin, undef, undef, $timeout );
+                return undef unless $found;
+            }
+            sysread STDIN, my ($char), 1;
+            return undef unless defined $char && length($char);
+            if ( $char eq "\e" ) {
+                my $rin2 = '';
+                vec( $rin2, fileno STDIN, 1 ) = 1;
+                if ( select( my $rout2 = $rin2, undef, undef, 0.04 ) ) {
+                    sysread STDIN, my ($c2), 1;
+                    if ( $c2 eq '[' ) {
+                        sysread STDIN, my ($c3), 1;
+                        return 'UP'    if $c3 eq 'A';
+                        return 'DOWN'  if $c3 eq 'B';
+                        return 'RIGHT' if $c3 eq 'C';
+                        return 'LEFT'  if $c3 eq 'D';
+                    }
+                }
+                return 'ESC';
+            }
+            return 'ENTER'     if $char eq "\n"   || $char eq "\r";
+            return 'BACKSPACE' if $char eq "\x7f" || $char eq "\x08";
+            return 'TAB'       if $char eq "\t";
+            return 'SPACE'     if $char eq ' ';
+            return 'CTRL_C'    if $char eq "\x03";
+            my $byte  = ord $char;
+            my $extra = 0;
+            if    ( ( $byte & 0xE0 ) == 0xC0 ) { $extra = 1; }
+            elsif ( ( $byte & 0xF0 ) == 0xE0 ) { $extra = 2; }
+            elsif ( ( $byte & 0xF8 ) == 0xF0 ) { $extra = 3; }
+
+            if ( $extra > 0 ) {
+                sysread STDIN, my ($tail), $extra;
+                my $seq = $char . $tail;
+                utf8::decode($seq);
+                return $seq;
+            }
+            return $char;
+        }
+
+        method sym($name) {
+            state $palette = {
+                branch_item => $ascii_mode ? '|-- ' : '├── ',
+                branch_last => $ascii_mode ? '\-- ' : '└── ',
+                branch_vert => $ascii_mode ? '|   ' : '│   ',
+                branch_none => '    ',
+                node_open   => $ascii_mode ? '[-] '  : '▾ ',
+                node_close  => $ascii_mode ? '[+] '  : '▸ ',
+                node_leaf   => $ascii_mode ? ' *  '  : ' • ',
+                pass_icon   => $ascii_mode ? '[OK]'  : '✔',
+                fail_icon   => $ascii_mode ? '[ERR]' : '✖',
+                wait_icon   => $ascii_mode ? '[-]'   : '•',
+                rule_char   => $ascii_mode ? '-'     : '─',
+                scroll_up   => $ascii_mode ? '^'     : '▲',
+                scroll_down => $ascii_mode ? 'v'     : '▼'
+            };
+            return $palette->{$name} // '?';
+        }
+
+        method ask_bool( $prompt, $default = true ) {
+            return $default unless $self->is_interactive();
+            $self->enable_raw();
+            $self->hide_cursor();
+            my $hint = $default ? '[Y/n]' : '[y/N]';
+            printf '%s %s ', $prompt, $self->gray($hint);
+            while (1) {
+                my $k = $self->read_key();
+                exit 1 if $k eq 'CTRL_C';
+                if ( $k eq 'ENTER' ) {
+                    print $default ? "yes\n" : "no\n";
+                    return $default;
+                }
+                elsif ( lc $k eq 'y' ) {
+                    print "yes\n";
+                    return true;
+                }
+                elsif ( lc $k eq 'n' ) {
+                    print "no\n";
+                    return false;
+                }
+            }
+        }
+
+        method ask_string( $prompt, $default = '' ) {
+            return $default unless $self->is_interactive();
+            $self->enable_raw();
+            $self->show_cursor();
+            my $buffer     = '';
+            my $cursor_pos = 0;
+            my $render     = sub {
+                print "\r\e[2K" . $self->bold($prompt) . ': ';
+                if ( length($buffer) == 0 && length($default) > 0 ) {
+                    print $self->gray($default) . "\e[" . length($default) . 'D';
+                }
+                else {
+                    print $buffer;
+                    my $shift = length($buffer) - $cursor_pos;
+                    print "\e[${shift}D" if $shift > 0;
+                }
+            };
+            $render->();
+            while (1) {
+                my $k = $self->read_key();
+                exit 1 if $k eq 'CTRL_C';
+                if ( $k eq 'ENTER' ) {
+                    $self->hide_cursor();
+                    my $res = length($buffer) ? $buffer : $default;
+                    print "\r\e[2K" . $self->bold($prompt) . ': ' . $self->green($res) . "\n";
+                    return $res;
+                }
+                elsif ( $k eq 'LEFT' ) {
+                    $cursor_pos-- if $cursor_pos > 0;
+                }
+                elsif ( $k eq 'RIGHT' ) {
+                    $cursor_pos++ if $cursor_pos < length($buffer);
+                }
+                elsif ( $k eq 'BACKSPACE' ) {
+                    if ( $cursor_pos > 0 ) {
+                        substr $buffer, $cursor_pos - 1, 1, '';
+                        $cursor_pos--;
+                    }
+                }
+                elsif ( length($k) == 1 && ord($k) >= 32 ) {
+                    substr $buffer, $cursor_pos, 0, $k;
+                    $cursor_pos++;
+                }
+                $render->();
+            }
+        }
+
+        method select( $title, @options ) {
+            return $options[0] unless $self->is_interactive();
+            $self->enable_raw();
+            $self->hide_cursor();
+            my $selected = 0;
+            my $lines    = scalar @options;
+            print $self->bold($title) . "\n" . ( "\n" x $lines );
+            while (1) {
+                print "\e[${lines}A";
+                for my $i ( 0 .. $#options ) {
+                    print "\r\e[2K";
+                    my $opt_str = sprintf '  %-30s', $options[$i];
+                    say $i == $selected ? $self->cyan('>') . ' ' . $self->rev($opt_str) : '  ' . $self->gray( $options[$i] );
+                }
+                my $k = $self->read_key();
+                exit 1 if $k eq 'CTRL_C';
+                if ( $k eq 'UP' ) {
+                    $selected = ( $selected - 1 ) % @options;
+                }
+                elsif ( $k eq 'DOWN' ) {
+                    $selected = ( $selected + 1 ) % @options;
+                }
+                elsif ( $k eq 'ENTER' ) {
+                    return $options[$selected];
+                }
+            }
+        }
+
+        method toggle_tree( $title, $items ) {
+            return { map { $_->{id} => $_->{val} } @$items } unless $self->is_interactive();
+            $self->enable_raw();
+            $self->hide_cursor();
+            my $selected = 0;
+            my $lines    = scalar(@$items);
+            print $self->bold($title) . ' ' . $self->gray('(SPACE toggles, ENTER confirms)') . "\n\n" x $lines;
+            my $is_active_by_id;
+            my $is_active = sub ($item) {
+                return 0 if $item->{depends_on} && !$is_active_by_id->( $item->{depends_on} );
+                return $item->{val};
+            };
+            $is_active_by_id = sub ($id) {
+                for my $it (@$items) {
+                    return ( $it->{val} && $is_active->($it) ) if $it->{id} eq $id;
+                }
+                return 0;
+            };
+            while (1) {
+                print "\e[${lines}A";
+                for my $i ( 0 .. $#{$items} ) {
+                    my $it       = $items->[$i];
+                    my $disabled = ( $it->{depends_on} && !$is_active_by_id->( $it->{depends_on} ) );
+                    my $indent   = $it->{depends_on} ? '      '            : '  ';
+                    my $box      = $it->{val}        ? $self->green('[x]') : '[ ]';
+                    print "\r\e[2K" . ( $i == $selected ? $self->cyan('>') : ' ' );
+                    if ($disabled) {
+                        say "$indent" . $self->gray("[-] $it->{label} (requires $it->{depends_on})");
+                    }
+                    else {
+                        my $lbl = $i == $selected ? $self->bold( $it->{label} ) : $it->{label};
+                        say "$indent$box $lbl";
+                    }
+                }
+                my $k = $self->read_key();
+                exit 1 if $k eq 'CTRL_C';
+                if ( $k eq 'UP' ) {
+                    $selected = ( $selected - 1 ) % @$items;
+                }
+                elsif ( $k eq 'DOWN' ) {
+                    $selected = ( $selected + 1 ) % @$items;
+                }
+                elsif ( $k eq 'SPACE' ) {
+                    my $cur      = $items->[$selected];
+                    my $disabled = ( $cur->{depends_on} && !$is_active_by_id->( $cur->{depends_on} ) );
+                    $cur->{val} = $cur->{val} ? 0 : 1 unless $disabled;
+                }
+                elsif ( $k eq 'ENTER' ) {
+                    return { map { $_->{id} => $is_active->($_) } @$items };
+                }
+            }
+        }
+
+        method _flatten_deps( $node, $prefix = '', $is_last = 1, $is_root = 1 ) {
+            my @list;
+            my $has_children = ( $node->{deps} && @{ $node->{deps} } > 0 );
+            $node->{collapsed} //= 0;
+            my $branch       = '';
+            my $child_prefix = $prefix;
+            if ( !$is_root ) {
+                $branch = $is_last ? $self->sym('branch_last') : $self->sym('branch_item');
+                $child_prefix .= $is_last ? $self->sym('branch_none') : $self->sym('branch_vert');
+            }
+            push @list, { node => $node, prefix => $prefix . $branch, has_children => $has_children };
+            if ( $has_children && !$node->{collapsed} ) {
+                my $children = $node->{deps};
+                for my $i ( 0 .. $#$children ) {
+                    my $last = ( $i == $#$children );
+                    push @list, $self->_flatten_deps( $children->[$i], $child_prefix, $last, 0 );
+                }
+            }
+            return @list;
+        }
+
+        method show_deps( $root, $use_alt = 0 ) {
+            return 1 unless $self->is_interactive();
+            $self->enter_alt_screen() if $use_alt;
+            $self->enable_raw();
+            $self->hide_cursor();
+
+            # Summary Counts
+            my %counts = ( install => 0, upgrade => 0, installed => 0 );
+            my @queue  = ($root);
+            while (@queue) {
+                my $n  = shift @queue;
+                my $st = lc( $n->{status} // 'install' );
+                $counts{$st}++ if exists $counts{$st};
+                push @queue, @{ $n->{deps} // [] };
+            }
+            my $summary = sprintf '%s (%d to install, %d to upgrade, %d cached/system)', $self->bold( "Plan for " . $self->cyan( $root->{name} ) ),
+                $counts{install}, $counts{upgrade}, $counts{installed};
+            my $selected       = 0;
+            my $scroll_offset  = 0;
+            my $rendered_lines = 0;
+            my $show_details   = 1;
+            while (1) {
+                my @flat = $self->_flatten_deps($root);
+                $selected = $#flat if $selected > $#flat;
+                $selected = 0      if $selected < 0;
+                my ( $term_rows, $term_cols ) = $self->get_size();
+                my $fixed_overhead = $show_details                        ? 11                               : 6;
+                my $max_window     = $term_rows > ( $fixed_overhead + 4 ) ? ( $term_rows - $fixed_overhead ) : 6;
+                if ( $selected < $scroll_offset ) {
+                    $scroll_offset = $selected;
+                }
+                elsif ( $selected >= $scroll_offset + $max_window ) {
+                    $scroll_offset = $selected - $max_window + 1;
+                }
+                if ( $#flat < $max_window ) {
+                    $scroll_offset = 0;
+                }
+                elsif ( $scroll_offset + $max_window > scalar(@flat) ) {
+                    $scroll_offset = scalar(@flat) - $max_window;
+                    $scroll_offset = 0 if $scroll_offset < 0;
+                }
+                if ( $rendered_lines > 0 && !$use_alt ) {
+                    print "\e[${rendered_lines}A";
+                }
+                elsif ($use_alt) {
+                    print "\e[H";
+                }
+                my $lines_drawn = 0;
+                #
+                say "\r\e[2K$summary";
+                say "\r\e[2K" . $self->gray( sprintf '  %-30s %-12s %-8s %-16s %s', qw[PACKAGE VERSION TYPE SOURCE STATUS] );
+                say "\r\e[2K" . $self->gray( $self->sym('rule_char') x 80 );
+                $lines_drawn += 3;
+                #
+                my $end_idx = ( $scroll_offset + $max_window - 1 ) < $#flat ? ( $scroll_offset + $max_window - 1 ) : $#flat;
+                for my $i ( $scroll_offset .. $end_idx ) {
+                    my $entry  = $flat[$i];
+                    my $n      = $entry->{node};
+                    my $is_sel = ( $i == $selected );
+                    my $icon
+                        = $entry->{has_children} ? ( $n->{collapsed} ? $self->sym('node_close') : $self->sym('node_open') ) : $self->sym('node_leaf');
+                    my $pkg_col = $entry->{prefix} . $icon . $n->{name};
+                    $pkg_col = substr( $pkg_col, 0, 27 ) . "..." if length($pkg_col) > 30;
+                    my $st = lc( $n->{status} // 'install' );
+                    my $badge
+                        = $st eq 'install' ? $self->green('[INSTALL]') :
+                        $st eq 'upgrade'   ? $self->yellow('[UPGRADE]') :
+                        $st eq 'installed' ? $self->gray('[CACHED]') :
+                        $st eq 'system'    ? $self->magenta('[SYSTEM]') :
+                        '[' . $st . ']';
+                    my $type_str = sprintf '%-8s', $n->{type} // 'local';
+                    $type_str = ( $n->{type} // '' ) eq 'system' ? $self->magenta($type_str) : $self->cyan($type_str);
+                    my $cell = sprintf '  %-30s', $pkg_col;
+                    print "\r\e[2K" . ( $is_sel ? $self->rev($cell) : $cell );
+                    printf " %-12s %s %-16s %s\n", $n->{version} // 'latest', $type_str, $n->{source} // 'default', $badge;
+                    $lines_drawn++;
+                }
+
+                # Scroll indicator
+                my $above      = $scroll_offset;
+                my $below      = $#flat - $end_idx;
+                my $scroll_msg = '';
+                $scroll_msg .= $self->sym('scroll_up') . " $above more above  " if $above > 0;
+                $scroll_msg .= $self->sym('scroll_down') . " $below more below" if $below > 0;
+                say "\r\e[2K" . $self->dim( '  ' . $scroll_msg );
+                $lines_drawn++;
+
+                # Details
+                if ( $show_details && @flat ) {
+                    my $cur        = $flat[$selected]->{node};
+                    my @prereqs    = map { $_->{name} } @{ $cur->{deps} // [] };
+                    my $prereq_str = @prereqs ? join( ', ', @prereqs ) : 'none';
+                    say "\r\e[2K" . $self->gray( $self->sym('rule_char') x 80 );
+                    printf "\r\e[2K  %s (%s)\n", $self->bold( "Details: " . $self->cyan( $cur->{name} ) ),
+                        ( $cur->{license} // 'Proprietary / Unknown' );
+                    printf "\r\e[2K    %s %-18s %s %-20s %s %s\n", $self->gray("Required:"), ( $cur->{req_version} // '*' ), $self->gray('Source:'),
+                        ( $cur->{source} // 'repo' ), $self->gray('Size:'), ( $cur->{size} // 'n/a' );
+                    printf "\r\e[2K    %s %s\n", $self->gray('Prereqs:'), $prereq_str;
+                    $lines_drawn += 4;
+                }
+
+                # Footer
+                say "\r\e[2K" . $self->gray( $self->sym('rule_char') x 80 );
+                say "\r\e[2K " . $self->gray('[↑/↓] Navigate  [SPACE] Toggle  [c/ENTER] Continue  [d] Details  [q] Abort');
+                $lines_drawn += 2;
+
+                # Clear contraction diff (eliminates ghost lines on branch collapse & 'd' toggle)
+                if ( $rendered_lines > $lines_drawn ) {
+                    my $diff = $rendered_lines - $lines_drawn;
+                    say "\r\e[2K" for 1 .. $diff;
+                    print "\e[${diff}A";
+                }
+                $rendered_lines = $lines_drawn;
+                my $k = $self->read_key();
+                exit 1 if $k eq 'CTRL_C';
+                if ( $k eq 'UP' ) {
+                    $selected--;
+                }
+                elsif ( $k eq 'DOWN' ) {
+                    $selected++;
+                }
+                elsif ( $k eq 'SPACE' ) {
+                    my $cur = $flat[$selected];
+                    $cur->{node}{collapsed} = !$cur->{node}{collapsed} if $cur->{has_children};
+                }
+                elsif ( $k eq 'LEFT' ) {
+                    my $cur = $flat[$selected];
+                    $cur->{node}{collapsed} = 1 if $cur->{has_children} && !$cur->{node}{collapsed};
+                }
+                elsif ( $k eq 'RIGHT' ) {
+                    my $cur = $flat[$selected];
+                    $cur->{node}{collapsed} = 0 if $cur->{has_children} && $cur->{node}{collapsed};
+                }
+                elsif ( $k eq 'd' ) {
+                    $show_details = !$show_details;
+                }
+                elsif ( $k eq 'c' || $k eq 'ENTER' ) {
+                    $self->leave_alt_screen() if $use_alt;
+                    say;
+                    return 1;
+                }
+                elsif ( $k eq 'q' || $k eq 'ESC' ) {
+                    $self->leave_alt_screen() if $use_alt;
+                    say;
+                    return 0;
+                }
+            }
+        }
+
+        method task_reset() {
+            $tasks               = [];
+            $task_logs           = [];
+            $task_spinner_idx    = 0;
+            $task_rendered_lines = 0;
+        }
+
+        method task_add( $id, $label ) {
+            push @$tasks, { id => $id, label => $label, status => 'wait', detail => '' };
+        }
+
+        method task_update( $id, $status, $detail = '' ) {
+            for my $t (@$tasks) {
+                if ( $t->{id} eq $id ) {
+                    if ( !$self->is_interactive() ) {
+                        my $tag
+                            = $status eq 'pass' ? $self->green( $self->sym('pass_icon') ) :
+                            $status eq 'fail'   ? $self->red( $self->sym('fail_icon') ) :
+                            $status eq 'run'    ? $self->yellow('[RUN]') :
+                            '[WAIT]';
+                        say "$tag $t->{label} $detail";
+                    }
+                    $t->{status} = $status;
+                    $t->{detail} = $detail;
+                    return;
+                }
+            }
+        }
+
+        method task_log($msg) {
+            if ( !$self->is_interactive() ) {
+                say '    » ' . $msg;
+                return;
+            }
+            push @$task_logs, $msg;
+            shift @$task_logs if scalar(@$task_logs) > $task_max_logs;
+        }
+
+        method task_render() {
+            return unless $self->is_interactive();
+            print "\e[${task_rendered_lines}A" if $task_rendered_lines > 0;
+            my $lines_drawn = 0;
+            my $frames      = $self->spinner_frames();
+            $task_spinner_idx = ( $task_spinner_idx + 1 ) % scalar(@$frames);
+            my $spin = $frames->[$task_spinner_idx];
+            for my $t (@$tasks) {
+                print "\r\e[2K";
+                if ( $t->{status} eq 'run' ) {
+                    say '  ' . $self->yellow($spin) . " $t->{label} " . $self->gray( $t->{detail} );
+                }
+                elsif ( $t->{status} eq 'pass' ) {
+                    say '  ' . $self->green( $self->sym('pass_icon') ) . " $t->{label} " . $self->green( $t->{detail} );
+                }
+                elsif ( $t->{status} eq 'fail' ) {
+                    say '  ' . $self->red( $self->sym('fail_icon') ) . " $t->{label} " . $self->red( $t->{detail} );
+                }
+                else {
+                    say '  ' . $self->gray( $self->sym('wait_icon') . " $t->{label}" );
+                }
+                $lines_drawn++;
+            }
+            say "\r\e[2K" . $self->gray( $self->sym('rule_char') x 60 );
+            $lines_drawn++;
+            for my $i ( 0 .. $task_max_logs - 1 ) {
+                print "\r\e[2K";
+                if ( $i < scalar(@$task_logs) ) {
+                    print '  ' . $self->dim("» $task_logs->[$i]") . "\n";
+                }
+                else {
+                    print "\n";
+                }
+                $lines_drawn++;
+            }
+            $task_rendered_lines = $lines_drawn;
+        }
+
+        method task_finish() {
+            print "\n" if $self->is_interactive();
+        }
     }
-
-    class Xeno::Option::Bool { }
-
-    class Xeno::Option::String { }
-
-    class Xeno::Option::List { }
     #
     class Xeno::Tool { }
 
@@ -83,7 +675,11 @@ package Xeno v0.0.1 {
 
     class Xeno::Tool::xmake : isa(Xeno::Tool) { }
 
-    class Xeno::Manager { }
+    class Xeno::Manager {
+        method find_package( $pkg, %opt ) {...}
+        method install_package($pkg)      {...}
+        method search_package($query)     {...}
+    }
 
     class Xeno::Manager::apt : isa(Xeno::Manager) { }
 
@@ -133,3 +729,162 @@ package Xeno v0.0.1 {
 
     class Xeno::Manager::zypper : isa(Xeno::Manager) { }
 }
+#
+binmode STDOUT, ':encoding(UTF-8)';
+binmode STDERR, ':encoding(UTF-8)';
+binmode STDIN;
+#
+my $term = Xeno::UX->new();
+
+# Crash protection...
+$SIG{INT}     = sub { $term->cleanup_process(); exit 130; };
+$SIG{TERM}    = sub { $term->cleanup_process(); exit 143; };
+$SIG{HUP}     = sub { $term->cleanup_process(); exit 129; };
+$SIG{__DIE__} = sub ($err) { $term->cleanup_process(); warn $err; exit 1; };
+END { $term->cleanup_process(); }
+print $term->bold( $term->magenta('=== Xeno Build Engine ===') ) . "\n\n";
+#
+my $target = $term->ask_string( 'Target Triple', 'x86_64-linux-gnu' );
+#
+my $is_debug = $term->ask_bool( 'Enable Debug Instrumentation?', false );
+#
+my $toolchain
+    = $term->select( 'Select Compiler Toolchain:', 'LLVM/Clang 18.1 (System Default)', 'GCC 14.1 (System Toolchain)', 'Zig C++ Embedded Toolchain' );
+#
+my $features = $term->toggle_tree(
+    'Select Package Features:',
+    [   { id => 'crypto', label => 'OpenSSL Engine',    val => 1 },
+        { id => 'tls13',  label => 'TLS 1.3 Handshake', val => 1, depends_on => 'crypto' },
+        { id => 'asm',    label => 'AVX-512 Assembly',  val => 0, depends_on => 'crypto' },
+        { id => 'zlib',   label => 'zlib-ng Deflate',   val => 1 }
+    ]
+);
+#
+my $gtk_tree = {
+    name        => 'libgtk',
+    version     => '3.24.41',
+    req_version => '^3.24',
+    source      => 'xrepo-official',
+    type        => 'local',
+    status      => 'install',
+    size        => '18.4 MB',
+    license     => 'LGPL-2.1',
+    deps        => [
+        {   name        => 'cairo',
+            version     => '1.18.0',
+            req_version => '>= 1.16',
+            source      => 'xrepo-official',
+            type        => 'local',
+            status      => 'installed',
+            size        => '3.2 MB',
+            license     => 'LGPL-2.1',
+            deps        => [
+                {   name        => 'pixman',
+                    version     => '0.42.2',
+                    req_version => '>= 0.40',
+                    source      => 'system/apt',
+                    type        => 'system',
+                    status      => 'installed',
+                    size        => '640 KB',
+                    license     => 'MIT'
+                },
+                {   name        => 'libpng',
+                    version     => '1.6.40',
+                    req_version => '>= 1.6',
+                    source      => 'xrepo-official',
+                    type        => 'local',
+                    status      => 'installed',
+                    size        => '1.1 MB',
+                    license     => 'libpng-2.0'
+                }
+            ]
+        },
+        {   name        => 'glib',
+            version     => '2.78.3',
+            req_version => '>= 2.70',
+            source      => 'xrepo-official',
+            type        => 'local',
+            status      => 'upgrade',
+            size        => '9.8 MB',
+            license     => 'LGPL-2.1',
+            deps        => [
+                {   name        => 'pcre2',
+                    version     => '10.42',
+                    req_version => '>= 10.30',
+                    source      => 'system/apt',
+                    type        => 'system',
+                    status      => 'installed',
+                    size        => '1.8 MB',
+                    license     => 'BSD-3-Clause'
+                }
+            ]
+        },
+        {   name        => 'pango',
+            version     => '1.51.0',
+            req_version => '>= 1.50',
+            source      => 'xrepo-official',
+            type        => 'local',
+            status      => 'install',
+            size        => '4.2 MB',
+            license     => 'LGPL-2.1',
+            deps        => [
+                {   name        => 'harfbuzz',
+                    version     => '8.3.0',
+                    req_version => '>= 8.0',
+                    source      => 'xrepo-official',
+                    type        => 'local',
+                    status      => 'install',
+                    size        => '5.6 MB',
+                    license     => 'Old-MIT'
+                },
+                {   name        => 'fribidi',
+                    version     => '1.0.13',
+                    req_version => '*',
+                    source      => 'system/apt',
+                    type        => 'system',
+                    status      => 'installed',
+                    size        => '120 KB',
+                    license     => 'LGPL-2.1'
+                }
+            ]
+        }
+    ]
+};
+say;
+my $proceed = $term->show_deps( $gtk_tree, 0 );
+if ( !$proceed ) {
+    say $term->red('Build aborted by user.');
+    exit 0;
+}
+#
+say $term->bold( $term->cyan('Starting Download & Build Pipeline...') );
+$term->task_add( 'pango',    'pango 1.51.0' );
+$term->task_add( 'harfbuzz', 'harfbuzz 8.3.0' );
+$term->task_add( 'glib',     'glib 2.78.3' );
+for my $tick ( 1 .. 45 ) {
+    if ( $tick == 1 ) {
+        $term->task_update( 'harfbuzz', 'run', '[fetching mirror]' );
+        $term->task_log('GET https://repo.xmake.io/pkg/harfbuzz-8.3.0.tar.xz');
+    }
+    if ( $tick == 15 ) {
+        $term->task_update( 'harfbuzz', 'run', '[compiling]' );
+        $term->task_update( 'glib',     'run', '[linking]' );
+        $term->task_log('CC src/hb-ot-layout.cc -O3 -march=native');
+    }
+    if ( $tick == 30 ) {
+        $term->task_update( 'harfbuzz', 'pass', 'cached' );
+        $term->task_update( 'pango',    'run',  '[mesonic build]' );
+        $term->task_log('AR libharfbuzz.a');
+        $term->task_log('CC pango/pango-layout.c -fPIC');
+    }
+    if ( $tick == 42 ) {
+        $term->task_update( 'glib',  'pass', 'done (1.2s)' );
+        $term->task_update( 'pango', 'pass', 'done (0.8s)' );
+        $term->task_log("Artifacts generated in ./build/$target/");
+    }
+    $term->task_render();
+    select undef, undef, undef, 0.05;
+}
+$term->task_finish();
+#
+print $term->green( $term->bold( $term->sym('pass_icon') . ' Success:' ) ) . ' Target environment ready for $target.';
