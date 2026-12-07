@@ -1,0 +1,161 @@
+---
+abstract: Unknown
+author:
+  - 'Sanko Robinson'
+build_requires: {}
+configure_requires:
+  Module::Build::Tiny: '0.034'
+  perl: v5.40.0
+dynamic_config: 1
+generated_by: 'App::mii v1.0.0, CPAN::Meta::Converter version 2.150015'
+keywords: []
+license: artistic_2
+meta-spec:
+  url: http://module-build.sourceforge.net/META-spec-v1.4.html
+  version: '1.4'
+name: Xeno
+no_index:
+  directory: []
+  file: []
+  namespace: []
+  package: []
+provides:
+  Xeno:
+    file: lib/Xeno.pm
+    version: v0.0.1
+  Xeno::File:
+    file: lib/Xeno.pm
+  Xeno::Language:
+    file: lib/Xeno.pm
+  Xeno::Lanuage::ascendc:
+    file: lib/Xeno.pm
+  Xeno::Lanuage::asm:
+    file: lib/Xeno.pm
+  Xeno::Lanuage::c:
+    file: lib/Xeno.pm
+  Xeno::Lanuage::cpp:
+    file: lib/Xeno.pm
+  Xeno::Lanuage::csharp:
+    file: lib/Xeno.pm
+  Xeno::Lanuage::cuda:
+    file: lib/Xeno.pm
+  Xeno::Lanuage::dlang:
+    file: lib/Xeno.pm
+  Xeno::Lanuage::fortran:
+    file: lib/Xeno.pm
+  Xeno::Lanuage::golang:
+    file: lib/Xeno.pm
+  Xeno::Lanuage::kotlin:
+    file: lib/Xeno.pm
+  Xeno::Lanuage::msrc:
+    file: lib/Xeno.pm
+  Xeno::Lanuage::nim:
+    file: lib/Xeno.pm
+  Xeno::Lanuage::objcpp:
+    file: lib/Xeno.pm
+  Xeno::Lanuage::pascal:
+    file: lib/Xeno.pm
+  Xeno::Lanuage::rust:
+    file: lib/Xeno.pm
+  Xeno::Lanuage::swift:
+    file: lib/Xeno.pm
+  Xeno::Lanuage::zig:
+    file: lib/Xeno.pm
+  Xeno::Manager:
+    file: lib/Xeno.pm
+  Xeno::Manager::apt:
+    file: lib/Xeno.pm
+  Xeno::Manager::brew:
+    file: lib/Xeno.pm
+  Xeno::Manager::cargo:
+    file: lib/Xeno.pm
+  Xeno::Manager::chogo:
+    file: lib/Xeno.pm
+  Xeno::Manager::clib:
+    file: lib/Xeno.pm
+  Xeno::Manager::cmake:
+    file: lib/Xeno.pm
+  Xeno::Manager::conan:
+    file: lib/Xeno.pm
+  Xeno::Manager::conda:
+    file: lib/Xeno.pm
+  Xeno::Manager::dub:
+    file: lib/Xeno.pm
+  Xeno::Manager::kotlin:
+    file: lib/Xeno.pm
+  Xeno::Manager::nimble:
+    file: lib/Xeno.pm
+  Xeno::Manager::nix:
+    file: lib/Xeno.pm
+  Xeno::Manager::nuget:
+    file: lib/Xeno.pm
+  Xeno::Manager::pacman:
+    file: lib/Xeno.pm
+  Xeno::Manager::pkg:
+    file: lib/Xeno.pm
+  Xeno::Manager::pkgconfig:
+    file: lib/Xeno.pm
+  Xeno::Manager::portage:
+    file: lib/Xeno.pm
+  Xeno::Manager::scoop:
+    file: lib/Xeno.pm
+  Xeno::Manager::system:
+    file: lib/Xeno.pm
+  Xeno::Manager::vcpkg:
+    file: lib/Xeno.pm
+  Xeno::Manager::winget:
+    file: lib/Xeno.pm
+  Xeno::Manager::xmake:
+    file: lib/Xeno.pm
+  Xeno::Manager::yum:
+    file: lib/Xeno.pm
+  Xeno::Manager::zypper:
+    file: lib/Xeno.pm
+  Xeno::Option:
+    file: lib/Xeno.pm
+  Xeno::Option::Bool:
+    file: lib/Xeno.pm
+  Xeno::Option::List:
+    file: lib/Xeno.pm
+  Xeno::Option::String:
+    file: lib/Xeno.pm
+  Xeno::Tool:
+    file: lib/Xeno.pm
+  Xeno::Tool::autoconf:
+    file: lib/Xeno.pm
+  Xeno::Tool::bazel:
+    file: lib/Xeno.pm
+  Xeno::Tool::cmake:
+    file: lib/Xeno.pm
+  Xeno::Tool::gn:
+    file: lib/Xeno.pm
+  Xeno::Tool::jom:
+    file: lib/Xeno.pm
+  Xeno::Tool::make:
+    file: lib/Xeno.pm
+  Xeno::Tool::meson:
+    file: lib/Xeno.pm
+  Xeno::Tool::msbuild:
+    file: lib/Xeno.pm
+  Xeno::Tool::ninja:
+    file: lib/Xeno.pm
+  Xeno::Tool::nmake:
+    file: lib/Xeno.pm
+  Xeno::Tool::scons:
+    file: lib/Xeno.pm
+  Xeno::Tool::xmake:
+    file: lib/Xeno.pm
+requires:
+  Data::Dump: '0'
+resources:
+  license: http://www.perlfoundation.org/artistic_license_2_0
+version: v0.0.1
+x_custom_builder: 0
+x_ignore:
+  - .tidyallrc
+  - .gitignore
+  - .clang-format
+  - .github/**
+x_plugins:
+  - GitHubActions
+x_serialization_backend: 'CPAN::Meta::YAML version 0.020'
