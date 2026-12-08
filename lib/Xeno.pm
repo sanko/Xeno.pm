@@ -10,6 +10,627 @@ package Xeno v0.0.1 {
 
     class Xeno::File { }
 
+    class Xeno::Version {
+        use overload
+            '""'     => sub ( $self, @ ) { $self->raw },
+            '<=>'    => sub ( $a, $b, $swap ) { $swap ? compare( $b, $a ) : compare( $a, $b ) },
+            'cmp'    => sub ( $a, $b, $swap ) { $swap ? compare( $b, $a ) : compare( $a, $b ) },
+            fallback => true;
+        #
+        field $raw  : param : reader;
+        field $core : param : reader = [];
+        field $pre  : param : reader = [];
+        #
+        method is_prerelease () { scalar( $pre->@* ) > 0 }
+        #
+        my sub cmp_pre_tok ( $a, $b ) {
+            my $a_num = $a =~ /\A\d+\z/;
+            my $b_num = $b =~ /\A\d+\z/;
+            return $a <=> $b if $a_num  && $b_num;
+            return -1        if $a_num  && !$b_num;    # SemVer: numeric < alphanumeric
+            return 1         if !$a_num && $b_num;
+            return $a cmp $b;
+        }
+
+        sub parse ( $class, $str ) {
+            return $str if $str isa Xeno::Version;
+            die "Version must be a non-empty string\n" unless defined $str && $str =~ /\S/;
+            my $orig = $str;
+            my $s    = trim $str;
+            $s =~ s/\A[vV](?=\d)//;                    # strip leading 'v' in v1.2.3
+            $s =~ s/\+.*\z//;                          # strip SemVer build metadata
+            my ( $core_str, $pre_str ) = split /-/, $s, 2;
+            die "Invalid version '$orig'\n" unless defined $core_str && $core_str ne '';
+            my @core;
+
+            for my $seg ( split /\./, $core_str, -1 ) {
+                if ( $seg =~ /\A(\d+)([A-Za-z]*)\z/ ) {
+                    push @core, [ int($1), lc($2) ];
+                }
+                else {
+                    die "Invalid version segment '$seg' in '$orig'\n";
+                }
+            }
+            my @pre;
+            if ( defined $pre_str && $pre_str ne '' ) {
+                for my $dot_part ( split /\./, $pre_str ) {
+                    while ( $dot_part =~ /(\d+|[A-Za-z]+|[^A-Za-z0-9]+)/g ) {
+                        my $tok = $1;
+                        push @pre, $tok =~ /\A\d+\z/ ? int($tok) : lc($tok);
+                    }
+                }
+            }
+            return $class->new( raw => $orig, core => \@core, pre => \@pre );
+        }
+
+        sub normalize_distro ( $class, $str ) {
+            return undef unless defined $str && $str =~ /\S/;
+            my $clean = trim $str;
+            $clean =~ s/\A\d+://;                                                                        # epoch (e.g. 1:)
+            $clean =~ s/\+(?:dfsg|ds|repack)[^-]*//i;
+            $clean =~ s/-(?!(?:alpha|beta|rc|pre|dev)\b)[0-9]+(?:ubuntu|deb|el\d|fc\d|[a-z]*\d)*\z//i;
+            return $clean;
+        }
+
+        sub compare ( $a, $b ) {
+            my $va  = $a isa Xeno::Version ? $a : __PACKAGE__->parse($a);
+            my $vb  = $b isa Xeno::Version ? $b : __PACKAGE__->parse($b);
+            my @ca  = $va->core;
+            my @cb  = $vb->core;
+            my $max = @ca > @cb ? @ca : @cb;
+            for my $i ( 0 .. $max - 1 ) {
+                my $sa  = $ca[$i] // [ 0, '' ];
+                my $sb  = $cb[$i] // [ 0, '' ];
+                my $cmp = ( $sa->[0] <=> $sb->[0] ) || ( $sa->[1] cmp $sb->[1] );
+                return $cmp if $cmp != 0;
+            }
+            my @pa = $va->prerelease;
+            my @pb = $vb->prerelease;
+            return 0  if !@pa && !@pb;
+            return -1 if @pa  && !@pb;    # prerelease < release
+            return 1  if !@pa && @pb;
+            my $pmax = @pa > @pb ? @pa : @pb;
+            for my $i ( 0 .. $pmax - 1 ) {
+                return -1 if $i >= @pa;
+                return 1  if $i >= @pb;
+                my $cmp = cmp_pre_tok( $pa[$i], $pb[$i] );
+                return $cmp if $cmp != 0;
+            }
+            return 0;
+        }
+    }
+
+    class Xeno::Version::Constraint {
+        use overload
+            '""'     => sub ( $self, @ ) { $self->raw },
+            fallback => true;
+        field $raw      : param : reader;
+        field $git_ref  : param : reader = undef;
+        field $branches : param : reader = [];
+        #
+        method is_ref () { defined $git_ref }
+        #
+        my sub make_core_ver   (@nums) { Xeno::Version->parse( join '.', @nums ); }
+        my sub expand_wildcard ( $vstr, $orig ) {
+            my @segs = split /\./, $vstr;
+            my $wild = pop @segs;
+            die "Invalid wildcard '$vstr' in '$orig'\n" if $wild !~ /\A(?:\*|x)\z/i || grep {/\D/} @segs;
+            my @low  = map { int($_) } @segs;
+            my @high = @low;
+            $high[-1]++;
+            return ( { op => '>=', ver => make_core_ver( @low, 0 ) }, { op => '<', ver => make_core_ver(@high) } );
+        }
+        my sub expand_caret ($v) {
+            my @nums     = map { $_->[0] } $v->core;
+            my $bump_idx = $#nums;
+            for my $i ( 0 .. $#nums ) {
+                if ( $nums[$i] > 0 ) {
+                    $bump_idx = $i;
+                    last;
+                }
+            }
+            my @high = @nums[ 0 .. $bump_idx ];
+            $high[$bump_idx]++;
+            push @high, 0 while @high < 3;
+            return ( { op => '>=', ver => $v }, { op => '<', ver => make_core_ver(@high) } );
+        }
+        my sub expand_tilde ($v) {
+            my @nums     = map { $_->[0] } $v->core;
+            my $bump_idx = @nums > 2 ? @nums - 2 : @nums - 1;
+            my @high     = @nums[ 0 .. $bump_idx ];
+            $high[$bump_idx]++;
+            push @high, 0 while @high < 3;
+            return ( { op => '>=', ver => $v }, { op => '<', ver => make_core_ver(@high) } );
+        }
+        my sub parse_branch ( $branch_str, $orig ) {
+            my @terms;
+            my $allow_pre = false;
+            my @chunks    = map { trim($_) } split /,/, $branch_str, -1;
+            for my $chunk (@chunks) {
+                die "Empty ',' clause in version constraint '$orig'\n" if $chunk eq '';
+                my $pos = 0;
+                my $len = length($chunk);
+                while ( $pos < $len ) {
+                    if ( substr( $chunk, $pos ) =~ /\A(\s+)/ ) {
+                        $pos += length($1);
+                        next;
+                    }
+                    if ( substr( $chunk, $pos ) =~ /\A(latest|\*|x)\b/i ) {
+                        push @terms, { op => '*', ver => undef };
+                        $pos += length($1);
+                        next;
+                    }
+                    if ( substr( $chunk, $pos ) =~ /\A(!=|>=|<=|=|>|<|\^|~)?\s*([^\s,]+)/ ) {
+                        my ( $op, $vstr ) = ( $1 // '', $2 );
+                        $pos += $+[0];
+                        if ( $op eq '' && $vstr =~ /\A(?:\d+\.)+(?:\*|x)\z/i ) {
+                            push @terms, expand_wildcard( $vstr, $orig );
+                        }
+                        elsif ( $op eq '^' ) {
+                            my $v = Xeno::Version->parse($vstr);
+                            $allow_pre = true if $v->is_prerelease;
+                            push @terms, expand_caret($v);
+                        }
+                        elsif ( $op eq '~' ) {
+                            my $v = Xeno::Version->parse($vstr);
+                            $allow_pre = true if $v->is_prerelease;
+                            push @terms, expand_tilde($v);
+                        }
+                        else {
+                            my $v = Xeno::Version->parse($vstr);
+                            $allow_pre = true if $v->is_prerelease;
+                            push @terms, { op => ( $op eq '' ? '=' : $op ), ver => $v };
+                        }
+                        next;
+                    }
+                    die "Invalid comparator near '" . substr( $chunk, $pos ) . "' in '$orig'\n";
+                }
+            }
+            return { terms => \@terms, allow_pre => $allow_pre };
+        }
+        my sub term_matches ( $term, $ver ) {
+            my $op = $term->{op};
+            return true if $op eq '*';
+            my $cmp = Xeno::Version::compare( $ver, $term->{ver} );
+            return $cmp == 0 if $op eq '=';
+            return $cmp != 0 if $op eq '!=';
+            return $cmp > 0  if $op eq '>';
+            return $cmp >= 0 if $op eq '>=';
+            return $cmp < 0  if $op eq '<';
+            return $cmp <= 0 if $op eq '<=';
+            die "Unknown op '$op'\n";
+        }
+
+        sub parse ( $class, $expr ) {
+            die "Version constraint must be a non-empty string\n" unless defined $expr && $expr =~ /\S/;
+            my $orig = $expr;
+            my $s    = trim($expr);
+            if ( $s =~ /\A#(\S+)\z/ ) {
+                return $class->new( raw => $orig, git_ref => $1 );
+            }
+            my @branches;
+            for my $branch_str ( split /\s*\|\|\s*/, $s, -1 ) {
+                $branch_str = trim($branch_str);
+                die "Empty '||' branch in version constraint '$orig'\n" if $branch_str eq '';
+                push @branches, parse_branch( $branch_str, $orig );
+            }
+            return $class->new( raw => $orig, branches => \@branches );
+        }
+
+        method satisfies ($candidate) {
+            if ( $self->is_ref ) {
+                return "$candidate" eq $git_ref || "$candidate" eq "#$git_ref";
+            }
+            my $ver = $candidate isa Xeno::Version ? $candidate : Xeno::Version->parse($candidate);
+            for my $branch ( $branches->@* ) {
+                next if $ver->is_prerelease && !$branch->{allow_pre};
+                my $ok = true;
+                for my $term ( $branch->{terms}->@* ) {
+                    if ( !term_matches( $term, $ver ) ) {
+                        $ok = false;
+                        last;
+                    }
+                }
+                return true if $ok;
+            }
+            return false;
+        }
+
+        method and ($other) {
+            my $rhs = $other isa Xeno::Version::Constraint ? $other : __CLASS__->parse($other);
+            if ( $self->is_ref || $rhs->is_ref ) {
+                die "Cannot intersect incompatible git refs\n" unless $self->is_ref && $rhs->is_ref && $git_ref eq $rhs->git_ref;
+                return $self;
+            }
+            my @merged;
+            for my $b1 ( $branches->@* ) {
+                for my $b2 ( $rhs->branches ) {
+                    push @merged,
+                        { terms => [ $b1->{terms}->@*, $b2->{terms}->@* ], allow_pre => ( $b1->{allow_pre} || $b2->{allow_pre} ) ? true : false };
+                }
+            }
+            return __CLASS__->new( raw => "($raw) && (" . $rhs->raw . ')', branches => \@merged );
+        }
+
+        method select_best (@candidates) {
+            my @parsed = map { $_ isa Xeno::Version ? $_ : Xeno::Version->parse($_) } grep { $self->satisfies($_) } @candidates;
+            return undef unless @parsed;
+            return ( sort { Xeno::Version::compare( $b, $a ) } @parsed )[0];
+        }
+    }
+
+    class Xeno::Fetch {
+        use Archive::Tar          ();
+        use Digest::SHA           ();
+        use File::Basename        qw(basename dirname);
+        use File::Copy            qw(copy);
+        use File::Path            qw(make_path);
+        use File::Spec            ();
+        use HTTP::Tiny            ();
+        use IO::Uncompress::Unzip qw($UnzipError);
+        #
+        field $download_dir : param : reader = undef;
+        field $http_client  : param = undef;
+        field $offline      : param = undef;
+        field $os           : param = $^O;
+        field $git_bin      : param : reader = undef;
+        #
+        my sub default_download_dir () {
+            if ( defined $ENV{EXOTIC_CACHE} && $ENV{EXOTIC_CACHE} ne '' ) {
+                return File::Spec->catdir( $ENV{EXOTIC_CACHE}, 'downloads' );
+            }
+            if ( $^O eq 'MSWin32' ) {
+                my $base = $ENV{LOCALAPPDATA} // $ENV{USERPROFILE};
+                return
+                    defined($base) &&
+                    $base ne '' ? File::Spec->catdir( $base, 'exotic', 'cache', 'downloads' ) :
+                    File::Spec->catdir( File::Spec->tmpdir, 'exotic', 'downloads' );
+            }
+            my $xdg = $ENV{XDG_CACHE_HOME};
+            return
+                defined($xdg) &&
+                $xdg ne '' ? File::Spec->catdir( $xdg, 'exotic', 'downloads' ) :
+                ( defined( $ENV{HOME} ) &&
+                    $ENV{HOME} ne '' ? File::Spec->catdir( $ENV{HOME}, '.cache', 'exotic', 'downloads' ) :
+                    File::Spec->catdir( File::Spec->tmpdir, 'exotic', 'downloads' ) );
+        }
+        my sub find_bin ( $bin, $target_os = $^O ) {
+            my $sep  = $target_os eq 'MSWin32' ? ';' : ':';
+            my @exts = ('');
+            if ( $target_os eq 'MSWin32' && $bin !~ /\.[A-Za-z0-9]+\z/ ) {
+                my $pathext = $ENV{PATHEXT} // '.COM;.EXE;.BAT;.CMD';
+                @exts = ( '', split /;/, $pathext );
+            }
+            for my $dir ( split /\Q$sep\E/, ( $ENV{PATH} // '' ) ) {
+                next unless defined $dir && $dir ne '';
+                for my $ext (@exts) {
+                    my $p = File::Spec->catfile( $dir, "$bin$ext" );
+                    return $p if -f $p && !-d $p && ( -x $p || ( $target_os eq 'MSWin32' && $ext ne '' ) );
+                }
+            }
+            return undef;
+        }
+        my sub decode_file_uri ( $uri, $target_os = $^O ) {
+            my $p = $uri;
+            $p =~ s{\Afile://(?:localhost)?}{}i;
+            $p =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge;
+            if ( $target_os eq 'MSWin32' && $p =~ m{\A/+([A-Za-z]:.*)\z} ) {
+                $p = $1;
+            }
+            return File::Spec->canonpath($p);
+        }
+        my sub sanitize_archive_entry ( $raw_path, $strip = 0 ) {
+            return undef unless defined $raw_path && $raw_path ne '';
+            my $p = $raw_path;
+            $p =~ s{\\}{/}g;
+            die "Unsafe absolute path in archive: '$raw_path'\n" if $p =~ m{\A/} || $p =~ m{\A[A-Za-z]:};
+            my @parts = grep { $_ ne '' && $_ ne '.' } split m{/}, $p;
+            for my $seg (@parts) {
+                die "Unsafe path traversal '..' in archive: '$raw_path'\n" if $seg eq '..';
+            }
+            return undef if @parts <= $strip;
+            splice @parts, 0, $strip if $strip > 0;
+            return File::Spec->catfile(@parts);
+        }
+        my sub detect_format ($archive) {
+            my $lc = lc($archive);
+            return 'tar.gz'  if $lc =~ /\.(?:tar\.gz|tgz)\z/;
+            return 'tar.bz2' if $lc =~ /\.(?:tar\.bz2|tbz2?)\z/;
+            return 'tar.xz'  if $lc =~ /\.(?:tar\.xz|txz)\z/;
+            return 'tar'     if $lc =~ /\.tar\z/;
+            return 'zip'     if $lc =~ /\.zip\z/;
+            return '7z'      if $lc =~ /\.7z\z/;
+            die "Cannot determine archive format for '$archive'\n";
+        }
+        ADJUST {
+            $download_dir = File::Spec->canonpath( $download_dir // default_download_dir() );
+            $offline //= ( $ENV{EXOTIC_OFFLINE} ? true : false );
+            $git_bin //= find_bin( 'git', $os );
+        }
+
+        method sha256_file ($file) {
+            die "File '$file' does not exist\n" unless defined $file && -f $file;
+            return Digest::SHA->new(256)->addfile( $file, 'b' )->hexdigest;
+        }
+
+        method verify_sha256 ( $file, $expected ) {
+            die "Expected SHA-256 digest must be non-empty\n" unless defined $expected && $expected =~ /\S/;
+            my $want   = lc( trim($expected) );
+            my $actual = lc( $self->sha256_file($file) );
+            if ( $actual ne $want ) {
+                die "SHA-256 mismatch for '$file': expected $want, got $actual\n";
+            }
+            return true;
+        }
+
+        method _download_via_os_tool ( $url, $tmp_dest ) {
+            if ( my $curl = find_bin( 'curl', $os ) ) {
+                return system( $curl, '-fsSL', '-o', $tmp_dest, $url ) == 0;
+            }
+            if ( my $wget = find_bin( 'wget', $os ) ) {
+                return system( $wget, '-q', '-O', $tmp_dest, $url ) == 0;
+            }
+            if ( my $fetch = find_bin( 'fetch', $os ) ) {
+                return system( $fetch, '-q', '-o', $tmp_dest, $url ) == 0;
+            }
+            if ( $os eq 'MSWin32' ) {
+                if ( my $ps = find_bin( 'powershell', $os ) ) {
+                    ( my $u_esc = $url )      =~ s/'/''/g;
+                    ( my $d_esc = $tmp_dest ) =~ s/'/''/g;
+                    return system( $ps, '-NoProfile', '-Command', "Invoke-WebRequest -UseBasicParsing -Uri '$u_esc' -OutFile '$d_esc'" ) == 0;
+                }
+            }
+            return false;
+        }
+
+        method download ( $url, $dest, %opts ) {
+            die "URL must be non-empty\n"  unless defined $url  && $url  =~ /\S/;
+            die "Dest must be non-empty\n" unless defined $dest && $dest =~ /\S/;
+            if ( defined $opts{sha256} && -f $dest ) {
+                my $ok = false;
+                try { $ok = $self->verify_sha256( $dest, $opts{sha256} ) } catch ($e) {
+                    $ok = false
+                }
+                return $dest if $ok;
+            }
+            my $parent = dirname($dest);
+            make_path($parent) unless -d $parent;
+            my $tmp = "$dest.tmp.$$";
+            try {
+                if ( $url =~ m{\Afile://}i || -f $url ) {
+                    my $src = $url =~ m{\Afile://}i ? decode_file_uri( $url, $os ) : $url;
+                    die "Local source '$src' does not exist\n" unless -f $src;
+                    copy( $src, $tmp ) or die "Failed to copy '$src' to '$tmp': $!\n";
+                }
+                else {
+                    die "Cannot download '$url' in offline mode\n" if $offline && !defined($http_client);
+                    my $client = $http_client // HTTP::Tiny->new( verify_SSL => 1, timeout => 30 );
+                    my $res    = $client->mirror( $url, $tmp );
+                    if ( !$res->{success} ) {
+
+                        # Fall back to OS downloader if HTTP::Tiny lacks IO::Socket::SSL
+                        my $is_ssl_gap = ( $res->{status} // 0 ) == 599 && ( $res->{content} // '' ) =~ /IO::Socket::SSL|SSL/i;
+                        if ( !defined($http_client) && $is_ssl_gap && $self->_download_via_os_tool( $url, $tmp ) ) {
+
+                            # Fallback succeeded
+                        }
+                        else {
+                            die "Failed to download '$url': HTTP $res->{status} " . ( $res->{reason} // '' ) . "\n";
+                        }
+                    }
+                }
+                $self->verify_sha256( $tmp, $opts{sha256} ) if defined $opts{sha256};
+                rename $tmp, $dest or die "Failed to finalize download '$dest': $!\n";
+            }
+            catch ($err) {
+                unlink $tmp if -f $tmp;
+                die $err;
+            }
+            return $dest;
+        }
+
+        method fetch ( $url, %opts ) {
+            my $fname = $opts{filename};
+            if ( !defined $fname ) {
+                ( my $clean = $url ) =~ s/[?#].*\z//;
+                $fname = basename($clean);
+                $fname = 'archive.bin' unless defined $fname && $fname =~ /\S/;
+            }
+            my $prefix = defined $opts{sha256} ? substr( lc( trim( $opts{sha256} ) ), 0, 12 ) . '-' : '';
+            my $dest   = File::Spec->catfile( $download_dir, "$prefix$fname" );
+            return $self->download( $url, $dest, %opts );
+        }
+
+        method is_git_url ($url) {
+            return false unless defined $url && $url =~ /\S/;
+            return true if $url =~ m{\Agit(?:\+[a-z0-9_-]+)?://}i;
+            return true if $url =~ m{\Agit@[^:]+:.+\.git\z}i;
+            return true if $url =~ m{\.git\z}i;
+            return false;
+        }
+
+        method run_git ( $dir, @args ) {
+            my $bin = $git_bin // die "git binary not found on PATH\n";
+            my @cmd = ( defined $dir ? ( $bin, '-C', $dir, @args ) : ( $bin, @args ) );
+            my $rc  = system(@cmd);
+            die "git command failed (exit " . ( $rc >> 8 ) . "): @cmd\n" unless $rc == 0;
+            return true;
+        }
+
+        method capture_git ( $dir, @args ) {
+            my $bin = $git_bin // return ( '', -1 );
+            my @cmd = ( defined $dir ? ( $bin, '-C', $dir, @args ) : ( $bin, @args ) );
+            open my $old_err, '>&', \*STDERR;
+            open STDERR,      '>',  File::Spec->devnull;
+            my $ok = open my $fh, '-|', @cmd;
+            open STDERR, '>&', $old_err if $old_err;
+            return ( '', -1 ) unless $ok;
+            local $/;
+            my $out = <$fh> // '';
+            close $fh;
+            return ( trim($out), $? >> 8 );
+        }
+
+        method git_head_commit ($dir) {
+            my ( $out, $rc ) = $self->capture_git( $dir, 'rev-parse', 'HEAD' );
+            return $rc == 0 && $out =~ /\A[0-9a-f]{40}\z/i ? $out : undef;
+        }
+
+        method checkout_git ( $url, $dest_dir, %opts ) {
+            die "Git URL must be non-empty\n"               unless defined $url      && $url      =~ /\S/;
+            die "Destination directory must be non-empty\n" unless defined $dest_dir && $dest_dir =~ /\S/;
+            my $is_local = ( $url =~ m{\Afile://}i || -d $url );
+            die "Cannot clone remote git repository '$url' in offline mode\n" if $offline && !$is_local;
+            my $clean_url = $url;
+            $clean_url =~ s{\Agit\+([a-z0-9_-]+://.+)}{$1}i;
+
+            # Keep file:// URIs (or convert local directories to file://) so git honors --depth on local repos
+            if ( $clean_url !~ m{://} && -d $clean_url ) {
+                ( my $p = File::Spec->rel2abs($clean_url) ) =~ s{\\}{/}g;
+                $clean_url = $p =~ m{\A/} ? "file://$p" : "file:///$p";
+            }
+            my $ref        = $opts{ref}        // $opts{commit} // $opts{tag} // $opts{branch};
+            my $depth      = $opts{depth}      // 1;
+            my $submodules = $opts{submodules} // true;
+            make_path($dest_dir) unless -d $dest_dir;
+            my @base_clone = ( $git_bin, '-c', 'advice.detachedHead=false', 'clone', '--quiet', '--depth', $depth );
+            my $cloned     = false;
+            if ( defined $ref && $ref ne '' ) {
+
+                # Try shallow clone targeting branch/tag directly
+                my @clone = ( @base_clone, '--branch', $ref, $clean_url, $dest_dir );
+                $cloned = ( system(@clone) == 0 );
+                if ( !$cloned ) {
+
+                    # Fall back to init + fetch for commit SHAs
+                    $self->run_git( $dest_dir, 'init',   '--quiet' );
+                    $self->run_git( $dest_dir, 'remote', 'add',     'origin',  $clean_url );
+                    $self->run_git( $dest_dir, 'fetch',  '--quiet', '--depth', $depth, 'origin', $ref );
+                    $self->run_git( $dest_dir, '-c',     'advice.detachedHead=false', 'checkout', '--quiet', 'FETCH_HEAD' );
+                    $cloned = true;
+                }
+            }
+            else {
+                $self->run_git( undef, '-c', 'advice.detachedHead=false', 'clone', '--quiet', '--depth', $depth, $clean_url, $dest_dir );
+                $cloned = true;
+            }
+            if ( $submodules && -f File::Spec->catfile( $dest_dir, '.gitmodules' ) ) {
+                $self->run_git( $dest_dir, 'submodule', 'update', '--init', '--recursive', '--depth', $depth );
+            }
+            return $self->git_head_commit($dest_dir);
+        }
+
+        method _extract_tar ( $archive, $dest_dir, $strip ) {
+            my $tar = Archive::Tar->new;
+            $tar->read($archive) or die "Failed to read tar archive '$archive': " . ( $tar->error // 'unknown error' ) . "\n";
+            my @extracted;
+            for my $entry ( $tar->get_files ) {
+                my $rel = sanitize_archive_entry( $entry->full_path, $strip );
+                next unless defined $rel;
+                my $out = File::Spec->catfile( $dest_dir, $rel );
+                if ( $entry->is_dir ) {
+                    make_path($out) unless -d $out;
+                }
+                elsif ( $entry->is_symlink ) {
+                    my $target = $entry->linkname;
+                    die "Unsafe symlink target '$target' in '$archive'\n"
+                        if $target =~ m{\A/} || $target =~ m{\A[A-Za-z]:} || $target =~ m{(?:\A|[/\\])\.\.(?:[/\\]|\z)};
+                    my $pdir = dirname($out);
+                    make_path($pdir) unless -d $pdir;
+                    if ( $os ne 'MSWin32' ) {
+                        unlink $out if -l $out || -e $out;
+                        symlink $target, $out or die "Failed to create symlink '$out': $!\n";
+                    }
+                    push @extracted, $rel;
+                }
+                elsif ( $entry->is_file ) {
+                    my $pdir = dirname($out);
+                    make_path($pdir) unless -d $pdir;
+                    open my $fh, '>:raw', $out or die "Cannot write '$out': $!\n";
+                    print {$fh} $entry->get_content;
+                    close $fh;
+                    if ( $os ne 'MSWin32' && defined $entry->mode ) {
+                        chmod( $entry->mode & 0777, $out );
+                    }
+                    push @extracted, $rel;
+                }
+            }
+            return @extracted;
+        }
+
+        method _extract_zip ( $archive, $dest_dir, $strip ) {
+            my $u = IO::Uncompress::Unzip->new($archive) or die "Failed to open zip archive '$archive': $UnzipError\n";
+            my @extracted;
+            my $status = 1;
+            while ( $status > 0 ) {
+                my $hdr      = $u->getHeaderInfo() // last;
+                my $raw_name = $hdr->{Name};
+                my $is_dir   = defined($raw_name) && $raw_name =~ m{[\\/]\z};
+                my $rel      = sanitize_archive_entry( $raw_name, $strip );
+                if ( defined $rel ) {
+                    my $out = File::Spec->catfile( $dest_dir, $rel );
+                    if ($is_dir) {
+                        make_path($out) unless -d $out;
+                    }
+                    else {
+                        my $pdir = dirname($out);
+                        make_path($pdir) unless -d $pdir;
+                        open my $fh, '>:raw', $out or die "Cannot write '$out': $!\n";
+                        my $buf;
+                        while (1) {
+                            my $n = $u->read( $buf, 65536 );
+                            die "Zip read error in '$archive': $UnzipError\n" if !defined($n) || $n < 0;
+                            last                                              if $n == 0;
+                            print {$fh} $buf;
+                        }
+                        close $fh;
+                        push @extracted, $rel;
+                    }
+                }
+                $status = $u->nextStream();
+                die "Zip stream error in '$archive': $UnzipError\n" if $status < 0;
+            }
+            return @extracted;
+        }
+
+        method _extract_external ( $archive, $dest_dir, $format, $strip ) {
+            if ( $format eq 'tar.xz' ) {
+                my $tar = find_bin( 'tar', $os ) // die "Cannot extract '$archive': external 'tar' not found\n";
+                my @cmd = ( $tar, '-xf', $archive, '-C', $dest_dir );
+                push @cmd, "--strip-components=$strip" if $strip > 0;
+                system(@cmd) == 0 or die "tar failed extracting '$archive'\n";
+                return ();
+            }
+            if ( $format eq '7z' ) {
+                my $sevenz = find_bin( '7z', $os ) // find_bin( '7za', $os ) // die "Cannot extract '$archive': external '7z' not found\n";
+                die "strip_components is not supported for .7z fallback yet\n" if $strip > 0;
+                system( $sevenz, 'x', '-y', "-o$dest_dir", $archive ) == 0 or die "7z failed extracting '$archive'\n";
+                return ();
+            }
+            die "Unsupported archive format '$format'\n";
+        }
+
+        method extract ( $archive, $dest_dir, %opts ) {
+            die "Archive '$archive' does not exist\n"       unless defined $archive  && -f $archive;
+            die "Destination directory must be non-empty\n" unless defined $dest_dir && $dest_dir =~ /\S/;
+            my $strip  = $opts{strip_components} // 0;
+            my $format = $opts{format}           // detect_format($archive);
+            make_path($dest_dir) unless -d $dest_dir;
+            if ( $format eq 'tar' || $format eq 'tar.gz' || $format eq 'tar.bz2' ) {
+                return $self->_extract_tar( $archive, $dest_dir, $strip );
+            }
+            if ( $format eq 'zip' ) {
+                return $self->_extract_zip( $archive, $dest_dir, $strip );
+            }
+            return $self->_extract_external( $archive, $dest_dir, $format, $strip );
+        }
+
+        method fetch_and_extract ( $url, $dest_dir, %opts ) {
+            my $archive = $self->fetch( $url, sha256 => $opts{sha256}, filename => $opts{filename} );
+            return $self->extract( $archive, $dest_dir, strip_components => $opts{strip_components} // 0, format => $opts{format} );
+        }
+    }
+
     class Xeno::Language {
         method check_main($source) {...}
         method load()              {...}
@@ -43,6 +664,8 @@ package Xeno v0.0.1 {
     class Xeno::Lanuage::objcpp : isa(Xeno::Language) { }
 
     class Xeno::Lanuage::pascal : isa(Xeno::Language) { }
+
+    class Xeno::Language::perl : isa(Xeno::Language) { }
 
     class Xeno::Lanuage::rust : isa(Xeno::Language) { }
 
@@ -358,8 +981,8 @@ package Xeno v0.0.1 {
                 return $item->{val};
             };
             $is_active_by_id = sub ($id) {
-                for my $it (@$items) {
-                    return ( $it->{val} && $is_active->($it) ) if $it->{id} eq $id;
+                for my $it ( grep { $_->{id} eq $id } @$items ) {
+                    return ( $it->{val} && $is_active->($it) );
                 }
                 return 0;
             };
@@ -557,12 +1180,12 @@ package Xeno v0.0.1 {
                 }
                 elsif ( $k eq 'c' || $k eq 'ENTER' ) {
                     $self->leave_alt_screen() if $use_alt;
-                    say;
+                    say '';
                     return 1;
                 }
                 elsif ( $k eq 'q' || $k eq 'ESC' ) {
                     $self->leave_alt_screen() if $use_alt;
-                    say;
+                    say '';
                     return 0;
                 }
             }
@@ -676,9 +1299,55 @@ package Xeno v0.0.1 {
     class Xeno::Tool::xmake : isa(Xeno::Tool) { }
 
     class Xeno::Manager {
+        use File::Spec ();
+        use HTTP::Tiny;
+        #
+        field $offline = 0;
+        field $os;
+        field $tmp;
+        field $web : reader = Xeno::Fetch->new;
+        #
         method find_package( $pkg, %opt ) {...}
         method install_package($pkg)      {...}
         method search_package($query)     {...}
+        #
+        field $cmd_runner : param = undef;
+        field $bin_path : param : reader = undef;
+
+        method find_bin ($bin) {
+            return $bin_path if defined $bin_path && $bin_path ne '';
+            #
+            my $sep  = $^O eq 'MSWin32' ? ';' : ':';
+            my @exts = ('');
+            if ( $^O eq 'MSWin32' && $bin !~ /\.[A-Za-z0-9]+\z/ ) {
+                my $pathext = $ENV{PATHEXT} // '.COM;.EXE;.BAT;.CMD';
+                @exts = ( '', split /;/, $pathext );
+            }
+            for my $dir ( split /\Q$sep\E/, ( $ENV{PATH} // '' ) ) {
+                next unless defined $dir && $dir ne '';
+                for my $ext (@exts) {
+                    my $p = File::Spec->catfile( $dir, "$bin$ext" );
+                    return $p if -f $p && !-d $p && ( -x $p || ( $^O eq 'MSWin32' && $ext ne '' ) );
+                }
+            }
+            return undef;
+        }
+
+        method capture (@cmd) {
+            if ( ref($cmd_runner) eq 'CODE' ) {
+                return $cmd_runner->( 'capture', \@cmd );
+            }
+            open my $old_err, '>&', \*STDERR;
+            open STDERR,      '>',  File::Spec->devnull;
+            my $ok = open my $fh, '-|', @cmd;
+            open STDERR, '>&', $old_err if $old_err;
+            return ( '', -1 ) unless $ok;
+            #
+            local $/;
+            my $out = <$fh> // '';
+            close $fh;
+            return ( $out, $? >> 8 );
+        }
     }
 
     class Xeno::Manager::apt : isa(Xeno::Manager) { }
@@ -691,6 +1360,8 @@ package Xeno v0.0.1 {
 
     class Xeno::Manager::cmake : isa(Xeno::Manager) { }
 
+    class Xeno::Manager::cpan : isa(Xeno::Manager) { }
+
     class Xeno::Manager::conan : isa(Xeno::Manager) { }
 
     class Xeno::Manager::conda : isa(Xeno::Manager) { }
@@ -698,6 +1369,8 @@ package Xeno v0.0.1 {
     class Xeno::Manager::chogo : isa(Xeno::Manager) { }
 
     class Xeno::Manager::dub : isa(Xeno::Manager) { }
+
+    class Xeno::Manager::github : isa(Xeno::Manager) { }
 
     class Xeno::Manager::kotlin : isa(Xeno::Manager) { }
 
@@ -723,13 +1396,56 @@ package Xeno v0.0.1 {
 
     class Xeno::Manager::winget : isa(Xeno::Manager) { }
 
-    class Xeno::Manager::xmake : isa(Xeno::Manager) { }
+    class Xeno::Manager::xmake : isa(Xeno::Manager) {
+        sub _location() {return}
+
+        # https://packages.xmake.io/data/packages/wxwidgets.json
+        method search_package ( $query, %opts ) {
+
+            # https://packages.xmake.io/data/index.json
+            use Data::Dump;
+            my $file = $self->web->fetch('https://packages.xmake.io/data/index.json');
+            ddx $file;
+            my $content = do {
+                open my $fh, '<:encoding(UTF-8)', $file or die "Cannot open file: $!";
+                local $/;    # Sets $/ to undef locally
+                <$fh>;
+            };
+            use JSON::PP ();
+            my $json = JSON::PP->new->ascii->pretty->allow_nonref;
+
+            # ddx $content;
+            my $packages = $json->decode($content);
+
+            # ddx $packages;
+            # warn $packages->{count};
+            # warn $packages->{generated_at};
+            grep { $_->{name} =~ m[$query]i || $_->{description} // '' =~ m[\b${query}\b]i } $packages->{packages}->@*;
+        }
+
+        method _search_package( $query, %opts ) {
+            my $bin = $self->find_bin('xrepo') // return ();
+            my ( $out, $rc ) = $self->capture( $bin, 'search', $query );
+            return () if $rc != 0 || $out !~ /\S/;
+            #
+            my @hits;
+            for my $line ( split /\r?\n/, $out ) {
+                if ( $line =~ /^\s*->\s*([^\s:]+?)-([0-9A-Za-z._+v-]+):\s*(.+?)(?:\s*\(in\s+([^)]+)\))?\s*\z/ ) {
+                    push @hits, { name => $1, version => $2, description => $3, provider => 'xrepo', repo => $4 // 'xmake-repo' };
+                }
+            }
+            return @hits;
+        }
+    }
 
     class Xeno::Manager::yum : isa(Xeno::Manager) { }
 
     class Xeno::Manager::zypper : isa(Xeno::Manager) { }
 }
 #
+use Data::Dump;
+ddx Xeno::Manager::xmake->new->search_package('sdl');
+__END__
 binmode STDOUT, ':encoding(UTF-8)';
 binmode STDERR, ':encoding(UTF-8)';
 binmode STDIN;
@@ -851,7 +1567,7 @@ my $gtk_tree = {
     ]
 };
 say;
-my $proceed = $term->show_deps( $gtk_tree, 0 );
+my $proceed = $term->show_deps( $gtk_tree, 1 );
 if ( !$proceed ) {
     say $term->red('Build aborted by user.');
     exit 0;
@@ -887,4 +1603,4 @@ for my $tick ( 1 .. 45 ) {
 }
 $term->task_finish();
 #
-print $term->green( $term->bold( $term->sym('pass_icon') . ' Success:' ) ) . ' Target environment ready for $target.';
+print $term->green( $term->bold( $term->sym('pass_icon') . ' Success:' ) ) . ' Target environment ready for ' . $target;
