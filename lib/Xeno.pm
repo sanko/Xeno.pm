@@ -1397,54 +1397,65 @@ package Xeno v0.0.1 {
     class Xeno::Manager::winget : isa(Xeno::Manager) { }
 
     class Xeno::Manager::xmake : isa(Xeno::Manager) {
+        use JSON::PP;
         sub _location() {return}
-
-        # https://packages.xmake.io/data/packages/wxwidgets.json
-        method search_package ( $query, %opts ) {
-
-            # https://packages.xmake.io/data/index.json
+        field $json = JSON::PP->new->ascii->pretty->allow_nonref;
+        #
+        method filter( $pkg, %opts ) {
             use Data::Dump;
-            my $file = $self->web->fetch('https://packages.xmake.io/data/index.json');
-            ddx $file;
-            my $content = do {
-                open my $fh, '<:encoding(UTF-8)', $file or die "Cannot open file: $!";
-                local $/;    # Sets $/ to undef locally
-                <$fh>;
-            };
-            use JSON::PP ();
-            my $json = JSON::PP->new->ascii->pretty->allow_nonref;
-
-            # ddx $content;
-            my $packages = $json->decode($content);
-
-            # ddx $packages;
-            # warn $packages->{count};
-            # warn $packages->{generated_at};
-            grep { $_->{name} =~ m[$query]i || $_->{description} // '' =~ m[\b${query}\b]i } $packages->{packages}->@*;
+            ddx $pkg->{platforms};
+            ddx \%opts;
+            return () if defined $opts{plat} && !grep { $pkg->{platforms}{$_} ne $opts{plat}{$_} } $pkg->{plat}->@*;
+            $pkg;
         }
 
-        method _search_package( $query, %opts ) {
-            my $bin = $self->find_bin('xrepo') // return ();
-            my ( $out, $rc ) = $self->capture( $bin, 'search', $query );
-            return () if $rc != 0 || $out !~ /\S/;
-            #
-            my @hits;
-            for my $line ( split /\r?\n/, $out ) {
-                if ( $line =~ /^\s*->\s*([^\s:]+?)-([0-9A-Za-z._+v-]+):\s*(.+?)(?:\s*\(in\s+([^)]+)\))?\s*\z/ ) {
-                    push @hits, { name => $1, version => $2, description => $3, provider => 'xrepo', repo => $4 // 'xmake-repo' };
-                }
+        method find_package( $name, %opts ) {
+            try {
+                my $file    = $self->web->fetch( 'https://packages.xmake.io/data/packages/' . $name . '.json' );
+                my $content = do {
+                    open my $fh, '<:encoding(UTF-8)', $file or die "Cannot open file: $!";
+                    local $/;    # Sets $/ to undef locally
+                    <$fh>;
+                };
+                return $self->filter( +{ $json->decode($content)->%*, provider => 'xrepo' }, %opts );
             }
-            return @hits;
+            catch ($e) { }
+        }
+
+        method search_package ( $query, %opts ) {
+            try {
+                my $file    = $self->web->fetch('https://packages.xmake.io/data/index.json');
+                my $content = do {
+                    open my $fh, '<:encoding(UTF-8)', $file or die "Cannot open file: $!";
+                    local $/;    # Sets $/ to undef locally
+                    <$fh>;
+                };
+
+                # ddx $content;
+                my $packages = $json->decode($content);
+
+                # ddx $packages;
+                # warn $packages->{count};
+                # warn $packages->{generated_at};
+                map { $_->{provider} = 'xrepo'; $_ }
+                    grep { $_->{name} =~ m[$query]i || $_->{description} // '' =~ m[\b${query}\b]i } $packages->{packages}->@*;
+            }
+            catch ($e) { warn $e }
         }
     }
 
-    class Xeno::Manager::yum : isa(Xeno::Manager) { }
+    class Xeno::Provider::yum : isa(Xeno::Manager) { }
 
     class Xeno::Manager::zypper : isa(Xeno::Manager) { }
 }
 #
 use Data::Dump;
-ddx Xeno::Manager::xmake->new->search_package('sdl');
+
+#ddx Xeno::Manager::xmake->new->search_package('sdl');
+ddx Xeno::Manager::xmake->new->find_package('libsdl3');
+ddx Xeno::Manager::xmake->new->find_package( 'libsdl3', plat => 'fake' );
+
+# ddx Xeno::Manager::xmake->new->find_package('libsdl3fdsa');
 __END__
 binmode STDOUT, ':encoding(UTF-8)';
 binmode STDERR, ':encoding(UTF-8)';
