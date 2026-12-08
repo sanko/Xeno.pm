@@ -699,6 +699,17 @@ package Xeno v0.0.1 {
         field $task_rendered_lines   = 0;
         #
         ADJUST {    # Windows UTF-8 code page setup (this persists for the entire process so...!)
+
+            # Crash protection...
+            $SIG{INT}     = sub { $self->cleanup_process(); exit 130; };
+            $SIG{TERM}    = sub { $self->cleanup_process(); exit 143; };
+            $SIG{HUP}     = sub { $self->cleanup_process(); exit 129; };
+            $SIG{__DIE__} = sub ($err) { $self->cleanup_process(); warn $err; exit 1; };
+            #
+            binmode STDOUT, ':encoding(UTF-8)';
+            binmode STDERR, ':encoding(UTF-8)';
+            binmode STDIN;
+            #
             return unless $is_windows;
             state $done = 0;
             return if $done;
@@ -711,6 +722,8 @@ package Xeno v0.0.1 {
             $SetConsoleOutputCP->Call(65001);
             $SetConsoleCP->Call(65001);
         }
+        method DESTROY { $self->cleanup_process }
+        #
         method bold($s)    { $no_color ? $s : "\e[1m$s\e[0m" }
         method dim($s)     { $no_color ? $s : "\e[2m$s\e[0m" }
         method rev($s)     {"\e[7m$s\e[0m"}
@@ -952,7 +965,7 @@ package Xeno v0.0.1 {
                 for my $i ( 0 .. $#options ) {
                     print "\r\e[2K";
                     my $opt_str = sprintf '  %-30s', $options[$i];
-                    print $i == $selected ? $self->cyan('>') . ' ' . $self->rev($opt_str) : '  ' . $self->gray( $options[$i] ) . "\n";
+                    say $i == $selected ? $self->cyan('>') . ' ' . $self->rev($opt_str) : '  ' . $self->gray( $options[$i] );
                 }
                 my $k = $self->read_key();
                 exit 1 if $k eq 'CTRL_C';
@@ -968,55 +981,144 @@ package Xeno v0.0.1 {
             }
         }
 
-        method toggle_tree( $title, $items ) {
-            return { map { $_->{id} => $_->{val} } @$items } unless $self->is_interactive();
+        method toggle_tree( $title, $input_items ) {
+
+            # Normalize input (Determine format once at root level)
+            my $is_nested_input = grep { exists $_->{children} } @$input_items;
+            my sub process_nested ( $items, $parent_id = undef ) {
+                my @res;
+                for my $it (@$items) {
+                    my $node = {%$it};
+
+                    # Crucial: assign parent_id to leaf nodes as well!
+                    $node->{depends_on} //= $parent_id if defined $parent_id;
+                    $node->{children} = $it->{children} && ref( $it->{children} ) eq 'ARRAY' ? [ __SUB__->( $it->{children}, $node->{id} ) ] : [];
+                    push @res, $node;
+                }
+                return @res;
+            }
+            my sub process_flat ($items) {
+                my %nodes = map { $_->{id} => { %$_, children => [] } } @$items;
+                my @roots;
+                for my $it (@$items) {
+                    my $id = $it->{id};
+                    if ( my $pid = $it->{depends_on} ) {
+                        if ( $nodes{$pid} ) {
+                            push @{ $nodes{$pid}{children} }, $nodes{$id};
+                        }
+                        else {
+                            push @roots, $nodes{$id};
+                        }
+                    }
+                    else {
+                        push @roots, $nodes{$id};
+                    }
+                }
+                return @roots;
+            }
+            my @tree = $is_nested_input ? process_nested($input_items) : process_flat($input_items);
+
+            # Flatten tree into display order with connected branch lines
+            my sub flatten_tree ( $node, $prefix = '', $is_last = 1, $is_root = 1 ) {
+                my @flat;
+                my $branch       = '';
+                my $child_prefix = $prefix;
+                if ( !$is_root ) {
+                    $branch = $is_last ? $self->sym('branch_last') : $self->sym('branch_item');
+                    $child_prefix .= $is_last ? $self->sym('branch_none') : $self->sym('branch_vert');
+                }
+                push @flat, { node => $node, prefix => $prefix . $branch };
+                my $children = $node->{children} // [];
+                for my $i ( 0 .. $#$children ) {
+                    my $last = ( $i == $#$children );
+                    push @flat, __SUB__->( $children->[$i], $child_prefix, $last, 0 );
+                }
+                return @flat;
+            }
+            my @entries    = map { flatten_tree( $tree[$_], '', ( $_ == $#tree ), 1 ) } 0 .. $#tree;
+            my @flat_nodes = map { $_->{node} } @entries;
+            my %node_map   = map { $_->{id} => $_ } @flat_nodes;
+            #
+            my $is_active;
+            $is_active = sub ($node) {
+                return 0 unless $node->{val};
+                if ( my $pid = $node->{depends_on} ) {
+                    my $parent = $node_map{$pid};
+                    return 0 if !$parent || !$is_active->($parent);
+                }
+                return 1;
+            };
+            my sub is_disabled ($node) {
+                if ( my $pid = $node->{depends_on} ) {
+                    my $parent = $node_map{$pid};
+                    return 1 if !$parent || !$is_active->($parent);
+                }
+                return 0;
+            }
+            return { map { $_->{id} => $is_active->($_) } @flat_nodes } unless $self->is_interactive();
+            #
             $self->enable_raw();
             $self->hide_cursor();
             my $selected = 0;
-            my $lines    = scalar(@$items);
-            print $self->bold($title) . ' ' . $self->gray('(SPACE toggles, ENTER confirms)') . "\n\n" x $lines;
-            my $is_active_by_id;
-            my $is_active = sub ($item) {
-                return 0 if $item->{depends_on} && !$is_active_by_id->( $item->{depends_on} );
-                return $item->{val};
-            };
-            $is_active_by_id = sub ($id) {
-                for my $it ( grep { $_->{id} eq $id } @$items ) {
-                    return ( $it->{val} && $is_active->($it) );
+            my $lines    = scalar @entries;
+            print $self->bold($title) . ' ' . $self->gray('(SPACE toggles, ENTER confirms)') . ( "\n" x ( $lines + 1 ) );
+
+            # Ensure initial cursor starts on the first ENABLED item
+            if ( is_disabled( $entries[$selected]{node} ) ) {
+                for my $i ( 0 .. $#entries ) {
+                    if ( !is_disabled( $entries[$i]{node} ) ) {
+                        $selected = $i;
+                        last;
+                    }
                 }
-                return 0;
-            };
+            }
             while (1) {
                 print "\e[${lines}A";
-                for my $i ( 0 .. $#{$items} ) {
-                    my $it       = $items->[$i];
-                    my $disabled = ( $it->{depends_on} && !$is_active_by_id->( $it->{depends_on} ) );
-                    my $indent   = $it->{depends_on} ? '      '            : '  ';
-                    my $box      = $it->{val}        ? $self->green('[x]') : '[ ]';
-                    print "\r\e[2K" . ( $i == $selected ? $self->cyan('>') : ' ' );
+                for my $i ( 0 .. $#entries ) {
+                    my $entry    = $entries[$i];
+                    my $node     = $entry->{node};
+                    my $disabled = is_disabled($node);
+                    my $box      = $node->{val}        ? $self->green('[x]') : '[ ]';
+                    my $pointer  = ( $i == $selected ) ? $self->cyan('>')    : ' ';
+                    print "\r\e[2K$pointer ";
                     if ($disabled) {
-                        say "$indent" . $self->gray("[-] $it->{label} (requires $it->{depends_on})");
+                        say $entry->{prefix} . $self->gray("[-] $node->{label} (requires $node->{depends_on})");
                     }
                     else {
-                        my $lbl = $i == $selected ? $self->bold( $it->{label} ) : $it->{label};
-                        say "$indent$box $lbl";
+                        my $lbl = ( $i == $selected ) ? $self->bold( $node->{label} ) : $node->{label};
+                        say "$entry->{prefix}$box $lbl";
                     }
                 }
                 my $k = $self->read_key();
                 exit 1 if $k eq 'CTRL_C';
+
+                # Navigation: Skips disabled leaves at any depth level
                 if ( $k eq 'UP' ) {
-                    $selected = ( $selected - 1 ) % @$items;
+                    my $next = $selected;
+                    for ( 1 .. $#entries ) {
+                        $next = ( $next - 1 ) % @entries;
+                        if ( !is_disabled( $entries[$next]{node} ) ) {
+                            $selected = $next;
+                            last;
+                        }
+                    }
                 }
                 elsif ( $k eq 'DOWN' ) {
-                    $selected = ( $selected + 1 ) % @$items;
+                    my $next = $selected;
+                    for ( 1 .. $#entries ) {
+                        $next = ( $next + 1 ) % @entries;
+                        if ( !is_disabled( $entries[$next]{node} ) ) {
+                            $selected = $next;
+                            last;
+                        }
+                    }
                 }
                 elsif ( $k eq 'SPACE' ) {
-                    my $cur      = $items->[$selected];
-                    my $disabled = ( $cur->{depends_on} && !$is_active_by_id->( $cur->{depends_on} ) );
-                    $cur->{val} = $cur->{val} ? 0 : 1 unless $disabled;
+                    my $cur = $entries[$selected]{node};
+                    $cur->{val} = $cur->{val} ? 0 : 1 unless is_disabled($cur);
                 }
                 elsif ( $k eq 'ENTER' ) {
-                    return { map { $_->{id} => $is_active->($_) } @$items };
+                    return { map { $_->{id} => $is_active->($_) } @flat_nodes };
                 }
             }
         }
@@ -1401,22 +1503,132 @@ package Xeno v0.0.1 {
         sub _location() {return}
         field $json = JSON::PP->new->ascii->pretty->allow_nonref;
         #
+        # Platform & architecture normalization
+        my sub normalize_plat ($p) {
+            return undef unless defined $p && $p ne '';
+            my $lp = lc trim($p);
+            return 'macosx'   if $lp =~ /\A(?:macos|darwin|osx)\z/;
+            return 'iphoneos' if $lp =~ /\A(?:ios)\z/;
+            return 'windows'  if $lp =~ /\A(?:win32|win64|win)\z/;
+            return $lp;
+        }
+        my sub normalize_arch ($a) {
+            return undef unless defined $a && $a ne '';
+            my $la = lc trim($a);
+            return 'x86_64' if $la =~ /\A(?:x64|amd64)\z/;
+            return 'i386'   if $la =~ /\A(?:x86|i686)\z/;
+            return 'arm64'  if $la =~ /\A(?:aarch64|arm64-v8a)\z/;
+            return 'armv7'  if $la =~ /\A(?:armeabi-v7a|armv7-a|armv7s)\z/;
+            return $la;
+        }
+        my sub arch_matches ( $req_arch, @supported ) {
+            my $target = normalize_arch($req_arch);
+            for my $cand (@supported) {
+                return true if lc($cand) eq lc($req_arch);
+                return true if normalize_arch($cand) eq $target;
+                return true if $target eq 'arm64' && $cand =~ /arm64/i;
+            }
+            return false;
+        }
+        #
         method filter( $pkg, %opts ) {
             return () unless defined $pkg && ref($pkg) eq 'HASH';
-            if ( defined $opts{plat} && $opts{plat} ne '' ) {
-                my $target_plat = ref( $opts{plat} ) eq 'HASH' ? $opts{plat}{name} : $opts{plat};
 
-                # Check if package specifies supported platforms
-                if ( my $supported = $pkg->{platforms} ) {
-                    if ( ref($supported) eq 'ARRAY' ) {
-                        return () unless grep { $_ eq $target_plat } @$supported;
+            # Clone package hash so we don't mutate cached raw responses
+            my $res = {%$pkg};
+
+            # Platform filtering (`plat`)
+            my $target_plat = normalize_plat( ref( $opts{plat} ) eq 'HASH' ? $opts{plat}{name} : $opts{plat} );
+            if ( defined $target_plat && $target_plat ne '' ) {
+                if ( my $platforms = $res->{platforms} ) {
+                    if ( ref($platforms) eq 'HASH' && scalar keys %$platforms ) {
+
+                        # Match direct platform key or 'cross'
+                        my $matched_key
+                            = exists $platforms->{$target_plat}      ? $target_plat :
+                            exists $platforms->{ lc( $opts{plat} ) } ? lc( $opts{plat} ) :
+                            exists $platforms->{cross}               ? 'cross' :
+                            undef;
+                        return () unless defined $matched_key;
+                        $target_plat = $matched_key;
                     }
-                    elsif ( ref($supported) eq 'HASH' ) {
-                        return () unless exists $supported->{$target_plat};
+                }
+                $res->{plat} = $target_plat;
+            }
+            #
+            # Architecture filtering (`arch`)
+            if ( defined $opts{arch} && $opts{arch} ne '' ) {
+                my $target_arch = $opts{arch};
+                if ( my $platforms = $res->{platforms} ) {
+                    if ( ref($platforms) eq 'HASH' ) {
+                        if ( defined $target_plat && exists $platforms->{$target_plat} ) {
+                            my $supported = $platforms->{$target_plat};
+                            if ( ref($supported) eq 'ARRAY' ) {
+                                return () unless arch_matches( $target_arch, @$supported );
+                            }
+                        }
+                        elsif ( !defined $target_plat ) {
+
+                            # If no platform was specified, ensure arch exists anywhere
+                            my @all_archs = map { ref($_) eq 'ARRAY' ? @$_ : () } values %$platforms;
+                            return () unless arch_matches( $target_arch, @all_archs );
+                        }
+                    }
+                }
+                $res->{arch} = $target_arch;
+            }
+
+            # Version constraint (`version`)
+            if ( defined $opts{version} && $opts{version} ne '' ) {
+                my @candidates = ( $res->{versions} && ref( $res->{versions} ) eq 'ARRAY' ) ? $res->{versions}->@* : ();
+                push @candidates, $res->{latest_version} if !@candidates && $res->{latest_version};
+                return () unless @candidates;
+                try {
+                    my $constraint   = Xeno::Version::Constraint->parse( $opts{version} );
+                    my $best_version = $constraint->select_best(@candidates);
+                    return () unless defined $best_version;    # No versions satisfy the constraint!
+                    $res->{version}         = "$best_version";
+                    $res->{matched_version} = $best_version;
+                }
+                catch ($e) {
+                    return ()
+                };
+            }
+            else {
+                # Fall back to latest available version
+                $res->{version} //= $res->{latest_version} // ( $res->{versions} ? $res->{versions}[-1] : undef );
+            }
+
+            # System package filtering (`system`)
+            if ( $opts{system} ) {
+                my $has_extsource = ( $res->{extsources} && ref( $res->{extsources} ) eq 'ARRAY' && @{ $res->{extsources} } > 0 );
+                my $has_probe     = ( $opts{links} || $opts{includes} || $opts{linkdirs} || $opts{includedirs} );
+
+                # If system-only is requested, ensure package has extsources or probing metadata
+                return () unless $has_extsource || $has_probe;
+                $res->{is_system} = true;
+            }
+
+            # Configs resolution (`configs`)
+            my %resolved_configs;
+            if ( my $pkg_configs = $res->{configs} ) {
+                if ( ref($pkg_configs) eq 'ARRAY' ) {
+                    for my $cfg (@$pkg_configs) {
+                        $resolved_configs{ $cfg->{name} } = $cfg->{default} if exists $cfg->{default};
                     }
                 }
             }
-            return $pkg;
+            if ( defined $opts{configs} && ref( $opts{configs} ) eq 'HASH' ) {
+                for my ( $k, $v )( $opts{configs}->%* ) {
+                    $resolved_configs{$k} = $v;
+                }
+            }
+            $res->{resolved_configs} = \%resolved_configs;
+
+            # Build mode & context metadata
+            $res->{mode}        = $opts{mode} // 'release';
+            $res->{source_type} = $res->{is_system} ? 'system' : 'local';
+            return $res;
         }
 
         method find_package( $name, %opts ) {
@@ -1427,6 +1639,7 @@ package Xeno v0.0.1 {
                     local $/;    # Sets $/ to undef locally
                     <$fh>;
                 };
+                warn $content;
                 return $self->filter( +{ $json->decode($content)->%*, provider => 'xrepo' }, %opts );
             }
             catch ($e) { }
@@ -1448,6 +1661,7 @@ package Xeno v0.0.1 {
                 # warn $packages->{count};
                 # warn $packages->{generated_at};
                 map { $_->{provider} = 'xrepo'; $_ }
+                    map { $self->filter( $_, %opts ) }
                     grep { $_->{name} =~ m[$query]i || $_->{description} // '' =~ m[\b${query}\b]i } $packages->{packages}->@*;
             }
             catch ($e) { warn $e }
@@ -1460,25 +1674,36 @@ package Xeno v0.0.1 {
 }
 #
 use Data::Dump;
+my $mgr = Xeno::Source::xmake->new;
 
+# 1.0.x does not exist for SDL3 so
+my $p1 = $mgr->find_package( 'libsdl3', plat => 'iphoneos', arch => 'arm64', version => '1.0.x' );
+ddx $p1;    # undef
+
+# Matching version constraint (^3.4 resolves to 3.4.20)
+my $p2 = $mgr->find_package( 'libsdl3', plat => 'iphoneos', arch => 'arm64', version => '^3.4', mode => 'debug' );
+ddx $p2->{version};             # "3.4.20"
+ddx $p2->{plat};                # "iphoneos"
+ddx $p2->{arch};                # "arm64"
+ddx $p2->{resolved_configs};    # { wayland => undef, wayland_shared => 1, x11 => 1, x11_shared => 1 }
+
+# Unsupported architecture on iphoneos -> Returns undef
+my $p3 = $mgr->find_package(
+    'libsdl3',
+    plat => 'iphoneos',
+    arch => 'riscv64'           # Not in ["arm64", "x86_64"]
+);
+ddx $p3;                        # undef
+
+#__END__
 #ddx Xeno::Source::xmake->new->search_package('sdl');
 ddx Xeno::Source::xmake->new->find_package('libsdl3');
 ddx Xeno::Source::xmake->new->find_package( 'libsdl3', plat => 'fake' );
 
 # ddx Xeno::Source::xmake->new->find_package('libsdl3fdsa');
-__END__
-binmode STDOUT, ':encoding(UTF-8)';
-binmode STDERR, ':encoding(UTF-8)';
-binmode STDIN;
+#__END__
 #
 my $term = Xeno::UX->new();
-
-# Crash protection...
-$SIG{INT}     = sub { $term->cleanup_process(); exit 130; };
-$SIG{TERM}    = sub { $term->cleanup_process(); exit 143; };
-$SIG{HUP}     = sub { $term->cleanup_process(); exit 129; };
-$SIG{__DIE__} = sub ($err) { $term->cleanup_process(); warn $err; exit 1; };
-END { $term->cleanup_process(); }
 print $term->bold( $term->magenta('=== Xeno Build Engine ===') ) . "\n\n";
 #
 my $target = $term->ask_string( 'Target Triple', 'x86_64-linux-gnu' );
@@ -1489,13 +1714,31 @@ my $toolchain
     = $term->select( 'Select Compiler Toolchain:', 'LLVM/Clang 18.1 (System Default)', 'GCC 14.1 (System Toolchain)', 'Zig C++ Embedded Toolchain' );
 #
 my $features = $term->toggle_tree(
-    'Select Package Features:',
-    [   { id => 'crypto', label => 'OpenSSL Engine',    val => 1 },
-        { id => 'tls13',  label => 'TLS 1.3 Handshake', val => 1, depends_on => 'crypto' },
-        { id => 'asm',    label => 'AVX-512 Assembly',  val => 0, depends_on => 'crypto' },
-        { id => 'zlib',   label => 'zlib-ng Deflate',   val => 1 }
+    'Configure Features:',
+    [   {   id       => 'crypto',
+            label    => 'OpenSSL Engine',
+            val      => true,
+            children => [
+                {   id       => 'tls',
+                    label    => 'TLS Protocols',
+                    val      => true,
+                    children => [
+                        {   id       => 'tls13',
+                            label    => 'TLS 1.3 Ciphers',
+                            val      => true,
+                            children => [ { id => 'kyber', label => 'Post-Quantum (ML-KEM/Kyber)', val => false } ]
+                        },
+                        { id => 'tls12', label => 'TLS 1.2 Legacy', val => false }
+                    ]
+                },
+                { id => 'asm', label => 'AVX-512 Assembly Accelerators', val => true }
+            ]
+        },
+        { id => 'zlib', label => 'zlib-ng Fast Compression', val => true }
     ]
 );
+use Data::Dump;
+ddx $features;
 #
 my $gtk_tree = {
     name        => 'libgtk',
@@ -1587,7 +1830,7 @@ my $gtk_tree = {
         }
     ]
 };
-say;
+say '';
 my $proceed = $term->show_deps( $gtk_tree, 1 );
 if ( !$proceed ) {
     say $term->red('Build aborted by user.');
