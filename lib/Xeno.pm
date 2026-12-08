@@ -1,263 +1,108 @@
 use v5.40;
 use Data::Dump;
-use experimental 'class';
+use experimental qw[builtin class];
 use utf8;
 $|++;
 
 package Xeno v0.0.1 {
+    use Exporter ();
+    our @ISA       = qw[Exporter];
+    our @EXPORT_OK = qw[];
+    sub import { __PACKAGE__->export_to_level( 1, @_ ) }
+    #
+    my $DEFAULT_RESOLVER;
+    sub resolver($class) { $DEFAULT_RESOLVER //= Xeno::Resolver->new }
 
-    class Xeno { }
+    sub set_resolver( $class, $resolver ) {
+        die "Expected a Xeno::Resolver\n" unless $resolver isa Xeno::Resolver;
+        $DEFAULT_RESOLVER = $resolver;
+        $class;
+    }
+
+    sub reset_resolver($class) {
+        undef $DEFAULT_RESOLVER;
+        $class;
+    }
+    sub install ( $class, $spec, %opts ) { $class->resolver->resolve( $spec, %opts ) }
+    sub ensure  ( $class, $spec, %opts ) { $class->install( $spec, %opts ) }
+
+    sub info ( $class, $spec, %opts ) {
+        $class->resolver->info( $spec, %opts );
+    }
+
+    sub test ( $class, $spec, %opts ) {
+        $class->resolver->resolve( $spec, %opts, skip_test => false, force => ( $opts{force} // true ) );
+    }
+
+    sub cflags ( $class, $spec, %opts ) {
+        my $r = $class->ensure( $spec, %opts );
+        return $r->cflags_string(%opts);
+    }
+
+    sub libs ( $class, $spec, %opts ) {
+        my $r = $class->ensure( $spec, %opts );
+        return $r->libs_string(%opts);
+    }
+
+    sub ffi_libs ( $class, $spec, %opts ) {
+        my $r = $class->ensure( $spec, %opts );
+        return wantarray ? $r->ffi_libs : $r->primary_shared_lib;
+    }
+
+    sub xs_args ( $class, $spec, %opts ) {
+        my $r = $class->ensure( $spec, %opts );
+        return $r->xs_args(%opts);
+    }
+    sub search    ( $class, $pattern = '', %opts ) { $class->resolver->repo->search( $pattern, %opts ) }
+    sub list      ( $class, %filter )              { $class->resolver->store->list(%filter) }
+    sub update    ( $class, %opts )                { $class->resolver->repo->update(%opts) }
+    sub providers ( $class, %opts )                { $class->resolver->list_providers(%opts) }
+
+    sub lock ( $class, $specs, %opts ) {
+        my $file     = delete $opts{file} // 'exotic.lock';
+        my $existing = ( $opts{merge} && -f $file ) ? Exotic::Lockfile->read_file($file) : undef;
+        my $lock     = Exotic::Lockfile->generate( $class->resolver, ( ref($specs) eq 'ARRAY' ? $specs : [$specs] ),
+            %opts, ( $existing ? ( existing => $existing ) : () ) );
+        $lock->write_file($file) unless $opts{no_write};
+        return $lock;
+    }
+
+    sub install_locked ( $class, $file = 'exotic.lock', %opts ) {
+        my $lock = Exotic::Lockfile->read_file($file);
+        return $lock->install( $class->resolver, %opts );
+    }
+
+    sub env_for ( $class, $specs, %opts ) {
+        my $base      = delete $opts{base_env} // \%ENV;
+        my @spec_list = ref($specs) eq 'ARRAY' ? $specs->@* : ($specs);
+        die "env_for requires at least one package spec\n" unless @spec_list;
+        my @receipts = map { $class->ensure( $_, %opts ) } @spec_list;
+        my ( $first, @rest ) = @receipts;
+        my $combined = @rest ? $first->combine(@rest) : $first;
+        my $merged   = $combined->build_env($base);
+        my %delta;
+
+        for my $k ( sort keys $merged->%* ) {
+            next if exists $base->{$k} && defined $base->{$k} && defined $merged->{$k} && $base->{$k} eq $merged->{$k};
+            $delta{$k} = $merged->{$k};
+        }
+        return ( $combined, $merged, \%delta );
+    }
+
+    sub fetch_info ( $class, $spec, %opts ) {
+        my $r = $class->ensure( $spec, %opts );
+        { includedirs => [ $r->include_dirs ], linkdirs => [ $r->lib_dirs ], links => [ $r->libs ], defines => [ $r->defines ] };
+    }
+
+    sub export_package ( $class, $spec, $dest, %opts ) {
+        $class->resolver->store->export_slot( $class->ensure( $spec, %opts ), $dest );
+    }
+
+    sub import_package ( $class, $src, %opts ) {
+        $class->resolver->store->import_slot( $src, %opts );
+    }
 
     class Xeno::File { }
-
-    class Xeno::Version {
-        use overload
-            '""'     => sub ( $self, @ ) { $self->raw },
-            '<=>'    => sub ( $a, $b, $swap ) { $swap ? compare( $b, $a ) : compare( $a, $b ) },
-            'cmp'    => sub ( $a, $b, $swap ) { $swap ? compare( $b, $a ) : compare( $a, $b ) },
-            fallback => true;
-        #
-        field $raw  : param : reader;
-        field $core : param : reader = [];
-        field $pre  : param : reader = [];
-        #
-        method is_prerelease () { scalar( $pre->@* ) > 0 }
-        #
-        my sub cmp_pre_tok ( $a, $b ) {
-            my $a_num = $a =~ /\A\d+\z/;
-            my $b_num = $b =~ /\A\d+\z/;
-            return $a <=> $b if $a_num  && $b_num;
-            return -1        if $a_num  && !$b_num;    # SemVer: numeric < alphanumeric
-            return 1         if !$a_num && $b_num;
-            return $a cmp $b;
-        }
-
-        sub parse ( $class, $str ) {
-            return $str if $str isa Xeno::Version;
-            die "Version must be a non-empty string\n" unless defined $str && $str =~ /\S/;
-            my $orig = $str;
-            my $s    = trim $str;
-            $s =~ s/\A[vV](?=\d)//;                    # strip leading 'v' in v1.2.3
-            $s =~ s/\+.*\z//;                          # strip SemVer build metadata
-            my ( $core_str, $pre_str ) = split /-/, $s, 2;
-            die "Invalid version '$orig'\n" unless defined $core_str && $core_str ne '';
-            my @core;
-
-            for my $seg ( split /\./, $core_str, -1 ) {
-                if ( $seg =~ /\A(\d+)([A-Za-z]*)\z/ ) {
-                    push @core, [ int($1), lc($2) ];
-                }
-                else {
-                    die "Invalid version segment '$seg' in '$orig'\n";
-                }
-            }
-            my @pre;
-            if ( defined $pre_str && $pre_str ne '' ) {
-                for my $dot_part ( split /\./, $pre_str ) {
-                    while ( $dot_part =~ /(\d+|[A-Za-z]+|[^A-Za-z0-9]+)/g ) {
-                        my $tok = $1;
-                        push @pre, $tok =~ /\A\d+\z/ ? int($tok) : lc($tok);
-                    }
-                }
-            }
-            return $class->new( raw => $orig, core => \@core, pre => \@pre );
-        }
-
-        sub normalize_distro ( $class, $str ) {
-            return undef unless defined $str && $str =~ /\S/;
-            my $clean = trim $str;
-            $clean =~ s/\A\d+://;                                                                        # epoch (e.g. 1:)
-            $clean =~ s/\+(?:dfsg|ds|repack)[^-]*//i;
-            $clean =~ s/-(?!(?:alpha|beta|rc|pre|dev)\b)[0-9]+(?:ubuntu|deb|el\d|fc\d|[a-z]*\d)*\z//i;
-            return $clean;
-        }
-
-        sub compare ( $a, $b ) {
-            my $va  = $a isa Xeno::Version ? $a : __PACKAGE__->parse($a);
-            my $vb  = $b isa Xeno::Version ? $b : __PACKAGE__->parse($b);
-            my @ca  = $va->core;
-            my @cb  = $vb->core;
-            my $max = @ca > @cb ? @ca : @cb;
-            for my $i ( 0 .. $max - 1 ) {
-                my $sa  = $ca[$i] // [ 0, '' ];
-                my $sb  = $cb[$i] // [ 0, '' ];
-                my $cmp = ( $sa->[0] <=> $sb->[0] ) || ( $sa->[1] cmp $sb->[1] );
-                return $cmp if $cmp != 0;
-            }
-            my @pa = $va->prerelease;
-            my @pb = $vb->prerelease;
-            return 0  if !@pa && !@pb;
-            return -1 if @pa  && !@pb;    # prerelease < release
-            return 1  if !@pa && @pb;
-            my $pmax = @pa > @pb ? @pa : @pb;
-            for my $i ( 0 .. $pmax - 1 ) {
-                return -1 if $i >= @pa;
-                return 1  if $i >= @pb;
-                my $cmp = cmp_pre_tok( $pa[$i], $pb[$i] );
-                return $cmp if $cmp != 0;
-            }
-            return 0;
-        }
-    }
-
-    class Xeno::Version::Constraint {
-        use overload
-            '""'     => sub ( $self, @ ) { $self->raw },
-            fallback => true;
-        field $raw      : param : reader;
-        field $git_ref  : param : reader = undef;
-        field $branches : param : reader = [];
-        #
-        method is_ref () { defined $git_ref }
-        #
-        my sub make_core_ver   (@nums) { Xeno::Version->parse( join '.', @nums ); }
-        my sub expand_wildcard ( $vstr, $orig ) {
-            my @segs = split /\./, $vstr;
-            my $wild = pop @segs;
-            die "Invalid wildcard '$vstr' in '$orig'\n" if $wild !~ /\A(?:\*|x)\z/i || grep {/\D/} @segs;
-            my @low  = map { int($_) } @segs;
-            my @high = @low;
-            $high[-1]++;
-            return ( { op => '>=', ver => make_core_ver( @low, 0 ) }, { op => '<', ver => make_core_ver(@high) } );
-        }
-        my sub expand_caret ($v) {
-            my @nums     = map { $_->[0] } $v->core;
-            my $bump_idx = $#nums;
-            for my $i ( 0 .. $#nums ) {
-                if ( $nums[$i] > 0 ) {
-                    $bump_idx = $i;
-                    last;
-                }
-            }
-            my @high = @nums[ 0 .. $bump_idx ];
-            $high[$bump_idx]++;
-            push @high, 0 while @high < 3;
-            return ( { op => '>=', ver => $v }, { op => '<', ver => make_core_ver(@high) } );
-        }
-        my sub expand_tilde ($v) {
-            my @nums     = map { $_->[0] } $v->core;
-            my $bump_idx = @nums > 2 ? @nums - 2 : @nums - 1;
-            my @high     = @nums[ 0 .. $bump_idx ];
-            $high[$bump_idx]++;
-            push @high, 0 while @high < 3;
-            return ( { op => '>=', ver => $v }, { op => '<', ver => make_core_ver(@high) } );
-        }
-        my sub parse_branch ( $branch_str, $orig ) {
-            my @terms;
-            my $allow_pre = false;
-            my @chunks    = map { trim($_) } split /,/, $branch_str, -1;
-            for my $chunk (@chunks) {
-                die "Empty ',' clause in version constraint '$orig'\n" if $chunk eq '';
-                my $pos = 0;
-                my $len = length($chunk);
-                while ( $pos < $len ) {
-                    if ( substr( $chunk, $pos ) =~ /\A(\s+)/ ) {
-                        $pos += length($1);
-                        next;
-                    }
-                    if ( substr( $chunk, $pos ) =~ /\A(latest|\*|x)\b/i ) {
-                        push @terms, { op => '*', ver => undef };
-                        $pos += length($1);
-                        next;
-                    }
-                    if ( substr( $chunk, $pos ) =~ /\A(!=|>=|<=|=|>|<|\^|~)?\s*([^\s,]+)/ ) {
-                        my ( $op, $vstr ) = ( $1 // '', $2 );
-                        $pos += $+[0];
-                        if ( $op eq '' && $vstr =~ /\A(?:\d+\.)+(?:\*|x)\z/i ) {
-                            push @terms, expand_wildcard( $vstr, $orig );
-                        }
-                        elsif ( $op eq '^' ) {
-                            my $v = Xeno::Version->parse($vstr);
-                            $allow_pre = true if $v->is_prerelease;
-                            push @terms, expand_caret($v);
-                        }
-                        elsif ( $op eq '~' ) {
-                            my $v = Xeno::Version->parse($vstr);
-                            $allow_pre = true if $v->is_prerelease;
-                            push @terms, expand_tilde($v);
-                        }
-                        else {
-                            my $v = Xeno::Version->parse($vstr);
-                            $allow_pre = true if $v->is_prerelease;
-                            push @terms, { op => ( $op eq '' ? '=' : $op ), ver => $v };
-                        }
-                        next;
-                    }
-                    die "Invalid comparator near '" . substr( $chunk, $pos ) . "' in '$orig'\n";
-                }
-            }
-            return { terms => \@terms, allow_pre => $allow_pre };
-        }
-        my sub term_matches ( $term, $ver ) {
-            my $op = $term->{op};
-            return true if $op eq '*';
-            my $cmp = Xeno::Version::compare( $ver, $term->{ver} );
-            return $cmp == 0 if $op eq '=';
-            return $cmp != 0 if $op eq '!=';
-            return $cmp > 0  if $op eq '>';
-            return $cmp >= 0 if $op eq '>=';
-            return $cmp < 0  if $op eq '<';
-            return $cmp <= 0 if $op eq '<=';
-            die "Unknown op '$op'\n";
-        }
-
-        sub parse ( $class, $expr ) {
-            die "Version constraint must be a non-empty string\n" unless defined $expr && $expr =~ /\S/;
-            my $orig = $expr;
-            my $s    = trim($expr);
-            if ( $s =~ /\A#(\S+)\z/ ) {
-                return $class->new( raw => $orig, git_ref => $1 );
-            }
-            my @branches;
-            for my $branch_str ( split /\s*\|\|\s*/, $s, -1 ) {
-                $branch_str = trim($branch_str);
-                die "Empty '||' branch in version constraint '$orig'\n" if $branch_str eq '';
-                push @branches, parse_branch( $branch_str, $orig );
-            }
-            return $class->new( raw => $orig, branches => \@branches );
-        }
-
-        method satisfies ($candidate) {
-            if ( $self->is_ref ) {
-                return "$candidate" eq $git_ref || "$candidate" eq "#$git_ref";
-            }
-            my $ver = $candidate isa Xeno::Version ? $candidate : Xeno::Version->parse($candidate);
-            for my $branch ( $branches->@* ) {
-                next if $ver->is_prerelease && !$branch->{allow_pre};
-                my $ok = true;
-                for my $term ( $branch->{terms}->@* ) {
-                    if ( !term_matches( $term, $ver ) ) {
-                        $ok = false;
-                        last;
-                    }
-                }
-                return true if $ok;
-            }
-            return false;
-        }
-
-        method and ($other) {
-            my $rhs = $other isa Xeno::Version::Constraint ? $other : __CLASS__->parse($other);
-            if ( $self->is_ref || $rhs->is_ref ) {
-                die "Cannot intersect incompatible git refs\n" unless $self->is_ref && $rhs->is_ref && $git_ref eq $rhs->git_ref;
-                return $self;
-            }
-            my @merged;
-            for my $b1 ( $branches->@* ) {
-                for my $b2 ( $rhs->branches ) {
-                    push @merged,
-                        { terms => [ $b1->{terms}->@*, $b2->{terms}->@* ], allow_pre => ( $b1->{allow_pre} || $b2->{allow_pre} ) ? true : false };
-                }
-            }
-            return __CLASS__->new( raw => "($raw) && (" . $rhs->raw . ')', branches => \@merged );
-        }
-
-        method select_best (@candidates) {
-            my @parsed = map { $_ isa Xeno::Version ? $_ : Xeno::Version->parse($_) } grep { $self->satisfies($_) } @candidates;
-            return undef unless @parsed;
-            return ( sort { Xeno::Version::compare( $b, $a ) } @parsed )[0];
-        }
-    }
 
     class Xeno::Fetch {
         use Archive::Tar          ();
@@ -909,19 +754,20 @@ package Xeno v0.0.1 {
         method ask_string( $prompt, $default = '' ) {
             return $default unless $self->is_interactive();
             $self->enable_raw();
-            $self->show_cursor();
             my $buffer     = '';
             my $cursor_pos = 0;
             my $render     = sub {
-                print "\r\e[2K" . $self->bold($prompt) . ': ';
+                my $out = "\e[?25l\r\e[2K" . $self->bold($prompt) . ': ';
                 if ( length($buffer) == 0 && length($default) > 0 ) {
-                    print $self->gray($default) . "\e[" . length($default) . 'D';
+                    $out .= $self->gray($default) . "\e[" . length($default) . 'D';
                 }
                 else {
-                    print $buffer;
+                    $out .= $buffer;
                     my $shift = length($buffer) - $cursor_pos;
-                    print "\e[${shift}D" if $shift > 0;
+                    $out .= "\e[${shift}D" if $shift > 0;
                 }
+                $out .= "\e[?25h";
+                print $out;
             };
             $render->();
             while (1) {
@@ -945,8 +791,9 @@ package Xeno v0.0.1 {
                         $cursor_pos--;
                     }
                 }
-                elsif ( length($k) == 1 && ord($k) >= 32 ) {
-                    substr $buffer, $cursor_pos, 0, $k;
+                elsif ( $k eq 'SPACE' || ( length($k) == 1 && ord($k) >= 32 ) ) {
+                    my $char_to_insert = ( $k eq 'SPACE' ) ? ' ' : $k;
+                    substr $buffer, $cursor_pos, 0, $char_to_insert;
                     $cursor_pos++;
                 }
                 $render->();
@@ -1492,8 +1339,6 @@ package Xeno v0.0.1 {
 
     class Xeno::Source::scoop : isa(Xeno::Source) { }
 
-    class Xeno::Source::system : isa(Xeno::Source) { }
-
     class Xeno::Source::vcpkg : isa(Xeno::Source) { }
 
     class Xeno::Source::winget : isa(Xeno::Source) { }
@@ -1673,6 +1518,7 @@ package Xeno v0.0.1 {
     class Xeno::Source::zypper : isa(Xeno::Source) { }
 }
 #
+__END__
 use Data::Dump;
 my $mgr = Xeno::Source::xmake->new;
 

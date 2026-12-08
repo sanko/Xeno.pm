@@ -1,0 +1,223 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Version::Constraint - Version range, wildcard, SemVer, and git ref constraint resolution
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::Version::Constraint;
+
+    # Parse SemVer / range / wildcard / git ref expressions
+    my $c1 = Xeno::Version::Constraint->parse('^1.2.0');
+    my $c2 = Xeno::Version::Constraint->parse('>=1.5.0, <2.0.0 || #main');
+
+    # Combine constraints logically
+    my $both = $c1->and('>=1.4.0');
+
+    # Test candidate versions
+    if ( $both->satisfies('1.6.2') ) {
+        say 'Compatible!';
+    }
+
+    # Pick the highest matching candidate
+    my $best = $c1->select_best( '1.1.0', '1.2.0', '1.9.4', '2.0.0' );
+    say "$best"; # '1.9.4'
+
+=head1 DESCRIPTION
+
+C<Xeno::Version::Constraint> parses and evaluates package version constraints and git reference specifiers against
+L<Xeno::Version> values.
+
+=head1 CONSTRAINT SYNTAX
+
+=over
+
+=item * B<Exact / Bare>
+
+C<1.2.3>, C<=1.2.3>
+
+=item * B<Comparators>
+
+C<!=>, C<< > >>, C<< >= >>, C<< < >>, C<< <= >>
+
+=item * B<Wildcards>
+
+Global wildcards C<*>, C<x>, C<latest> (case-insensitive) match any non-prerelease version. Partial wildcards like
+C<1.2.x>, C<1.2.*>, or C<3.*> expand to bounded ranges (e.g., C<1.2.x> expands to C<< >=1.2.0, <1.3 >>).
+
+=item * B<Caret (C<^>)>
+
+Allows updates that do not modify the left-most non-zero core digit:
+
+    ^1.2.3   # >=1.2.3, <2.0.0
+    ^0.2.3   # >=0.2.3, <0.3.0
+    ^0.0.3   # >=0.0.3, <0.0.4
+    ^0.0.0   # >=0.0.0, <0.0.1
+
+=item * B<Tilde (C<~>)>
+
+Allows patch-level updates when minor is given, or minor-level updates when only major is given:
+
+    ~1.2.3   # >=1.2.3, <1.3.0
+    ~1.2     # >=1.2,   <1.3.0
+    ~1       # >=1,     <2.0.0
+
+=item * B<AND Conjunction>
+
+Comma- or whitespace-separated terms within a branch must all match:
+
+    >=1.0.0, <2.0.0, !=1.5.0
+    >=1.0.0 <=1.2.0
+
+=item * B<OR Disjunction>
+
+C<||>-separated branches succeed if any branch matches:
+
+    ^1.2.0 || ^3.0.0
+
+=item * B<Git Ref>
+
+A leading C<#> followed by a branch, tag, or commit hash (e.g., C<#main>, C<#release-3.4.20>).
+
+=item * B<Prereleases>
+
+Prerelease candidates (e.g., C<1.2.0-beta.1>) are excluded by default and only satisfy a branch if that branch itself
+contains a comparator with a prerelease version (such as C<< >=1.0.0-alpha.1 >>).
+
+=back
+
+=head1 OVERLOADING
+
+=over
+
+=item * C<""> (Stringification)
+
+Returns C<< $self->raw >>.
+
+    my $c = Xeno::Version::Constraint->parse('^3.4');
+    say "$c"; # '^3.4'
+
+=back
+
+=head1 CLASS METHODS
+
+=head2 C<parse( $expression )>
+
+    my $constraint = Xeno::Version::Constraint->parse($expr);
+
+Parses a constraint expression or C<#ref> string into a C<Xeno::Version::Constraint> instance.
+
+Dies if C<$expr> is undefined, blank, contains an empty C<||> branch, contains an empty C<,> clause, uses an invalid
+wildcard (like C<1.x.2>), or has malformed version terms.
+
+    my $c = Xeno::Version::Constraint->parse('>=1.2.0, <2.0.0 || ^3.0');
+    my $ref = Xeno::Version::Constraint->parse('#v3.4.20');
+
+=head1 INSTANCE METHODS
+
+=head2 C<new( ... )>
+
+    my $c = Xeno::Version::Constraint->new(
+        raw      => '^1.0',
+        branches => \@branches
+    );
+
+    my $ref = Xeno::Version::Constraint->new(
+        raw     => '#main',
+        git_ref => 'main'
+    );
+
+Low-level constructor. Prefer L<parse/C<parse( $expression )>> for string expressions.
+
+=head2 C<raw( )>
+
+    my $str = $c->raw;
+
+Returns the original unparsed constraint expression string.
+
+    say Xeno::Version::Constraint->parse(' ^1.2 ')->raw; # ' ^1.2 '
+
+=head2 C<git_ref( )>
+
+    my $ref = $c->git_ref;
+
+Returns the git reference name (without the leading C<#>) if this constraint is a git ref, or C<undef> otherwise.
+
+    my $c = Xeno::Version::Constraint->parse('#v3.4.20');
+    say $c->git_ref; # 'v3.4.20'
+
+=head2 C<is_ref( )>
+
+    my $bool = $c->is_ref;
+
+Returns true if the constraint represents a git ref (C<#...>), false otherwise.
+
+    say Xeno::Version::Constraint->parse('#main')->is_ref ? 'git' : 'semver';
+
+=head2 C<branches( )>
+
+    my @branches = $c->branches;
+
+Returns the list of parsed OR-branch hashrefs (each containing C<terms> and C<allow_pre>), or an empty list for git ref
+constraints.
+
+    my $c = Xeno::Version::Constraint->parse('^1.0 || ^2.0');
+    say scalar($c->branches); # 2
+
+=head2 C<satisfies( )>
+
+    my $bool = $c->satisfies($candidate);
+
+Evaluates whether C<$candidate> (a L<Xeno::Version> object or version/ref string) satisfies this constraint. For git
+refs, matches either C<ref> or C<#ref> by exact string equality.
+
+    my $c = Xeno::Version::Constraint->parse('~1.2.0');
+    say $c->satisfies('1.2.9'); # true
+    say $c->satisfies('1.3.0'); # false
+
+    my $g = Xeno::Version::Constraint->parse('#main');
+    say $g->satisfies('main');  # true
+    say $g->satisfies('#main'); # true
+
+=head2 C<and( $other )>
+
+    my $combined = $c->and( $other );
+
+Returns a new C<Xeno::Version::Constraint> representing the logical intersection of C<$c> and C<$other> (another
+C<Xeno::Version::Constraint> or a constraint string). Distributes across C<||> branches via Cartesian product.
+
+Dies if intersecting a git ref with a non-identical git ref or with a SemVer constraint.
+
+    my $a = Xeno::Version::Constraint->parse('>=1.0.0, <2.0.0 || >=3.0.0');
+    my $b = $a->and('>=1.5.0, <3.5.0');
+    say $b->satisfies('1.6.0'); # true
+    say $b->satisfies('3.5.0'); # false
+
+=head2 C<select_best( @candidates )>
+
+    my $best = $c->select_best(@candidates);
+
+Filters C<@candidates> (strings or L<Xeno::Version> objects) to those satisfying C<$c>, sorts descending via
+L<Xeno::Version/compare>, and returns the highest matching L<Xeno::Version> object, or C<undef> if none match.
+
+    my $c = Xeno::Version::Constraint->parse('^3.2.0');
+    my $best = $c->select_best( '2.9.0', '3.2.0', '3.4.20', '3.5.0-rc1', '4.0.0' );
+    say "$best"; # '3.4.20'
+
+=head1 SEE ALSO
+
+L<Xeno::Version>, L<Xeno::Spec>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

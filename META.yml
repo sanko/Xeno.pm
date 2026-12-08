@@ -23,102 +23,103 @@ provides:
   Xeno:
     file: lib/Xeno.pm
     version: v0.0.1
+  Xeno::Fetch:
+    file: lib/Xeno.pm
   Xeno::File:
     file: lib/Xeno.pm
   Xeno::Language:
     file: lib/Xeno.pm
-  Xeno::Lanuage::ascendc:
+  Xeno::Language::ascendc:
     file: lib/Xeno.pm
-  Xeno::Lanuage::asm:
+  Xeno::Language::asm:
     file: lib/Xeno.pm
-  Xeno::Lanuage::c:
+  Xeno::Language::c:
     file: lib/Xeno.pm
-  Xeno::Lanuage::cpp:
+  Xeno::Language::cpp:
     file: lib/Xeno.pm
-  Xeno::Lanuage::csharp:
+  Xeno::Language::csharp:
     file: lib/Xeno.pm
-  Xeno::Lanuage::cuda:
+  Xeno::Language::cuda:
     file: lib/Xeno.pm
-  Xeno::Lanuage::dlang:
+  Xeno::Language::dlang:
     file: lib/Xeno.pm
-  Xeno::Lanuage::fortran:
+  Xeno::Language::fortran:
     file: lib/Xeno.pm
-  Xeno::Lanuage::golang:
+  Xeno::Language::golang:
     file: lib/Xeno.pm
-  Xeno::Lanuage::kotlin:
+  Xeno::Language::kotlin:
     file: lib/Xeno.pm
-  Xeno::Lanuage::msrc:
+  Xeno::Language::msrc:
     file: lib/Xeno.pm
-  Xeno::Lanuage::nim:
+  Xeno::Language::nim:
     file: lib/Xeno.pm
-  Xeno::Lanuage::objcpp:
+  Xeno::Language::objcpp:
     file: lib/Xeno.pm
-  Xeno::Lanuage::pascal:
+  Xeno::Language::pascal:
     file: lib/Xeno.pm
-  Xeno::Lanuage::rust:
+  Xeno::Language::perl:
     file: lib/Xeno.pm
-  Xeno::Lanuage::swift:
+  Xeno::Language::rust:
     file: lib/Xeno.pm
-  Xeno::Lanuage::zig:
+  Xeno::Language::swift:
     file: lib/Xeno.pm
-  Xeno::Manager:
+  Xeno::Language::zig:
     file: lib/Xeno.pm
-  Xeno::Manager::apt:
+  Xeno::Source:
     file: lib/Xeno.pm
-  Xeno::Manager::brew:
+  Xeno::Source::apt:
     file: lib/Xeno.pm
-  Xeno::Manager::cargo:
+  Xeno::Source::brew:
     file: lib/Xeno.pm
-  Xeno::Manager::chogo:
+  Xeno::Source::cargo:
     file: lib/Xeno.pm
-  Xeno::Manager::clib:
+  Xeno::Source::chogo:
     file: lib/Xeno.pm
-  Xeno::Manager::cmake:
+  Xeno::Source::clib:
     file: lib/Xeno.pm
-  Xeno::Manager::conan:
+  Xeno::Source::cmake:
     file: lib/Xeno.pm
-  Xeno::Manager::conda:
+  Xeno::Source::conan:
     file: lib/Xeno.pm
-  Xeno::Manager::dub:
+  Xeno::Source::conda:
     file: lib/Xeno.pm
-  Xeno::Manager::kotlin:
+  Xeno::Source::cpan:
     file: lib/Xeno.pm
-  Xeno::Manager::nimble:
+  Xeno::Source::dub:
     file: lib/Xeno.pm
-  Xeno::Manager::nix:
+  Xeno::Source::github:
     file: lib/Xeno.pm
-  Xeno::Manager::nuget:
+  Xeno::Source::kotlin:
     file: lib/Xeno.pm
-  Xeno::Manager::pacman:
+  Xeno::Source::nimble:
     file: lib/Xeno.pm
-  Xeno::Manager::pkg:
+  Xeno::Source::nix:
     file: lib/Xeno.pm
-  Xeno::Manager::pkgconfig:
+  Xeno::Source::nuget:
     file: lib/Xeno.pm
-  Xeno::Manager::portage:
+  Xeno::Source::pacman:
     file: lib/Xeno.pm
-  Xeno::Manager::scoop:
+  Xeno::Source::pkg:
     file: lib/Xeno.pm
-  Xeno::Manager::system:
+  Xeno::Source::pkgconfig:
     file: lib/Xeno.pm
-  Xeno::Manager::vcpkg:
+  Xeno::Source::portage:
     file: lib/Xeno.pm
-  Xeno::Manager::winget:
+  Xeno::Source::scoop:
     file: lib/Xeno.pm
-  Xeno::Manager::xmake:
+  Xeno::Source::vcpkg:
     file: lib/Xeno.pm
-  Xeno::Manager::yum:
+  Xeno::Source::winget:
     file: lib/Xeno.pm
-  Xeno::Manager::zypper:
+  Xeno::Source::xmake:
     file: lib/Xeno.pm
-  Xeno::Option:
+  Xeno::Source::yum:
     file: lib/Xeno.pm
-  Xeno::Option::Bool:
+  Xeno::Source::zypper:
     file: lib/Xeno.pm
-  Xeno::Option::List:
-    file: lib/Xeno.pm
-  Xeno::Option::String:
-    file: lib/Xeno.pm
+  Xeno::Spec:
+    file: lib/Xeno/Spec.pm
+    version: v0.0.1
   Xeno::Tool:
     file: lib/Xeno.pm
   Xeno::Tool::autoconf:
@@ -145,6 +146,14 @@ provides:
     file: lib/Xeno.pm
   Xeno::Tool::xmake:
     file: lib/Xeno.pm
+  Xeno::UX:
+    file: lib/Xeno.pm
+  Xeno::Version:
+    file: lib/Xeno/Version.pm
+    version: v0.0.1
+  Xeno::Version::Constraint:
+    file: lib/Xeno/Version/Constraint.pm
+    version: v0.0.1
 requires:
   Data::Dump: '0'
 resources:

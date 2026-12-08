@@ -1,0 +1,294 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Spec - Package requirement specifier parser, normalizer, and builder
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::Spec;
+
+    # Parse a full package specification
+    my $spec = Xeno::Spec->parse(
+        'xrepo::boost/filesystem,system@>=1.80[+shared,-tests,pic="on"]'
+    );
+
+    say $spec->provider;          # 'xrepo'
+    say $spec->name;              # 'boost'
+    say $spec->component_string;  # 'filesystem,system'
+    say $spec->version_string;    # '>=1.80'
+    say $spec->option('shared');  # true
+    say $spec->option('pic');     # 'on'
+
+    if ( $spec->matches_version('1.84.0') ) {
+        say "Satisfied by 1.84.0";
+    }
+
+    # Produce an updated immutable copy with overrides
+    my $custom = $spec->with_overrides(
+        version => '<1.85',
+        without => ['shared'],
+        opts    => { cxxstd => '20' }
+    );
+
+    say "$custom";
+    # xrepo::boost/filesystem,system@(>=1.80) && (<1.85)[cxxstd=20,pic=on,-shared,-tests]
+
+=head1 DESCRIPTION
+
+C<Xeno::Spec> parses, validates, queries, transforms, and serializes xmake/xrepo-style package dependency
+specifications into structured, immutable objects.
+
+=head1 SPEC GRAMMAR
+
+Specifications follow the general form:
+
+    [provider::]name[/comp1,comp2][@version_or_ref][options]
+
+=over
+
+=item * B<Provider (optional)>
+
+Prefix separated by C<::> (e.g., C<xrepo::>, C<apt::>, C<github::>). Normalized to lowercase. Must match
+C<\A[A-Za-z_][A-Za-z0-9_-]*\z>.
+
+=item * B<Name (required)>
+
+Package identifier. For most providers, a single C</> splits components from the package name (e.g.,
+C<boost/filesystem,system>). Slashes are preserved in the package name when:
+
+=over
+
+=item * The provider is C<github>, C<clib>, C<go>, or C<conan> (e.g., C<github::libsdl-org/SDL>)
+
+=item * The name is scoped with a leading C<@> (e.g., C<@scope/pkg>)
+
+=item * The prefix before C</> contains a dot C<.> (e.g., C<example.com/pkg>)
+
+=back
+
+=item * B<Components (optional)>
+
+Comma- or C<+>-separated component names after C</>, or supplied via C<components="..."> / C<component=...> inside
+C<[...]> (note that multi-component option values inside C<[...]> must be quoted so the comma is not treated as an
+option separator). Deduplicated while preserving order.
+
+=item * B<Version / Git Ref (optional)>
+
+Introduced by C<@> and parsed via L<Xeno::Version::Constraint>. Accepts SemVer ranges (C<@>=1.0, ^2.0>) or git refs
+(C<@#main>).
+
+=item * B<Options (optional)>
+
+Bracketed list C<[...]> of comma-separated entries:
+
+=over
+
+=item * C<+flag>: sets boolean C<true>
+
+=item * C<-flag>: sets boolean C<false>
+
+=item * C<key=value>: unquoted values (no whitespace, commas, or brackets) or single-/double-quoted strings (C<"> supports C<\"> and C<\\> escapes)
+
+=back
+
+=back
+
+=head1 CLASS METHODS
+
+=head2 C<parse( $input, [ %overrides ] )>
+
+    my $spec = Xeno::Spec->parse( $input );
+    my $spec = Xeno::Spec->parse( $input, %overrides );
+
+Parses C<$input> into a C<Xeno::Spec> object. If C<%overrides> are provided, returns the result of calling
+L<with_overrides|/C<with_overrides( %ov )>> on the parsed spec.
+
+Dies with a descriptive message on malformed inputs (missing name, invalid provider/option keys, unclosed C<[>,
+trailing garbage, empty C<@>, etc.).
+
+    my $s = Xeno::Spec->parse(
+        'openssl@>=3.0[+shared]',
+        without => ['shared'],
+        version => '<3.3'
+    );
+
+=head1 INSTANCE METHODS
+
+=head2 C<new( ... )>
+
+    my $spec = Xeno::Spec->new(
+        provider   => 'xrepo',
+        name       => 'libsdl3',
+        version    => '^3.4',
+        options    => { shared => true },
+        components => ['main'],
+    );
+
+Direct constructor. Converts string C<version> values into L<Xeno::Version::Constraint> objects and validates provider,
+name, and option keys.
+
+=head2 C<provider( )>
+
+    my $prov = $spec->provider;
+
+Returns the lowercase provider string, or C<undef> if none was specified.
+
+    say Xeno::Spec->parse('Brew::cmake')->provider; # 'brew'
+
+=head2 C<name( )>
+
+    my $name = $spec->name;
+
+Returns the package name.
+
+    say Xeno::Spec->parse('boost/filesystem')->name; # 'boost'
+
+=head2 C<version( )>
+
+    my $constraint = $spec->version;
+
+Returns the L<Xeno::Version::Constraint> object, or C<undef> if unversioned.
+
+    my $c = Xeno::Spec->parse('fmt@^10.0')->version;
+
+=head2 C<version_string( )>
+
+    my $str = $spec->version_string;
+
+Returns the raw version expression string (C<< $spec->version->raw >>), or C<undef> if unversioned.
+
+    say Xeno::Spec->parse('fmt@^10.0')->version_string; # '^10.0'
+
+=head2 C<options( )>
+
+    my $hashref = $spec->options;
+
+Returns a shallow copy hashref of all parsed options. Mutating the returned hashref does not affect C<$spec>.
+
+    my $opts = $spec->options; # { shared => true, pic => 'on' }
+
+=head2 C<option( $key )>
+
+    my $val = $spec->option($key);
+
+Returns the value of option C<$key>, or C<undef> if not set. Boolean flags return Perl C<true> / C<false> values
+(testable via C<builtin::is_bool>).
+
+    if ( $spec->option('shared') ) {
+        say "Shared build enabled";
+    }
+
+=head2 C<has_provider( )>
+
+    my $bool = $spec->has_provider;
+
+Returns true if C<provider> is defined.
+
+    say $spec->has_provider ? 'explicit provider' : 'default search';
+
+=head2 C<has_version( )>
+
+    my $bool = $spec->has_version;
+
+Returns true if a version constraint or git ref is attached.
+
+    say "Pinned!" if $spec->has_version;
+
+=head2 C<has_options( )>
+
+    my $bool = $spec->has_options;
+
+Returns true if one or more options are set on the spec.
+
+    say "Configured" if $spec->has_options;
+
+=head2 C<components( )>
+
+    my @comps = $spec->components;
+
+Returns the list of requested component names.
+
+    my @c = Xeno::Spec->parse('boost/asio,beast')->components; # ('asio', 'beast')
+
+=head2 C<has_components( )>
+
+    my $bool = $spec->has_components;
+
+Returns true if one or more components are requested.
+
+    say "Partial install" if $spec->has_components;
+
+=head2 C<component_string( )>
+
+    my $str = $spec->component_string;
+
+Returns all components joined by C<,>, or C<''> if none are present.
+
+    say Xeno::Spec->parse('qt6/core+gui')->component_string; # 'core,gui'
+
+=head2 C<matches_version( $candidate )>
+
+    my $bool = $spec->matches_version($candidate);
+
+Returns true if the spec has no version constraint, or if C<$candidate> (string or L<Xeno::Version>) satisfies C<<
+$spec->version >>.
+
+    my $s = Xeno::Spec->parse('zlib@^1.2');
+    say $s->matches_version('1.3.1'); # true
+    say $s->matches_version('2.0.0'); # false
+
+=head2 C<with_overrides( %ov )>
+
+    my $new_spec = $spec->with_overrides( %ov );
+
+Returns a new C<Xeno::Spec> instance with the specified overrides applied without mutating C<$spec>. Supported keys in
+C<%ov>:
+
+=over
+
+=item * C<provider =E<gt> $str>: replaces the provider.
+
+=item * C<version =E<gt> $str_or_constraint>: intersects with any existing version constraint via L<Xeno::Version::Constraint/and>, or sets it if none existed.
+
+=item * C<with =E<gt> \@flags>: sets each listed option to boolean C<true>.
+
+=item * C<without =E<gt> \@flags>: sets each listed option to boolean C<false>.
+
+=item * C<opts =E<gt> \%kv>: merges arbitrary key/value pairs into options.
+
+=item * C<components =E<gt> \@list | $csv_str>: replaces the component list.
+
+=back
+
+    my $updated = $spec->with_overrides(
+        version    => '>=1.82',
+        with       => ['lto'],
+        without    => ['tests'],
+        opts       => { cflags => '-O3' },
+        components => [ 'core', 'net' ]
+    );
+
+=head2 C<to_string( )>
+
+    my $str = $spec->to_string;
+
+Serializes the spec back into canonical string form. Options are emitted sorted by key: booleans as C<+key>/C<-key>,
+safe bare values unquoted, and values containing spaces, quotes, backslashes, or empty strings wrapped in double quotes
+with C<"> and C<\> escaped.
+
+    my $s = Xeno::Spec->parse('xrepo::zlib@>=1.2[+shared,note="hi there"]');
+    say $s->to_string; # 'xrepo::zlib@>=1.2[note="hi there",+shared]'
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

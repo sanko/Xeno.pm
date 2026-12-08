@@ -1,0 +1,189 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Version - Version parsing, distro normalization, and SemVer comparison
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::Version;
+
+    # Parsing and comparing versions
+    my $v1 = Xeno::Version->parse('v1.2.3+build.9');
+    my $v2 = Xeno::Version->parse('1.10.0-rc.1');
+
+    say $v1->raw;            # 'v1.2.3+build.9'
+    say $v1 < $v2 ? 1 : 0;   # 1 (numeric version comparison)
+    say $v2->is_prerelease;  # 1
+
+    # Normalizing OS distribution versions
+    my $clean = Xeno::Version->normalize_distro('1:2.4.1+dfsg1-3ubuntu2');
+    say $clean;              # '2.4.1'
+
+=head1 DESCRIPTION
+
+C<Xeno::Version> parses concrete version strings (SemVer, numeric dotted versions, and OpenSSL-style alphanumeric patch
+suffixes like C<1.0.2k>), compares them with SemVer precedence rules, and strips OS distribution packaging noise.
+
+For range expressions and git ref matching, see L<Xeno::Version::Constraint>.
+
+=head1 OVERLOADING
+
+=over
+
+=item * C<""> (Stringification)
+
+Returns C<< $self->raw >>.
+
+    my $v = Xeno::Version->parse( 'v1.0.0' );
+    say "$v"; # 'v1.0.0'
+
+=item * C<< <=> >> and C<cmp>
+
+Both numeric and string comparison operators delegate to L<compare/C<compare( $a, $b )>> and support comparing a
+C<Xeno::Version> against either another C<Xeno::Version> or a plain version string in either operand position.
+
+    my $v = Xeno::Version->parse('1.2.0');
+    say 'yes' if $v < '1.10.0';
+    say 'yes' if '1.2' == $v;
+    say 'yes' if $v lt '1.10.0';
+
+=back
+
+=head1 CLASS METHODS
+
+=head2 C<parse( $str )>
+
+    my $ver = Xeno::Version->parse( $str );
+
+Parses C<$str> into a C<Xeno::Version> instance. If C<$str> is already a C<Xeno::Version>, it is returned directly.
+
+Parsing rules:
+
+=over
+
+=item * Leading/trailing whitespace is trimmed for parsing, while L<raw/C<raw( )>> preserves C<$str>.
+
+=item * A leading C<v> or C<V> followed by a digit (e.g., C<v1.2.3>) is stripped.
+
+=item * Build metadata (C<+...>) is ignored for comparison purposes.
+
+=item * Core dot-separated segments may carry an optional ASCII letter suffix (e.g., C<1.0.2k>), lowercased.
+
+=item * Prerelease tokens after C<-> are split on C<.> and tokenized into integers and lowercase strings.
+
+=back
+
+Dies if C<$str> is undefined, blank, missing a core version, or contains malformed segments.
+
+    my $v = Xeno::Version->parse( 'v1.0.2k-rc.1+git42' );
+    # core: ([1,''], [0,''], [2,'k']), prerelease: ('rc', 1)
+
+=head2 C<normalize_distro( $str )>
+
+    my $clean = Xeno::Version->normalize_distro($str);
+
+Strips common Linux distribution packaging artifacts from a version string while preserving genuine upstream prerelease
+tags (C<-alpha>, C<-beta>, C<-rc>, C<-pre>, C<-dev>).
+
+Removes:
+
+=over
+
+=item * Leading epochs (e.g., C<1:>)
+
+=item * Repack markers (C<+dfsg...>, C<+ds...>, C<+repack...>)
+
+=item * Trailing distro revisions (e.g., C<-2ubuntu1>, C<-4deb12u1>, C<-3el9>, C<-1fc40>)
+
+=back
+
+Returns C<undef> if C<$str> is undefined or whitespace-only.
+
+    say Xeno::Version->normalize_distro( '1:3.2.1+dfsg-1ubuntu2' ); # '3.2.1'
+    say Xeno::Version->normalize_distro( '3.2.1-rc2' );           # '3.2.1-rc2'
+
+=head1 SUBROUTINES
+
+=head2 C<compare( $, $b )>
+
+    my $cmp = Xeno::Version::compare( $a, $b );
+
+Compares two versions (each a C<Xeno::Version> or string), returning C<-1>, C<0>, or C<1>. This is a package subroutine
+rather than a class method (call as C<Xeno::Version::compare($a, $b)> or via C<< <=> >> / C<cmp>).
+
+Comparison follows SemVer precedence:
+
+=over
+
+=item * Core segments are compared numerically, then lexically by optional suffix, padding missing trailing segments with C<[0, '']>.
+
+=item * Any prerelease version sorts lower than its corresponding release version.
+
+=item * Prerelease tokens compare numerically if both are integers; numeric tokens sort lower than non-numeric tokens; otherwise lexical comparison applies.
+
+=back
+
+    say Xeno::Version::compare( '1.2', '1.2.0' );         # 0
+    say Xeno::Version::compare( '1.0.0-1', '1.0.0-rc1' ); # -1
+
+=head1 INSTANCE METHODS
+
+=head2 C<new( ... )>
+
+    my $ver = Xeno::Version->new(
+        raw  => '1.2.3-alpha.1',
+        core => [ [1, ''], [2, ''], [3, ''] ],
+        pre  => [ 'alpha', 1 ]
+    );
+
+Low-level constructor. Prefer L<parse/C<parse( $str )>> for string inputs.
+
+=head2 C<raw( )>
+
+    my $str = $ver->raw;
+
+Returns the original unparsed string supplied to L<parse/C<parse( $str )>> or L<new/C<new( ... )>>.
+
+=head2 C<core( )>
+
+    my @segments = $ver->core;
+
+Returns the list of core version tuples C<[$number, $suffix]>.
+
+    my $v = Xeno::Version->parse('1.0.2k');
+    my @c = $v->core; # ( [1, ''], [0, ''], [2, 'k'] )
+
+=head2 C<prerelease( )>
+
+    my @tokens = $ver->prerelease;
+
+Returns the list of parsed prerelease tokens (integers or lowercase strings).
+
+    my $v = Xeno::Version->parse('2.1.0-beta.2');
+    my @p = $v->prerelease; # ('beta', 2)
+
+=head2 C<is_prerelease( )>
+
+    my $bool = $ver->is_prerelease;
+
+Returns true if the version has one or more prerelease tokens, false otherwise.
+
+    say Xeno::Version->parse('1.0.0-rc1')->is_prerelease ? 'pre' : 'stable';
+
+=head1 SEE ALSO
+
+L<Xeno::Version::Constraint>, L<Xeno::Spec>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut
