@@ -637,41 +637,41 @@ package Xeno v0.0.1 {
         method xeno ()             {...}
     }
 
-    class Xeno::Lanuage::ascendc : isa(Xeno::Language) { }
+    class Xeno::Language::ascendc : isa(Xeno::Language) { }
 
-    class Xeno::Lanuage::asm : isa(Xeno::Language) { }
+    class Xeno::Language::asm : isa(Xeno::Language) { }
 
-    class Xeno::Lanuage::cpp : isa(Xeno::Language) { }
+    class Xeno::Language::cpp : isa(Xeno::Language) { }
 
-    class Xeno::Lanuage::c : isa(Xeno::Language) { }
+    class Xeno::Language::c : isa(Xeno::Language) { }
 
-    class Xeno::Lanuage::csharp : isa(Xeno::Language) { }
+    class Xeno::Language::csharp : isa(Xeno::Language) { }
 
-    class Xeno::Lanuage::cuda : isa(Xeno::Language) { }
+    class Xeno::Language::cuda : isa(Xeno::Language) { }
 
-    class Xeno::Lanuage::dlang : isa(Xeno::Language) { }
+    class Xeno::Language::dlang : isa(Xeno::Language) { }
 
-    class Xeno::Lanuage::fortran : isa(Xeno::Language) { }
+    class Xeno::Language::fortran : isa(Xeno::Language) { }
 
-    class Xeno::Lanuage::golang : isa(Xeno::Language) { }
+    class Xeno::Language::golang : isa(Xeno::Language) { }
 
-    class Xeno::Lanuage::kotlin : isa(Xeno::Language) { }
+    class Xeno::Language::kotlin : isa(Xeno::Language) { }
 
-    class Xeno::Lanuage::msrc : isa(Xeno::Language) { }
+    class Xeno::Language::msrc : isa(Xeno::Language) { }
 
-    class Xeno::Lanuage::nim : isa(Xeno::Language) { }
+    class Xeno::Language::nim : isa(Xeno::Language) { }
 
-    class Xeno::Lanuage::objcpp : isa(Xeno::Language) { }
+    class Xeno::Language::objcpp : isa(Xeno::Language) { }
 
-    class Xeno::Lanuage::pascal : isa(Xeno::Language) { }
+    class Xeno::Language::pascal : isa(Xeno::Language) { }
 
     class Xeno::Language::perl : isa(Xeno::Language) { }
 
-    class Xeno::Lanuage::rust : isa(Xeno::Language) { }
+    class Xeno::Language::rust : isa(Xeno::Language) { }
 
-    class Xeno::Lanuage::swift : isa(Xeno::Language) { }
+    class Xeno::Language::swift : isa(Xeno::Language) { }
 
-    class Xeno::Lanuage::zig : isa(Xeno::Language) { }
+    class Xeno::Language::zig : isa(Xeno::Language) { }
     #
     class Xeno::UX {
         field $is_windows = ( $^O eq 'MSWin32' );
@@ -952,7 +952,7 @@ package Xeno v0.0.1 {
                 for my $i ( 0 .. $#options ) {
                     print "\r\e[2K";
                     my $opt_str = sprintf '  %-30s', $options[$i];
-                    say $i == $selected ? $self->cyan('>') . ' ' . $self->rev($opt_str) : '  ' . $self->gray( $options[$i] );
+                    print $i == $selected ? $self->cyan('>') . ' ' . $self->rev($opt_str) : '  ' . $self->gray( $options[$i] ) . "\n";
                 }
                 my $k = $self->read_key();
                 exit 1 if $k eq 'CTRL_C';
@@ -1298,7 +1298,7 @@ package Xeno v0.0.1 {
 
     class Xeno::Tool::xmake : isa(Xeno::Tool) { }
 
-    class Xeno::Manager {
+    class Xeno::Source {
         use File::Spec ();
         use HTTP::Tiny;
         #
@@ -1350,63 +1350,73 @@ package Xeno v0.0.1 {
         }
     }
 
-    class Xeno::Manager::apt : isa(Xeno::Manager) { }
+    class Xeno::Source::apt : isa(Xeno::Source) { }
 
-    class Xeno::Manager::brew : isa(Xeno::Manager) { }
+    class Xeno::Source::brew : isa(Xeno::Source) { }
 
-    class Xeno::Manager::cargo : isa(Xeno::Manager) { }
+    class Xeno::Source::cargo : isa(Xeno::Source) { }
 
-    class Xeno::Manager::clib : isa(Xeno::Manager) { }
+    class Xeno::Source::clib : isa(Xeno::Source) { }
 
-    class Xeno::Manager::cmake : isa(Xeno::Manager) { }
+    class Xeno::Source::cmake : isa(Xeno::Source) { }
 
-    class Xeno::Manager::cpan : isa(Xeno::Manager) { }
+    class Xeno::Source::cpan : isa(Xeno::Source) { }
 
-    class Xeno::Manager::conan : isa(Xeno::Manager) { }
+    class Xeno::Source::conan : isa(Xeno::Source) { }
 
-    class Xeno::Manager::conda : isa(Xeno::Manager) { }
+    class Xeno::Source::conda : isa(Xeno::Source) { }
 
-    class Xeno::Manager::chogo : isa(Xeno::Manager) { }
+    class Xeno::Source::chogo : isa(Xeno::Source) { }
 
-    class Xeno::Manager::dub : isa(Xeno::Manager) { }
+    class Xeno::Source::dub : isa(Xeno::Source) { }
 
-    class Xeno::Manager::github : isa(Xeno::Manager) { }
+    class Xeno::Source::github : isa(Xeno::Source) { }
 
-    class Xeno::Manager::kotlin : isa(Xeno::Manager) { }
+    class Xeno::Source::kotlin : isa(Xeno::Source) { }
 
-    class Xeno::Manager::nimble : isa(Xeno::Manager) { }
+    class Xeno::Source::nimble : isa(Xeno::Source) { }
 
-    class Xeno::Manager::nix : isa(Xeno::Manager) { }
+    class Xeno::Source::nix : isa(Xeno::Source) { }
 
-    class Xeno::Manager::nuget : isa(Xeno::Manager) { }
+    class Xeno::Source::nuget : isa(Xeno::Source) { }
 
-    class Xeno::Manager::pacman : isa(Xeno::Manager) { }
+    class Xeno::Source::pacman : isa(Xeno::Source) { }
 
-    class Xeno::Manager::pkg : isa(Xeno::Manager) { }
+    class Xeno::Source::pkg : isa(Xeno::Source) { }
 
-    class Xeno::Manager::pkgconfig : isa(Xeno::Manager) { }
+    class Xeno::Source::pkgconfig : isa(Xeno::Source) { }
 
-    class Xeno::Manager::portage : isa(Xeno::Manager) { }
+    class Xeno::Source::portage : isa(Xeno::Source) { }
 
-    class Xeno::Manager::scoop : isa(Xeno::Manager) { }
+    class Xeno::Source::scoop : isa(Xeno::Source) { }
 
-    class Xeno::Manager::system : isa(Xeno::Manager) { }
+    class Xeno::Source::system : isa(Xeno::Source) { }
 
-    class Xeno::Manager::vcpkg : isa(Xeno::Manager) { }
+    class Xeno::Source::vcpkg : isa(Xeno::Source) { }
 
-    class Xeno::Manager::winget : isa(Xeno::Manager) { }
+    class Xeno::Source::winget : isa(Xeno::Source) { }
 
-    class Xeno::Manager::xmake : isa(Xeno::Manager) {
+    class Xeno::Source::xmake : isa(Xeno::Source) {
         use JSON::PP;
         sub _location() {return}
         field $json = JSON::PP->new->ascii->pretty->allow_nonref;
         #
         method filter( $pkg, %opts ) {
-            use Data::Dump;
-            ddx $pkg->{platforms};
-            ddx \%opts;
-            return () if defined $opts{plat} && !grep { $pkg->{platforms}{$_} ne $opts{plat}{$_} } $pkg->{plat}->@*;
-            $pkg;
+            return () unless defined $pkg && ref($pkg) eq 'HASH';
+            if ( defined $opts{plat} && $opts{plat} ne '' ) {
+                my $target_plat = ref( $opts{plat} ) eq 'HASH' ? $opts{plat}{name} : $opts{plat};
+
+                # Check if package specifies supported platforms
+                if ( my $supported = $pkg->{platforms} ) {
+                    if ( ref($supported) eq 'ARRAY' ) {
+                        return () unless grep { $_ eq $target_plat } @$supported;
+                    }
+                    elsif ( ref($supported) eq 'HASH' ) {
+                        return () unless exists $supported->{$target_plat};
+                    }
+                }
+            }
+            return $pkg;
         }
 
         method find_package( $name, %opts ) {
@@ -1444,18 +1454,18 @@ package Xeno v0.0.1 {
         }
     }
 
-    class Xeno::Provider::yum : isa(Xeno::Manager) { }
+    class Xeno::Source::yum : isa(Xeno::Source) { }
 
-    class Xeno::Manager::zypper : isa(Xeno::Manager) { }
+    class Xeno::Source::zypper : isa(Xeno::Source) { }
 }
 #
 use Data::Dump;
 
-#ddx Xeno::Manager::xmake->new->search_package('sdl');
-ddx Xeno::Manager::xmake->new->find_package('libsdl3');
-ddx Xeno::Manager::xmake->new->find_package( 'libsdl3', plat => 'fake' );
+#ddx Xeno::Source::xmake->new->search_package('sdl');
+ddx Xeno::Source::xmake->new->find_package('libsdl3');
+ddx Xeno::Source::xmake->new->find_package( 'libsdl3', plat => 'fake' );
 
-# ddx Xeno::Manager::xmake->new->find_package('libsdl3fdsa');
+# ddx Xeno::Source::xmake->new->find_package('libsdl3fdsa');
 __END__
 binmode STDOUT, ':encoding(UTF-8)';
 binmode STDERR, ':encoding(UTF-8)';
