@@ -137,6 +137,9 @@ provides:
   Xeno::Spec:
     file: lib/Xeno/Spec.pm
     version: v0.0.1
+  Xeno::Store:
+    file: lib/Xeno/Store.pm
+    version: v0.0.1
   Xeno::Tool:
     file: lib/Xeno.pm
   Xeno::Tool::autoconf:

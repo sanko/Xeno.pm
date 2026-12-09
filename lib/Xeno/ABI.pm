@@ -116,13 +116,14 @@ class Xeno::ABI v0.0.1 {
     }
     my sub detect_unix_info () {
         my ( $version, $machine );
-        eval {
+        try {
             require POSIX;
             my ( undef, undef, undef, $v, $m ) = POSIX::uname();
             $version = $v;
             $machine = $m;
             1;
-        };
+        }
+        catch ($e) { };
         return ( $machine, $version );
     }
     my sub detect_termux_env () {

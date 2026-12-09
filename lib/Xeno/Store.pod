@@ -1,0 +1,250 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Store - Content-addressed sandbox store, locking, receipt relocation, and garbage collection
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::ABI;
+    use Xeno::Receipt;
+    use Xeno::Store;
+
+    my $store = Xeno::Store->new;
+    my $abi   = Xeno::ABI->host_abi;
+
+    my $digest = $store->compute_digest(
+        name         => 'zlib',
+        version      => '1.3.1',
+        kind         => 'library',
+        recipe_hash  => 'abc123',
+        abi          => $abi,
+        options      => { shared => true },
+        dependencies => []
+    );
+
+    my $work = $store->prepare_work($digest);
+    # ... stage build artifacts into $work->{stage} ...
+
+    my $receipt = Xeno::Receipt->new(
+        name         => 'zlib',
+        version      => '1.3.1',
+        abi_key      => $abi->abi_key,
+        digest       => $digest,
+        include_dirs => [ "$work->{stage}/include" ],
+        lib_dirs     => [ "$work->{stage}/lib" ],
+        libs         => ['z']
+    );
+
+    my $installed = $store->promote( $work->{stage}, $receipt );
+    $store->pin_root( $installed, spec => 'zlib@1.3.1' );
+
+    my $report = $store->gc( dry_run => true );
+
+=head1 DESCRIPTION
+
+C<Xeno::Store> manages Xeno's isolated on-disk store layout:
+
+    store/
+      .locks/<digest>.lock
+      .roots/<digest>.json
+      .work/<digest12>/{src,bld,stage}
+      <pkg>/<version>/<abi_key>-<digest8>/.xeno/receipt.json
+
+Builds run inside short C<.work/> paths under per-digest C<flock> locks, write relocatable C<${prefix}> tokens into
+C<.xeno/receipt.json>, and promote atomically into C<store/>.
+
+=head1 CONSTRUCTOR AND ATTRIBUTES
+
+=head2 C<new( ... )>
+
+    my $store = Xeno::Store->new( root_dir => '/custom/store' );
+
+Constructs a new C<Xeno::Store> instance. When C<root_dir> is omitted, defaults to C<$ENV{XENO_DATA_HOME}/store>,
+C<%LOCALAPPDATA%\xeno\store> on Windows, or C<$XDG_DATA_HOME/xeno/store> / C<~/.local/share/xeno/store> on Unix.
+
+=head2 C<root_dir( )>
+
+    my $dir = $store->root_dir;
+
+Returns the canonicalized root directory of this store.
+
+=head1 METHODS
+
+=head2 C<locks_dir( )>
+
+    my $dir = $store->locks_dir;
+
+Returns the path to the C<.locks> directory used for per-digest C<flock> files.
+
+=head2 C<roots_dir( )>
+
+    my $dir = $store->roots_dir;
+
+Returns the path to the C<.roots> directory containing pinned root manifests.
+
+=head2 C<work_root( )>
+
+    my $dir = $store->work_root;
+
+Returns the path to the C<.work> directory used for ephemeral build and staging trees.
+
+=head2 C<ensure_layout( )>
+
+    $store->ensure_layout;
+
+Creates C<root_dir>, C<.locks>, C<.roots>, and C<.work> if they do not already exist. Returns C<$self>.
+
+=head2 C<compute_digest( ... )>
+
+    my $hex = $store->compute_digest(
+        name         => 'zlib',
+        version      => '1.3.1',
+        kind         => 'library',
+        recipe_hash  => $sha,
+        abi          => $abi,           # Xeno::ABI or abi_key string
+        options      => \%opts,
+        dependencies => \@dep_digests
+    );
+
+Computes and returns a deterministic 64-character lowercase SHA-256 hex digest over canonical JSON covering package
+identity, ABI key, resolved build options, and sorted dependency digests. Ephemeral build flags and component slices
+are excluded.
+
+=head2 C<slot_dir( ... )>
+
+    my $slot = $store->slot_dir(
+        name    => 'zlib',
+        version => '1.3.1',
+        abi_key => 'linux-x64-gnu-libstdcxx-shared',
+        digest  => $hex
+    );
+
+Computes the concrete store directory path C<< <root>/<pkg>/<ver>/<abi_key>-<digest8> >>, rejecting path traversal.
+
+=head2 C<receipt_path( $slot )>
+
+    my $file = $store->receipt_path($slot);
+
+Returns the expected path to C<.xeno/receipt.json> inside C<$slot>.
+
+=head2 C<has_slot( $slot )>
+
+    if ( $store->has_slot($slot) ) { ... }
+
+Returns true if C<$slot> exists as a directory and contains a valid C<.xeno/receipt.json> file.
+
+=head2 C<load_receipt( $slot )>
+
+    my $receipt = $store->load_receipt($slot);
+
+Reads C<.xeno/receipt.json> from C<$slot>, expands all C<${prefix}> placeholders to the live C<$slot> path, and returns
+a L<Xeno::Receipt> instance. Dies if the receipt file is missing.
+
+=head2 C<write_slot_receipt( $target_dir, $receipt, @extra_prefixes )>
+
+    $store->write_slot_receipt( $stage_dir, $receipt, $slot_dir );
+
+Serializes C<$receipt> into C<< $target_dir/.xeno/receipt.json >>, contracting C<$target_dir>, C<< $receipt->prefix >>,
+and any C<@extra_prefixes> to C<${prefix}> for store relocatability.
+
+=head2 C<lock_digest( $digest, $coderef )>
+
+    $store->lock_digest( $digest, sub ($lock_fh) {
+        # exclusive critical section for $digest
+    } );
+
+Acquires an exclusive C<flock> on C<< .locks/<digest>.lock >> while executing C<$coderef>, releasing the lock even if
+an exception is thrown.
+
+=head2 C<work_dir( $digest )>
+
+    my $wroot = $store->work_dir($digest);
+
+Returns the short working directory path C<< .work/<digest12> >> for C<$digest>.
+
+=head2 C<prepare_work( $digest )>
+
+    my $work = $store->prepare_work($digest);
+    # $work = { root => ..., src => ..., bld => ..., stage => ... }
+
+Removes any stale C<.work/<digest12>> directory and creates fresh C<src>, C<bld>, and C<stage> subdirectories.
+
+=head2 C<promote( $stage_dir, $receipt )>
+
+    my $installed_receipt = $store->promote( $work->{stage}, $draft_receipt );
+
+Under an exclusive per-digest lock, writes a relocatable C<.xeno/receipt.json> inside C<$stage_dir>, atomically renames
+C<$stage_dir> into the target store slot (if not already present), and returns the newly loaded L<Xeno::Receipt>.
+
+=head2 C<list_installed( [$filter_name] )>
+
+    my @entries = $store->list_installed;
+    my @zlib    = $store->list_installed('zlib');
+
+Scans the store and returns a list of C<< { slot => $path, receipt => $receipt } >> hashrefs, optionally filtered to
+packages matching C<$filter_name>.
+
+=head2 C<find_by_digest( $digest )>
+
+    my $receipt = $store->find_by_digest($digest);
+
+Searches installed store slots for an exact matching full C<$digest> and returns its L<Xeno::Receipt>, or C<undef>.
+
+=head2 C<pin_root( $receipt, [...] )>
+
+    my $root_file = $store->pin_root( $receipt, spec => 'zlib@1.3.1' );
+
+Writes a root pin manifest under C<.roots/<digest>.json> so garbage collection preserves C<$receipt> and its transitive
+dependencies.
+
+=head2 C<list_roots( )>
+
+    my @roots = $store->list_roots;
+
+Returns all valid root pin hashrefs currently recorded under C<.roots/>.
+
+=head2 C<unpin_root( $target )>
+
+    my @removed = $store->unpin_root('zlib');
+    my @removed = $store->unpin_root($digest);
+    my @removed = $store->unpin_root($receipt);
+
+Removes root pins matching a package name, exact digest, or L<Xeno::Receipt>, returning the list of unpinned records.
+
+=head2 C<remove( $target, [...] )>
+
+    my $res = $store->remove( 'zlib', gc => true, dry_run => false );
+
+Unpins matching roots via L<unpin_root|/"unpin_root( $target )"> and, when C<gc =E<gt> true>, runs L<gc|/"gc( [...] )">
+to sweep newly orphaned slots without affecting other pinned roots.
+
+=head2 C<gc( [...] )>
+
+    my $report = $store->gc(
+        dry_run     => false,
+        keep_latest => false,
+        extra_roots => \@lockfile_digests
+    );
+
+Performs reachability mark-and-sweep from C<.roots/> (plus C<extra_roots> and optionally the latest version of each
+installed C<(name, abi_key)> pair when C<keep_latest> is true). Removes unreachable slots, prunes empty parent dirs,
+cleans stale C<.work/> directories, and returns a summary hashref with C<kept>, C<removed>, C<work_removed>, and
+C<freed_bytes>.
+
+=head1 SEE ALSO
+
+L<Xeno::Receipt>, L<Xeno::ABI>, L<Xeno::Util>, L<Xeno::Version>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut
