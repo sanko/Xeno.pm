@@ -82,6 +82,9 @@ provides:
   Xeno::Recipe::Context:
     file: lib/Xeno/Recipe/Context.pm
     version: v0.0.1
+  Xeno::Resolver:
+    file: lib/Xeno/Resolver.pm
+    version: v0.0.1
   Xeno::Source:
     file: lib/Xeno.pm
   Xeno::Source::apt:

@@ -1,0 +1,122 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Resolver - Pure DAG dependency planner, version/option unifier, and cycle resolver
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::ABI;
+    use Xeno::Resolver;
+
+    my $resolver = Xeno::Resolver->new(
+        target_abi => Xeno::ABI->parse('linux-a64-gnu'),
+        host_abi   => Xeno::ABI->parse('linux-x64-gnu')
+    );
+
+    my $plan = $resolver->plan('libsdl3@^3.4[+wayland]', 'zlib@>=1.2');
+
+    for my $key ( $plan->{order}->@* ) {
+        my $node = $plan->{nodes}{$key};
+        say "$node->{name} $node->{version} [$node->{abi_key}] -> $node->{action}";
+    }
+
+=head1 DESCRIPTION
+
+C<Xeno::Resolver> builds a unified, topologically ordered dependency plan without compiling or mutating the host.
+
+Key invariants enforced by the planner:
+
+=over
+
+=item * B<Keying by C<(name, role, abi_key)>>: C<requires> (target ABI) and C<requires_tool> (host ABI) coexist cleanly
+even when sharing the same package name (such as C<protobuf>).
+
+=item * B<Explicit vs. Implicit Option Unification>: Explicit options override implicit defaults; matching explicit
+options merge; conflicting explicit options fail loudly.
+
+=item * B<Cycle Handling>: Hard C<requires> cycles fail with the full dependency trace. Cycles crossing C<recommends>
+break automatically on the optional edge with a warning.
+
+=item * B<Sandboxed Reuse Order>: Checks C<Xeno::Store> (by exact Merkle digest or compatible slot), then read-only
+L<Xeno::Probe> (unless C<no_system> is set or C<recipe::>/C<dist::> was explicit), before scheduling a sandboxed
+build.
+
+=back
+
+=head1 CONSTRUCTOR AND ATTRIBUTES
+
+=head2 C<new( ... )>
+
+    my $resolver = Xeno::Resolver->new(
+        store             => $store,
+        target_abi        => $target_abi,
+        host_abi          => $host_abi,
+        no_system         => false,             # defaults to !!$ENV{XENO_NO_SYSTEM}
+        dist_dirs         => \@dist_dirs,
+        recipe_dirs       => \@recipe_dirs,
+        repo_dir          => $repo_dir,
+        probe_opts        => \%probe_overrides,
+        provider_resolver => sub ($spec, $abi, $role) { ... }
+    );
+
+Constructs a new C<Xeno::Resolver> instance.
+
+=head2 C<store( )>
+
+Returns the configured L<Xeno::Store>.
+
+=head2 C<target_abi( )>
+
+Returns the target L<Xeno::ABI>.
+
+=head2 C<host_abi( )>
+
+Returns the host L<Xeno::ABI>.
+
+=head2 C<no_system( )>
+
+Returns true if host/sysroot probing is disabled for unqualified specs.
+
+=head1 METHODS
+
+=head2 C<plan( @specs )>
+
+    my $plan = $resolver->plan('myapp@^1.0', 'cmake@>=3.25');
+
+Resolves the transitive closure of C<@specs> (strings or L<Xeno::Spec> objects) across store, probes, recipes, and
+providers. Performs fixed-point constraint/option unification, checks conflicts and cycles, computes bottom-up Merkle
+digests, and returns a plan hashref containing:
+
+=over
+
+=item * C<requests> - parsed root L<Xeno::Spec> objects
+
+=item * C<roots> - root node keys
+
+=item * C<nodes> - hashref of resolved node descriptors keyed by C<"$name\0$role\0$abi_key">
+
+=item * C<order> - arrayref of node keys in topological build order (dependencies before dependents)
+
+=item * C<link_order> - arrayref of node keys in linker order (dependents before dependencies)
+
+=item * C<warnings> - arrayref of non-fatal warnings (e.g. broken optional cycles or skipped C<recommends>)
+
+=back
+
+=head1 SEE ALSO
+
+L<Xeno::Recipe>, L<Xeno::Store>, L<Xeno::Probe>, L<Xeno::ABI>, L<Xeno::Spec>, L<Xeno::Version::Constraint>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut
