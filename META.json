@@ -44,8 +44,13 @@
          "file" : "lib/Xeno.pm",
          "version" : "v0.0.1"
       },
+      "Xeno::ABI" : {
+         "file" : "lib/Xeno/ABI.pm",
+         "version" : "v0.0.1"
+      },
       "Xeno::Fetch" : {
-         "file" : "lib/Xeno.pm"
+         "file" : "lib/Xeno/Fetch.pm",
+         "version" : "v0.0.1"
       },
       "Xeno::File" : {
          "file" : "lib/Xeno.pm"
