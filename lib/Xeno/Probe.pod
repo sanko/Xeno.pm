@@ -1,0 +1,138 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Probe - Read-only host and sysroot package discovery (pkg-config, CMake, Alien, PATH, files)
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::ABI;
+    use Xeno::Probe;
+
+    my $probe = Xeno::Probe->new;
+
+    if ( my $zlib = $probe->probe('zlib@>=1.2.11') ) {
+        say $zlib->version;       # e.g. '1.3.1'
+        say $zlib->cflags_string; # -I/usr/include
+    }
+
+    # Cross-target sysroot probe (host paths are strictly excluded)
+    my $arm_abi = Xeno::ABI->from_target(
+        plat    => 'linux',
+        arch    => 'a64',
+        sysroot => '/opt/sysroot-arm64'
+    );
+    my $arm_probe = Xeno::Probe->new( target_abi => $arm_abi );
+    my $sdl       = $arm_probe->probe('pkgconfig::sdl3@^3.2');
+
+=head1 DESCRIPTION
+
+C<Xeno::Probe> performs non-mutating discovery of already-installed system libraries, headers, CMake configs,
+C<Alien::*> modules, and CLI binaries, synthesizing C<source =E<gt> 'system'> L<Xeno::Receipt> objects.
+
+It includes pure-Perl parsers for C<.pc> (C<pkg-config>) and C<*Config.cmake> / C<*ConfigVersion.cmake> files so probes
+work without external tools and across foreign C<sysroot> trees. When C<target_abi> is cross-compiling without an
+explicit C<sysroot>, all probes return C<undef> to prevent host contamination.
+
+=head1 CONSTRUCTOR AND ATTRIBUTES
+
+=head2 C<new( ... )>
+
+    my $probe = Xeno::Probe->new(
+        target_abi        => Xeno::ABI->host_abi,
+        host_abi          => Xeno::ABI->host_abi,
+        pkgconfig_dirs    => \@pc_dirs,    # optional override search list
+        cmake_dirs        => \@cmake_dirs, # optional override search list
+        include_dirs      => \@inc_dirs,   # optional override search list
+        lib_dirs          => \@lib_dirs,   # optional override search list
+        bin_dirs          => \@bin_dirs,   # optional override search list
+        run_version_probe => true          # bool or sub ($exe_path) { ... }
+    );
+
+Constructs a new C<Xeno::Probe>. Both C<target_abi> and C<host_abi> default to L<Xeno::ABI/host_abi>.
+
+=head2 C<target_abi( )>
+
+    my $abi = $probe->target_abi;
+
+Returns the target L<Xeno::ABI> being probed.
+
+=head2 C<host_abi( )>
+
+    my $abi = $probe->host_abi;
+
+Returns the host L<Xeno::ABI> used to detect cross-targeting.
+
+=head1 METHODS
+
+=head2 C<probe( $spec_or_str, [...] )>
+
+    my $receipt = $probe->probe('libsdl3@>=3.2');
+    my $tool    = $probe->probe('cmake@>=3.25', kind => 'binary');
+    my $sys     = $probe->probe('system::z', includes => ['zlib.h'], links => ['z']);
+
+Dispatches discovery according to C<$spec>'s explicit provider (C<pkgconfig>, C<cmake>, C<alien>, C<system>) or probes
+C<pkgconfig> -E<gt> C<cmake> -E<gt> C<system> (or C<probe_binary> for C<kind =E<gt> 'binary'|'toolchain'>). Enforces
+version constraints, static-archive availability when static linkage is requested, and option guardrails so unqualified
+requests with unverifiable build options (e.g. C<[+wayland]>) are not falsely satisfied by host packages.
+
+=head2 C<parse_pc_file( $pc_path, [...] )>
+
+    my $parsed = $probe->parse_pc_file('/usr/lib/pkgconfig/zlib.pc', static => false);
+
+Pure-Perl parser for C<pkg-config> C<.pc> files. Handles line continuations, comments, variable expansion (including
+C<${pcfiledir}>), C<sysroot> prefix remapping, attached and separated C<-I>/C<-L>/C<-l>/C<-D>/C<-framework> flags, and
+C<Requires>/C<Requires.private>/C<Libs.private>.
+
+=head2 C<probe_pkgconfig( $name, [...] )>
+
+    my $receipt = $probe->probe_pkgconfig('openssl', static => true);
+
+Locates C<$name.pc>, recursively resolves transitive C<Requires> (and C<Requires.private> when static), discovers
+matching shared/static library files on disk, and returns a L<Xeno::Receipt> (or C<undef>).
+
+=head2 C<probe_cmake( $name, [...] )>
+
+    my $receipt = $probe->probe_cmake('fmt');
+
+Searches C<cmake_dirs> for C<*Config.cmake> / C<*-config.cmake>, extracts C<PACKAGE_VERSION> from any accompanying
+C<*ConfigVersion.cmake>, and returns a L<Xeno::Receipt> (or C<undef>).
+
+=head2 C<probe_alien( $name, [...] )>
+
+    my $receipt = $probe->probe_alien('SDL2'); # checks Alien::SDL2
+
+Attempts to load C<Alien::$name> from C<@INC> (host-native targets only) and converts its C<cflags>, C<libs>,
+C<version>, C<bin_dir>, and C<dynamic_libs> into a L<Xeno::Receipt> (or C<undef>).
+
+=head2 C<probe_binary( $name, [...] )>
+
+    my $receipt = $probe->probe_binary('ninja');
+
+Searches C<bin_dirs> (or C<PATH> / Termux C<bin> / sysroot C<bin>) for executable C<$name>, optionally extracts its
+version via C<--version> (or custom C<run_version_probe> callback), and returns a C<kind =E<gt> 'binary'>
+L<Xeno::Receipt>.
+
+=head2 C<probe_system( $name, [...] )>
+
+    my $receipt = $probe->probe_system('zlib', includes => ['zlib.h'], links => ['z']);
+
+Probes C<include_dirs> and C<lib_dirs> directly for the given header files and library names (without requiring a
+C<.pc> file) and returns a L<Xeno::Receipt> (or C<undef>).
+
+=head1 SEE ALSO
+
+L<Xeno::ABI>, L<Xeno::Receipt>, L<Xeno::Spec>, L<Xeno::Version>, L<Xeno::Version::Constraint>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

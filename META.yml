@@ -70,6 +70,9 @@ provides:
     file: lib/Xeno.pm
   Xeno::Language::zig:
     file: lib/Xeno.pm
+  Xeno::Probe:
+    file: lib/Xeno/Probe.pm
+    version: v0.0.1
   Xeno::Receipt:
     file: lib/Xeno/Receipt.pm
     version: v0.0.1
