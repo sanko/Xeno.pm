@@ -1,0 +1,201 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Recipe - Isolated declarative recipe DSL, option coercion, repository lookup, and lazy target evaluation
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::ABI;
+    use Xeno::Recipe;
+
+    my $path   = Xeno::Recipe->find_recipe('libsdl3');
+    my $recipe = Xeno::Recipe->load_file($path);
+
+    my $plan = $recipe->evaluate(
+        Xeno::ABI->parse('linux-a64-gnu'),
+        constraint => '^3.4',
+        options    => { wayland => true }
+    );
+
+    say $plan->{version}; # e.g. '3.4.20'
+
+=head1 DESCRIPTION
+
+C<Xeno::Recipe> loads C<.pl> recipe files into isolated disposable packages (C<Xeno::Recipe::_Eval::*>), tracks a
+SHA-256 C<recipe_hash>, validates and coerces declared options (C<bool>, C<tristate>, C<enum>, C<path>, C<string>),
+expands GitHub source shorthand, and evaluates C<when> / C<on_load> hooks lazily against an explicit
+L<Xeno::Recipe::Context> target without executing C<build> or C<test> hooks.
+
+=head1 CLASS METHODS
+
+=head2 C<new( ... )>
+
+    my $recipe = Xeno::Recipe->new(
+        name          => 'zlib',
+        description   => 'Compression library',
+        kind          => 'library',
+        versions_spec => { '1.3.1' => { url => '...', sha256 => '...' } },
+        version_order => ['1.3.1']
+    );
+
+Low-level constructor. Prefer L<load_file|/"load_file( $path )"> when loading C<.pl> recipes from disk.
+
+=head2 C<load_file( $path )>
+
+    my $recipe = Xeno::Recipe->load_file('./recipes/z/zlib.pl');
+
+Loads and evaluates a declarative C<.pl> recipe inside a fresh isolated namespace and records its SHA-256
+C<recipe_hash>. Dies on missing files or syntax/validation errors.
+
+=head2 C<shard_for( $pkg_name )>
+
+    my $shard = Xeno::Recipe->shard_for('libsdl3'); # 'l'
+    my $num   = Xeno::Recipe->shard_for('7zip');    # '7'
+
+Computes the sharded repository directory character (C<[a-z0-9]> or C<'_'>), rejecting path traversal.
+
+=head2 C<default_repo_dir( )>
+
+    my $dir = Xeno::Recipe->default_repo_dir;
+
+Returns the default shallow Git clone path for C<xeno-recipes> under C<$XENO_CACHE/repos/default> or the platform's
+standard cache directory.
+
+=head2 C<sync_repo( [...] )>
+
+    my $dir = Xeno::Recipe->sync_repo(
+        url      => 'https://github.com/sanko/xeno-recipes.git',
+        repo_dir => $custom_dir,
+        fetcher  => $fetcher
+    );
+
+Clones (shallow, depth 1) or fast-forward pulls (C<git pull --ff-only>) the remote recipe repository using
+L<Xeno::Fetch>.
+
+=head2 C<find_recipe( $pkg_name, [...] )>
+
+    my $path = Xeno::Recipe->find_recipe('zlib');
+    my $dist = Xeno::Recipe->find_recipe('zlib', dist => true, dist_dirs => ['.']);
+
+Searches local overrides (C<$ENV{XENO_RECIPES}>, C<./recipes>) and the cached repository (or strictly C<dist_dirs> when
+C<dist =E<gt> true>), returning the matching C<.pl> path or C<undef>.
+
+=head1 ATTRIBUTES
+
+=head2 C<name( )>
+
+Returns the recipe's canonical package name.
+
+=head2 C<description( )>
+
+Returns the recipe's short summary description.
+
+=head2 C<homepage( )>
+
+Returns the project homepage URL (defaulting to C<https://github.com/$github> when C<github> is set).
+
+=head2 C<license( )>
+
+Returns the SPDX/license identifier string, or C<undef>.
+
+=head2 C<kind( )>
+
+Returns the package kind (C<'library'>, C<'header_only'>, C<'binary'>, C<'toolchain'>, or C<'meta'>).
+
+=head2 C<github( )>
+
+Returns the declared C<owner/repo> GitHub slug, or C<undef>.
+
+=head2 C<git_url( )>
+
+Returns the Git repository URL (defaulting to C<https://github.com/$github.git> when C<github> is set).
+
+=head2 C<driver( )>
+
+Returns the declared build driver name (e.g. C<'cmake'>, C<'meson'>, C<'archive'>), or C<undef>.
+
+=head2 C<driver_args( )>
+
+Returns any extra configuration arguments supplied alongside C<driver>, or C<undef>.
+
+=head2 C<file_path( )>
+
+Returns the source C<.pl> file path passed to C<load_file>, or C<undef>.
+
+=head2 C<recipe_hash( )>
+
+Returns the 64-character lowercase SHA-256 hex digest of the C<.pl> recipe file bytes.
+
+=head2 C<build_hook( )>
+
+Returns the declared C<build> / C<on_install> coderef, or C<undef>.
+
+=head2 C<test_hook( )>
+
+Returns the declared C<test> / C<on_test> coderef, or C<undef>.
+
+=head1 INSTANCE METHODS
+
+=head2 C<options_spec( )>
+
+    my $spec = $recipe->options_spec;
+
+Returns a shallow copy hashref of declared option schemas.
+
+=head2 C<available_versions( )>
+
+    my @vers = $recipe->available_versions;
+
+Returns all declared version keys in declaration order.
+
+=head2 C<select_version( [$constraint] )>
+
+    my $best = $recipe->select_version('^1.3');
+    my $ref  = $recipe->select_version('#main');
+
+Selects the highest declared version satisfying C<$constraint> (or the latest non-prerelease version when omitted),
+returning C<#ref> directly for git ref constraints or C<undef> if no declared version matches.
+
+=head2 C<coerce_options( [\%user_opts] )>
+
+    my ( $coerced, $explicit ) = $recipe->coerce_options({ shared => false });
+
+Expands recipe defaults, rejects undeclared option keys, coerces C<bool>, C<tristate>, C<enum>, C<path>, and C<string>
+values, and returns both the full resolved hashref and an explicit-keys marker hashref.
+
+=head2 C<resolve_sources( $ver, $ctx )>
+
+    my $sources = $recipe->resolve_sources('3.4.20', $ctx);
+
+Expands source descriptors, C<github_release>/C<github_archive> shorthand, C<#ref> Git URLs, and lazy C<sub ($ctx)>
+source callbacks for concrete version C<$ver>.
+
+=head2 C<evaluate( [$target_abi, ...] )>
+
+    my $plan = $recipe->evaluate(
+        $abi,
+        host_abi   => $host_abi,
+        constraint => '^3.4',
+        options    => { wayland => 'on' }
+    );
+
+Evaluates options, C<when> prerequisites, C<on_load> hooks, and source candidates into a L<Xeno::Recipe::Context> and
+returns the resolved evaluation hashref without executing C<build> or C<test>.
+
+=head1 SEE ALSO
+
+L<Xeno::Recipe::Context>, L<Xeno::ABI>, L<Xeno::Spec>, L<Xeno::Version::Constraint>, L<Xeno::Fetch>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

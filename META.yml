@@ -76,6 +76,9 @@ provides:
   Xeno::Receipt:
     file: lib/Xeno/Receipt.pm
     version: v0.0.1
+  Xeno::Recipe:
+    file: lib/Xeno/Recipe.pm
+    version: v0.0.1
   Xeno::Recipe::Context:
     file: lib/Xeno/Recipe/Context.pm
     version: v0.0.1
