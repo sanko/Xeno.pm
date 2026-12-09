@@ -2,7 +2,8 @@
 abstract: Unknown
 author:
   - 'Sanko Robinson'
-build_requires: {}
+build_requires:
+  Test2::V1: '0'
 configure_requires:
   Module::Build::Tiny: '0.034'
   perl: v5.40.0

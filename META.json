@@ -32,6 +32,11 @@
          "requires" : {
             "Data::Dump" : "0"
          }
+      },
+      "test" : {
+         "requires" : {
+            "Test2::V1" : "0"
+         }
       }
    },
    "provides" : {
