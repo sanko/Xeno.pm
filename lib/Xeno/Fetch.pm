@@ -239,14 +239,25 @@ class Xeno::Fetch v0.0.1 {
 
         # Convert local dirs to file:// URIs so git honors --depth locally
         if ( $clean_url !~ m{://} && -d $clean_url ) {
-            my $p = $self->_git_path( File::Spec->rel2abs($clean_url) );
-            $p =~ s{\\}{/}g;
-            $clean_url = $p =~ m{\A/} ? "file://$p" : "file:///$p";
+            my $abs = File::Spec->rel2abs($clean_url);
+            if ($_git_is_win_on_cygwin) {
+                $clean_url = $self->_git_path($abs);
+                $clean_url =~ s{\\}{/}g;
+            }
+            else {
+                ( my $p = $abs ) =~ s{\\}{/}g;
+                $clean_url = $p =~ m{\A/} ? "file://$p" : "file:///$p";
+            }
         }
-        elsif ( $_git_is_win_on_cygwin && $clean_url =~ m{\Afile://(/.*)}i && $1 !~ m{\A/[A-Za-z]:} ) {
-            my $p = $self->_git_path($1);
-            $p =~ s{\\}{/}g;
-            $clean_url = "file:///$p";
+        elsif ( $_git_is_win_on_cygwin && $clean_url =~ m{\Afile://(/.*)}i ) {
+            my $raw = $1;
+            if ( $raw =~ m{\A/([A-Za-z]:.*)} ) {
+                $clean_url = $1;
+            }
+            else {
+                $clean_url = $self->_git_path($raw);
+                $clean_url =~ s{\\}{/}g;
+            }
         }
         my $ref        = $opts{ref}        // $opts{commit} // $opts{tag} // $opts{branch};
         my $depth      = $opts{depth}      // 1;

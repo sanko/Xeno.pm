@@ -134,8 +134,9 @@ SKIP: {
         my $origin = File::Spec->catdir( $tmp, 'origin_repo' );
         ensure_dir($origin);
         $f->run_git( $origin, 'init',   '--quiet' );
-        $f->run_git( $origin, 'config', 'user.name',  'Xeno Test' );
-        $f->run_git( $origin, 'config', 'user.email', 'test@xeno.invalid' );
+        $f->run_git( $origin, 'config', 'core.autocrlf', 'false' );
+        $f->run_git( $origin, 'config', 'user.name',     'Xeno Test' );
+        $f->run_git( $origin, 'config', 'user.email',    'test@xeno.invalid' );
         write_bytes File::Spec->catfile( $origin, 'hello.txt' ), "v1\n";
         $f->run_git( $origin, 'add',    'hello.txt' );
         $f->run_git( $origin, 'commit', '--quiet', '-m', 'init' );
