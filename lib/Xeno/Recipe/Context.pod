@@ -1,0 +1,309 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Recipe::Context - Target-isolated evaluation context for recipe hooks and conditional rules
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::ABI;
+    use Xeno::Recipe::Context;
+
+    my $ctx = Xeno::Recipe::Context->new(
+        abi      => Xeno::ABI->parse('linux-a64-gnu'),
+        host_abi => Xeno::ABI->parse('linux-x64-gnu'),
+        version  => '3.4.20',
+        options  => { shared => true, wayland => 'on' }
+    );
+
+    if ( $ctx->is_plat('linux') && $ctx->option('wayland') eq 'on' ) {
+        $ctx->add_requires('wayland@>=1.20');
+    }
+
+    $ctx->add_defines('CROSS_TARGET=1') if $ctx->is_cross;
+
+=head1 DESCRIPTION
+
+C<Xeno::Recipe::Context> encapsulates the target ABI, host ABI, concrete version, and coerced options during recipe
+evaluation (C<when> predicates, dynamic C<version> source callbacks, and C<on_load> hooks).
+
+By exposing target properties solely through C<$ctx> rather than inspecting C<$^O> or C<%ENV>, recipes remain
+deterministic when planning or locking foreign targets.
+
+=head1 CONSTRUCTOR AND ATTRIBUTES
+
+=head2 C<new( ... )>
+
+    my $ctx = Xeno::Recipe::Context->new(
+        abi              => $target_abi,   # required Xeno::ABI
+        host_abi         => $host_abi,     # defaults to Xeno::ABI->host_abi
+        version          => '1.3.1',
+        options          => \%coerced_opts,
+        explicit_options => \%explicit_flags
+    );
+
+Constructs a new evaluation context. Dies if C<abi> or C<host_abi> is not a L<Xeno::ABI>, or if C<options> /
+C<explicit_options> are not hashrefs.
+
+=head2 C<abi( )>
+
+    my $abi = $ctx->abi;
+
+Returns the target L<Xeno::ABI>.
+
+=head2 C<host_abi( )>
+
+    my $host = $ctx->host_abi;
+
+Returns the host L<Xeno::ABI> used for cross-compilation checks.
+
+=head2 C<version( )>
+
+    my $ver = $ctx->version;
+
+Returns the concrete version string (or C<#ref>) currently being evaluated.
+
+=head1 TARGET PREDICATE METHODS
+
+=head2 C<plat( )>
+
+    my $os = $ctx->plat; # e.g. 'linux', 'macosx', 'windows'
+
+Returns C<< $ctx->abi->os >>.
+
+=head2 C<arch( )>
+
+    my $arch = $ctx->arch; # e.g. 'x64', 'a64', 'r64'
+
+Returns C<< $ctx->abi->arch >>.
+
+=head2 C<is_plat( @plats )>
+
+    if ( $ctx->is_plat( 'linux', 'bsd' ) ) { ... }
+
+Delegates to L<Xeno::ABI/is_plat( @plats )>.
+
+=head2 C<is_arch( @archs )>
+
+    if ( $ctx->is_arch( 'arm64', 'x64' ) ) { ... }
+
+Delegates to L<Xeno::ABI/is_arch( @archs )>.
+
+=head2 C<is_cross( )>
+
+    if ( $ctx->is_cross ) { ... }
+
+Returns true if the target ABI requires cross-compilation relative to C<host_abi>.
+
+=head2 C<is_windows( )>
+
+    if ( $ctx->is_windows ) { ... }
+
+Delegates to L<Xeno::ABI/is_windows( )>.
+
+=head2 C<is_apple( )>
+
+    if ( $ctx->is_apple ) { ... }
+
+Delegates to L<Xeno::ABI/is_apple( )>.
+
+=head2 C<is_bsd( )>
+
+    if ( $ctx->is_bsd ) { ... }
+
+Delegates to L<Xeno::ABI/is_bsd( )>.
+
+=head2 C<is_posix( )>
+
+    if ( $ctx->is_posix ) { ... }
+
+Delegates to L<Xeno::ABI/is_posix( )>.
+
+=head2 C<is_mingw( )>
+
+    if ( $ctx->is_mingw ) { ... }
+
+Delegates to L<Xeno::ABI/is_mingw( )>.
+
+=head2 C<is_sunos( )>
+
+    if ( $ctx->is_sunos ) { ... }
+
+Returns true if the target ABI is C<solaris> or C<illumos>.
+
+=head2 C<is_shared( )>
+
+    if ( $ctx->is_shared ) { ... }
+
+Delegates to L<Xeno::ABI/is_shared( )>.
+
+=head2 C<is_static( )>
+
+    if ( $ctx->is_static ) { ... }
+
+Delegates to L<Xeno::ABI/is_static( )>.
+
+=head2 C<is_termux( )>
+
+    if ( $ctx->is_termux ) { ... }
+
+Delegates to L<Xeno::ABI/is_termux( )>.
+
+=head2 C<is_debug( )>
+
+    if ( $ctx->is_debug ) { ... }
+
+Returns true if C<mode> / C<build_type> equals C<'debug'> (case-insensitive) or the C<debug> option is true.
+
+=head1 OPTION METHODS
+
+=head2 C<options( )>
+
+    my $opts = $ctx->options;
+
+Returns a shallow copy hashref of all resolved options.
+
+=head2 C<explicit_options( )>
+
+    my $exp = $ctx->explicit_options;
+
+Returns a shallow copy hashref mapping explicitly set option keys to true.
+
+=head2 C<option( $key )>
+
+    my $val = $ctx->option('wayland');
+
+Returns the current value of option C<$key>, or C<undef>.
+
+=head2 C<set_option( $key, $value )>
+
+    $ctx->set_option( 'wayland', 'on' );
+
+Sets option C<$key> to C<$value> and marks it as explicitly set in C<explicit_options>.
+
+=head1 PREREQUISITE AND FLAG METHODS
+
+=head2 C<requires( )>
+
+    my @specs = $ctx->requires;
+
+Returns the list of target-ABI L<Xeno::Spec> library prerequisites.
+
+=head2 C<requires_tool( )>
+
+    my @specs = $ctx->requires_tool;
+
+Returns the list of host-ABI L<Xeno::Spec> build-tool prerequisites.
+
+=head2 C<recommends( )>
+
+    my @specs = $ctx->recommends;
+
+Returns the list of optional L<Xeno::Spec> recommendations.
+
+=head2 C<conflicts( )>
+
+    my @specs = $ctx->conflicts;
+
+Returns the list of forbidden L<Xeno::Spec> conflicts.
+
+=head2 C<add_requires( @specs )>
+
+    $ctx->add_requires('zlib@>=1.2', 'openssl@^3.0');
+
+Parses and appends target-ABI library prerequisites (accepting strings or L<Xeno::Spec> objects).
+
+=head2 C<add_requires_tool( @specs )>
+
+    $ctx->add_requires_tool('cmake@>=3.25', 'ninja');
+
+Parses and appends host-ABI build-tool prerequisites.
+
+=head2 C<add_recommends( @specs )>
+
+    $ctx->add_recommends('doxygen');
+
+Parses and appends soft optional prerequisites.
+
+=head2 C<add_conflicts( @specs )>
+
+    $ctx->add_conflicts('libressl');
+
+Parses and appends conflict specs.
+
+=head2 C<cflags( )>
+
+    my @flags = $ctx->cflags;
+
+Returns extra compiler flags accumulated during evaluation.
+
+=head2 C<defines( )>
+
+    my @defs = $ctx->defines;
+
+Returns extra preprocessor defines accumulated during evaluation.
+
+=head2 C<ldflags( )>
+
+    my @flags = $ctx->ldflags;
+
+Returns extra linker flags accumulated during evaluation.
+
+=head2 C<frameworks( )>
+
+    my @fws = $ctx->frameworks;
+
+Returns Apple framework names accumulated during evaluation.
+
+=head2 C<libs( )>
+
+    my @libs = $ctx->libs;
+
+Returns extra library names accumulated during evaluation.
+
+=head2 C<add_cflags( @flags )>
+
+    $ctx->add_cflags('-fPIC', '-Wno-deprecated-declarations');
+
+Appends extra compiler flags.
+
+=head2 C<add_defines( @defines )>
+
+    $ctx->add_defines('SDL_STATIC', 'HAVE_CONFIG_H=1');
+
+Appends extra preprocessor definitions.
+
+=head2 C<add_ldflags( @flags )>
+
+    $ctx->add_ldflags('-Wl,--as-needed');
+
+Appends extra linker flags.
+
+=head2 C<add_frameworks( @frameworks )>
+
+    $ctx->add_frameworks('Cocoa', 'Metal');
+
+Appends Apple framework names.
+
+=head2 C<add_libs( @libs )>
+
+    $ctx->add_libs('pthread', 'dl');
+
+Appends extra library link names.
+
+=head1 SEE ALSO
+
+L<Xeno::Recipe>, L<Xeno::ABI>, L<Xeno::Spec>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut
