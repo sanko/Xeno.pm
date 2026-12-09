@@ -33,13 +33,15 @@ Nothing is exported by default. All functions are exportable individually or via
 
 =over
 
-=item * C<:all> — all functions
+=item * C<:all> - all functions
 
-=item * C<:file> — C<ensure_dir>, C<ensure_parent_dir>, C<read_bytes>, C<write_bytes>, C<read_text>, C<write_text>
+=item * C<:file> - C<ensure_dir>, C<ensure_parent_dir>, C<read_bytes>, C<write_bytes>, C<read_text>, C<write_text>
 
-=item * C<:json> — C<json_codec>, C<encode_json>, C<decode_json>, C<read_json>, C<write_json>
+=item * C<:json> - C<json_codec>, C<encode_json>, C<decode_json>, C<read_json>, C<write_json>
 
-=item * C<:list> — C<dedup_first>, C<dedup_last>
+=item * C<:list> - C<dedup_first>, C<dedup_last>
+
+=item * C<:equality> - C<values_equal>
 
 =back
 
@@ -52,6 +54,10 @@ Nothing is exported by default. All functions are exportable individually or via
 
 Returns true if C<$os_name> (defaulting to C<$^O>) represents native Windows (C<MSWin32>, C<windows>, C<win32>,
 C<win64>, case-insensitive).
+
+=head2 C<values_equal( $a, $b )>
+
+Returns true if C<$a> and C<$b> resolve to the same value.
 
 =head2 C<dedup_first( @items )>
 

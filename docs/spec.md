@@ -228,7 +228,7 @@ All three produce the exact same `Xeno::Spec` object.
 
 ### Evaluation Isolation (`Xeno::Recipe`)
 
-Each `.pl` recipe executes inside a fresh, disposable package (`Xeno::Recipe::_Eval::<id>`) exposing only declarative DSL verbs (`name`, `option`, `version`, `github`, `requires`, `requires_tool`, `recommends`, `conflicts`, `build`, `test`). Target-conditional rules (`when => ...` or `sub ($ctx) { ... }`) are stored lazily and evaluated strictly against a `Xeno::Target` / `$ctx` object (`$ctx->plat`, `$ctx->arch`, `$ctx->is_cross`, `$ctx->option(...)`)—never `$^O` or `%ENV`—so `Xeno::Resolver->plan` and `xeno lock` never execute `build`/`test` hooks or leak host state.
+Each `.pl` recipe executes inside a fresh, disposable package (`Xeno::Recipe::_Eval::<id>`) exposing only declarative DSL verbs (`name`, `option`, `version`, `github`, `requires`, `requires_tool`, `recommends`, `conflicts`, `build`, `test`). Target-conditional rules (`when => ...` or `sub ($ctx) { ... }`) are stored lazily and evaluated strictly against a `Xeno::Target` / `$ctx` object (`$ctx->plat`, `$ctx->arch`, `$ctx->is_cross`, `$ctx->option(...)`)-never `$^O` or `%ENV`-so `Xeno::Resolver->plan` and `xeno lock` never execute `build`/`test` hooks or leak host state.
 
 ### Option Declarations
 
@@ -245,16 +245,16 @@ Recipes declare supported flags explicitly so typos fail fast and `xeno info` / 
 
 ### Source Declarations & GitHub Sugar
 
-- `version $ver => \%src | \&coderef | \@candidates` — supports static source descriptors, target-aware callbacks (`sub ($ctx) { ... }`), or fallback chains (e.g., prebuilt binary first, source tarball fallback).
+- `version $ver => \%src | \&coderef | \@candidates` - supports static source descriptors, target-aware callbacks (`sub ($ctx) { ... }`), or fallback chains (e.g., prebuilt binary first, source tarball fallback).
 - `github 'owner/repo'` + `github_release` / `github_archive` (or `release => ...` / `tag => ...` keys) expand GitHub release/tag archive URLs and default `homepage` and `git_url`.
 - `git_url` / `git+https://` / `#ref` clone shallow Git sources (including recursive submodules and commit SHA fallback) via `Xeno::Fetch`.
 
 ### Prerequisite Types
 
-- **`requires $spec [, when => ...]`** — Linked/runtime library dependency (resolved for **target ABI**; propagates `include_dirs`, `lib_dirs`, `libs`, `cflags`, `ldflags`, `frameworks` transitively).
-- **`requires_tool $spec [, when => ...]`** — Build-time-only executable/toolchain (`cmake`, `ninja`, `nasm`, `protobuf`; resolved for **host ABI**). Prepends `bin_dirs` to build `PATH`; does not leak link flags to downstream consumers.
-- **`recommends $spec`** — Soft optional dependency; used/installed if supported on the platform, warns and continues if unavailable.
-- **`conflicts $spec`** — Explicitly forbids incompatible dependencies or flag combinations.
+- **`requires $spec [, when => ...]`** - Linked/runtime library dependency (resolved for **target ABI**; propagates `include_dirs`, `lib_dirs`, `libs`, `cflags`, `ldflags`, `frameworks` transitively).
+- **`requires_tool $spec [, when => ...]`** - Build-time-only executable/toolchain (`cmake`, `ninja`, `nasm`, `protobuf`; resolved for **host ABI**). Prepends `bin_dirs` to build `PATH`; does not leak link flags to downstream consumers.
+- **`recommends $spec`** - Soft optional dependency; used/installed if supported on the platform, warns and continues if unavailable.
+- **`conflicts $spec`** - Explicitly forbids incompatible dependencies or flag combinations.
 
 ### Dependency Graph Unification Rules
 
@@ -294,7 +294,7 @@ Xeno stays **imperative-first** (`xeno install <spec>`, `Xeno->xs_args(...)`) wi
 }
 ```
 
-- Enables `xeno install` / `xeno lock` with no arguments inside a distribution directory, and `Xeno->xs_args_from_meta()` inside `Makefile.PL` (keeping `x_xeno` strictly data—spec strings plus optional declarative `when` maps—while complex Perl logic remains imperative in `Makefile.PL`).
+- Enables `xeno install` / `xeno lock` with no arguments inside a distribution directory, and `Xeno->xs_args_from_meta()` inside `Makefile.PL` (keeping `x_xeno` strictly data-spec strings plus optional declarative `when` maps-while complex Perl logic remains imperative in `Makefile.PL`).
 
 ---
 

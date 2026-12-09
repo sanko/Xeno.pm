@@ -7,24 +7,32 @@ package Xeno::Util v0.0.1 {
     use File::Basename qw[dirname];
     use File::Path     qw[make_path];
     use JSON::PP       ();
-    our @EXPORT_OK = qw[
-        is_windows_os
-        dedup_first dedup_last quote_flag
-        ensure_dir ensure_parent_dir
-        read_bytes write_bytes read_text write_text
-        json_codec encode_json decode_json read_json write_json
-    ];
     our %EXPORT_TAGS = (
-        all  => \@EXPORT_OK,
-        file => [qw[ensure_dir ensure_parent_dir read_bytes write_bytes read_text write_text]],
-        json => [qw[json_codec encode_json decode_json read_json write_json]],
-        list => [qw[dedup_first dedup_last]]
+        flags    => [qw[is_windows_os quote_flag]],
+        file     => [qw[ensure_dir ensure_parent_dir read_bytes write_bytes read_text write_text]],
+        json     => [qw[json_codec encode_json decode_json read_json write_json]],
+        list     => [qw[dedup_first dedup_last]],
+        equality => [qw[values_equal]]
     );
+    {
+        my %seen;
+        push @{ $EXPORT_TAGS{all} }, grep { !$seen{$_}++ } @{ $EXPORT_TAGS{$_} } for keys %EXPORT_TAGS;
+    }
+    #
+    our @EXPORT_OK = sort @{ $EXPORT_TAGS{all} };
+    #
     my $TMP_SEQ = 0;
 
     sub is_windows_os ( $os = $^O ) {
         return false unless defined $os;
         return lc($os) =~ /\A(?:mswin32|windows|win32|win64)\z/;
+    }
+
+    sub values_equal ( $a, $b ) {
+        return true                 if !defined($a) && !defined($b);
+        return false                if !defined($a)         || !defined($b);
+        return ( !!$a ) == ( !!$b ) if builtin::is_bool($a) || builtin::is_bool($b);
+        return "$a" eq "$b";
     }
 
     sub dedup_first (@items) {
