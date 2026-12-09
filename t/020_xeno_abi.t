@@ -39,8 +39,8 @@ subtest 'parse() and canonical normalization' => sub {
     #
     like dies { Xeno::ABI->parse(undef) },                                            qr[non-empty],            'undef dies';
     like dies { Xeno::ABI->parse('linux') },                                          qr[Invalid ABI],          '1-part string dies';
-    like dies { Xeno::ABI->parse('solaris-x64') },                                    qr[Unsupported ABI os],   'unknown os dies';
-    like dies { Xeno::ABI->parse('linux-sparc') },                                    qr[Unsupported ABI arch], 'unknown arch dies';
+    like dies { Xeno::ABI->parse('fakeos-x64') },                                     qr[Unsupported ABI os],   'unknown os dies';
+    like dies { Xeno::ABI->parse('linux-sand') },                                     qr[Unsupported ABI arch], 'unknown arch dies';
     like dies { Xeno::ABI->new( os => 'linux', arch => 'x64', linkage => 'bogus' ) }, qr[Invalid ABI linkage],  'bad linkage dies';
 };
 subtest 'Kind-scoped abi_key()' => sub {

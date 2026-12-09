@@ -7,7 +7,7 @@ use IO::Compress::Zip qw[zip];
 use Test2::V1 -ipP;
 use blib;
 use Xeno::Fetch;
-use Xeno::Util qw[write_bytes read_bytes];
+use Xeno::Util qw[ensure_dir write_bytes read_bytes];
 #
 subtest 'Defaults, XENO_CACHE, SHA-256, and offline mode' => sub {
     my $tmp = tempdir( CLEANUP => 1 );
@@ -132,7 +132,8 @@ subtest 'Git URL detection and local checkout_git' => sub {
 SKIP: {
         skip 'git binary not installed on PATH', 3 unless defined $f->git_bin;
         my $origin = File::Spec->catdir( $tmp, 'origin_repo' );
-        $f->run_git( undef,   'init',   '--quiet',    $origin );
+        ensure_dir($origin);
+        $f->run_git( $origin, 'init',   '--quiet' );
         $f->run_git( $origin, 'config', 'user.name',  'Xeno Test' );
         $f->run_git( $origin, 'config', 'user.email', 'test@xeno.invalid' );
         write_bytes File::Spec->catfile( $origin, 'hello.txt' ), "v1\n";

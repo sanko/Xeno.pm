@@ -19,8 +19,12 @@ class Xeno::ABI v0.0.1 {
     my %VALID_OS = map { $_ => true } qw[
         linux windows macosx iphoneos watchos appletvos
         android freebsd openbsd netbsd dragonfly wasm
+        solaris illumos haiku cygwin msys aix hurd
     ];
-    my %VALID_ARCH    = map { $_ => true } qw[x64 x86 a64 a32 r64 r32 w32 w64];
+    my %VALID_ARCH = map { $_ => true } qw[
+        x64 x86 a64 a32 r64 r32 w32 w64
+        sparc64 ppc64 ppc64le s390x
+    ];
     my %VALID_LINKAGE = map { $_ => true } qw[shared static];
     #
     my sub normalize_os ($raw) {
@@ -28,30 +32,38 @@ class Xeno::ABI v0.0.1 {
         my $s = lc trim($raw);
         return 'macosx'   if $s =~ /\A(?:darwin|macos|macosx|osx)\z/;
         return 'iphoneos' if $s =~ /\A(?:ios|iphoneos)\z/;
-        return 'windows'  if $s =~ /\A(?:mswin32|windows|win32|win64|win|mingw|msys)\z/;
+        return 'windows'  if $s =~ /\A(?:mswin32|windows|win32|win64|win|mingw)\z/;
         return 'android'  if $s =~ /\A(?:android|termux)\z/;
+        return 'solaris'  if $s eq 'sunos' || $s eq 'solaris';
+        return 'illumos'  if $s =~ /\A(?:illumos|omnios|openindiana|smartos)\z/;
+        return 'hurd'     if $s eq 'gnu' || $s eq 'hurd';
         return $s;
     }
     my sub normalize_arch ($raw) {
         die "ABI 'arch' must be a non-empty string\n" unless defined $raw && $raw =~ /\S/;
         my $s = lc trim($raw);
-        return 'x64' if $s =~ /\A(?:x64|x86_64|amd64)\z/;
-        return 'x86' if $s =~ /\A(?:x86|i[3-6]86)\z/;
-        return 'a64' if $s =~ /\A(?:a64|arm64|aarch64|arm64-v8a|arm64e)\z/;
-        return 'a32' if $s =~ /\A(?:a32|arm|armv7|armv7l|armv7s|armv7-a|armv8l|armeabi|armeabi-v7a)\z/;
-        return 'r64' if $s =~ /\A(?:r64|riscv64)\z/;
-        return 'r32' if $s =~ /\A(?:r32|riscv32)\z/;
-        return 'w32' if $s =~ /\A(?:w32|wasm32)\z/;
-        return 'w64' if $s =~ /\A(?:w64|wasm64)\z/;
+        return 'x64'     if $s =~ /\A(?:x64|x86_64|amd64)\z/;
+        return 'x86'     if $s =~ /\A(?:x86|i[3-6]86|bepc)\z/;
+        return 'a64'     if $s =~ /\A(?:a64|arm64|aarch64|arm64-v8a|arm64e)\z/;
+        return 'a32'     if $s =~ /\A(?:a32|arm|armv7|armv7l|armv7s|armv7-a|armv8l|armeabi|armeabi-v7a)\z/;
+        return 'r64'     if $s =~ /\A(?:r64|riscv64)\z/;
+        return 'r32'     if $s =~ /\A(?:r32|riscv32)\z/;
+        return 'w32'     if $s =~ /\A(?:w32|wasm32)\z/;
+        return 'w64'     if $s =~ /\A(?:w64|wasm64)\z/;
+        return 'sparc64' if $s =~ /\A(?:sparc64|sparcv9|sun4[uv]?)\z/;
+        return 'ppc64le' if $s =~ /\A(?:ppc64le|powerpc64le)\z/;
+        return 'ppc64'   if $s =~ /\A(?:ppc64|powerpc64)\z/;
+        return 's390x'   if $s eq 's390x';
         return $s;
     }
     my sub default_libc ($os_name) {
-        return 'gnu'        if $os_name eq 'linux';
+        return 'gnu'        if $os_name eq 'linux' || $os_name eq 'hurd';
         return 'msvc'       if $os_name eq 'windows';
         return 'apple'      if $os_name =~ /\A(?:macosx|iphoneos|watchos|appletvos)\z/;
         return 'bionic'     if $os_name eq 'android';
         return 'bsd'        if $os_name =~ /\A(?:freebsd|openbsd|netbsd|dragonfly)\z/;
         return 'emscripten' if $os_name eq 'wasm';
+        return $os_name     if $os_name =~ /\A(?:solaris|illumos|haiku|cygwin|msys|aix)\z/;
         return 'unknown';
     }
     my sub normalize_libc ( $raw, $os_name ) {
@@ -85,27 +97,33 @@ class Xeno::ABI v0.0.1 {
         return 'static' if $s =~ /\A(?:static|archive|a|lib)\z/;
         return $s;
     }
-    my sub detect_arch_from_string ($str) {
+    my sub detect_arch_from_string ( $str, $ptrsize = 8 ) {
         return undef unless defined $str && $str ne '';
-        return 'x64' if $str =~ /(?:x86_64|amd64|\bx64\b|MSWin32-x64)/i;
-        return 'a64' if $str =~ /(?:aarch64|arm64)/i;
-        return 'r64' if $str =~ /riscv64/i;
-        return 'r32' if $str =~ /riscv32/i;
-        return 'x86' if $str =~ /(?:i[3-6]86|MSWin32-x86|\bx86\b)/i;
-        return 'a32' if $str =~ /(?:armv7|armeabi|arm-)/i;
-        return 'w32' if $str =~ /wasm32/i;
-        return 'w64' if $str =~ /wasm64/i;
+        return 'x64'                             if $str =~ /(?:x86_64|amd64|\bx64\b|MSWin32-x64)/i;
+        return 'a64'                             if $str =~ /(?:aarch64|arm64)/i;
+        return 'r64'                             if $str =~ /riscv64/i;
+        return 'r32'                             if $str =~ /riscv32/i;
+        return 'ppc64le'                         if $str =~ /(?:ppc64le|powerpc64le)/i;
+        return 'ppc64'                           if $str =~ /(?:ppc64|powerpc64)/i;
+        return 's390x'                           if $str =~ /s390x/i;
+        return 'sparc64'                         if $str =~ /(?:sparc64|sparcv9|\bsun4\b)/i;
+        return ( $ptrsize == 8 ? 'x64' : 'x86' ) if $str =~ /\bi86pc\b/i;
+        return 'x86'                             if $str =~ /(?:i[3-6]86|MSWin32-x86|\bx86\b|\bBePC\b)/i;
+        return 'a32'                             if $str =~ /(?:armv7|armeabi|arm-)/i;
+        return 'w32'                             if $str =~ /wasm32/i;
+        return 'w64'                             if $str =~ /wasm64/i;
         return undef;
     }
-    my sub detect_unix_machine () {
-        my $machine;
+    my sub detect_unix_info () {
+        my ( $version, $machine );
         eval {
             require POSIX;
-            my ( undef, undef, undef, undef, $m ) = POSIX::uname();
+            my ( undef, undef, undef, $v, $m ) = POSIX::uname();
+            $version = $v;
             $machine = $m;
             1;
         };
-        return $machine;
+        return ( $machine, $version );
     }
     my sub detect_termux_env () {
         return true if defined $ENV{TERMUX_VERSION} && $ENV{TERMUX_VERSION} ne '';
@@ -120,8 +138,8 @@ class Xeno::ABI v0.0.1 {
         $arch = normalize_arch($raw_arch);
         die "Unsupported ABI arch '$raw_arch'\n" unless $VALID_ARCH{$arch};
 
-        # Hint Windows MinGW CRT when created with os => 'mingw' / 'msys'
-        $libc       = 'ucrt' if !defined $libc && defined $raw_os && lc( trim($raw_os) ) =~ /\A(?:mingw|msys)\z/;
+        # Hint Windows MinGW CRT when created with os => 'mingw'
+        $libc       = 'ucrt' if !defined $libc && defined $raw_os && lc( trim($raw_os) ) eq 'mingw';
         $libc       = normalize_libc( $libc, $os );
         $cxx_stdlib = normalize_cxx( $cxx_stdlib, $os, $libc );
         $linkage    = normalize_linkage($linkage);
@@ -151,20 +169,25 @@ class Xeno::ABI v0.0.1 {
         my %cfg       = %Config::Config;
         my $archname  = $cfg{archname} // '';
         my $osname    = $cfg{osname}   // $^O;
+        my $ptrsize   = $cfg{ptrsize}  // 8;
         my $is_termux = detect_termux_env();
         my $os = ( $osname eq 'android' || ( $osname eq 'linux' && ( $archname =~ /android/i || $is_termux ) ) ) ? 'android' : normalize_os($osname);
+        my ( $unix_machine, $unix_ver ) = $os ne 'windows' ? detect_unix_info() : ( undef, undef );
+        if ( $os eq 'solaris' && defined $unix_ver && $unix_ver =~ /\b(?:illumos|omnios|openindiana|smartos)\b/i ) {
+            $os = 'illumos';
+        }
         my $arch;
         if ( $os eq 'macosx' && ( $cfg{ccflags} // '' ) =~ /-arch\s+(\S+)/ ) {
-            $arch = detect_arch_from_string($1);
+            $arch = detect_arch_from_string( $1, $ptrsize );
         }
-        $arch //= detect_arch_from_string($archname);
+        $arch //= detect_arch_from_string( $archname, $ptrsize );
         if ( !defined $arch && $os eq 'windows' ) {
-            $arch = detect_arch_from_string( $ENV{PROCESSOR_ARCHITEW6432} // $ENV{PROCESSOR_ARCHITECTURE} // '' );
+            $arch = detect_arch_from_string( $ENV{PROCESSOR_ARCHITEW6432} // $ENV{PROCESSOR_ARCHITECTURE} // '', $ptrsize );
         }
-        if ( !defined $arch && $os ne 'windows' ) {
-            $arch = detect_arch_from_string( detect_unix_machine() );
+        if ( !defined $arch && defined $unix_machine ) {
+            $arch = detect_arch_from_string( $unix_machine, $ptrsize );
         }
-        $arch //= ( ( $cfg{ptrsize} // 8 ) == 8 ? 'x64' : 'x86' );
+        $arch //= ( $ptrsize == 8 ? 'x64' : 'x86' );
         my ( $libc, $cxx, $cc );
         if ( $os eq 'windows' ) {
             my $cc_bin = $cfg{cc} // $cfg{ccname} // '';
@@ -283,16 +306,19 @@ class Xeno::ABI v0.0.1 {
     method is_mingw ()   { $os eq 'windows' && ( $libc eq 'ucrt' || $libc eq 'msvcrt' ) }
     method is_shared ()  { $linkage eq 'shared' }
     method is_static ()  { $linkage eq 'static' }
+    method is_sunos ()   { $os eq 'solaris' || $os eq 'illumos' }
 
     method is_plat (@plats) {
         for my $p (@plats) {
             next unless defined $p && $p ne '';
             my $lp = lc trim($p);
-            if ( $lp eq 'bsd' )                    { return true if $self->is_bsd;   next; }
-            if ( $lp eq 'apple' )                  { return true if $self->is_apple; next; }
-            if ( $lp eq 'posix' || $lp eq 'unix' ) { return true if $self->is_posix; next; }
-            if ( $lp eq 'mingw' || $lp eq 'msys' ) { return true if $self->is_mingw; next; }
-            if ( $lp eq 'termux' )                 { return true if $is_termux;      next; }
+            if ( $lp eq 'bsd' )                    { return true if $self->is_bsd;                    next; }
+            if ( $lp eq 'apple' )                  { return true if $self->is_apple;                  next; }
+            if ( $lp eq 'posix' || $lp eq 'unix' ) { return true if $self->is_posix;                  next; }
+            if ( $lp eq 'mingw' )                  { return true if $self->is_mingw;                  next; }
+            if ( $lp eq 'msys' )                   { return true if $os eq 'msys' || $self->is_mingw; next; }
+            if ( $lp eq 'termux' )                 { return true if $is_termux;                       next; }
+            if ( $lp eq 'sunos' )                  { return true if $self->is_sunos;                  next; }
             return true if normalize_os($lp) eq $os;
         }
         return false;
@@ -338,7 +364,13 @@ class Xeno::ABI v0.0.1 {
         return "$ga-apple-ios"       if $os eq 'iphoneos';
         return "$ga-pc-windows-msvc" if $os eq 'windows' && $libc eq 'msvc';
         return "$ga-w64-mingw32"     if $os eq 'windows';
-        return "$ga-unknown-$os"     if $self->is_bsd;
+        return "$ga-unknown-$os"     if $self->is_bsd || $os eq 'haiku';
+        return "$ga-pc-cygwin"       if $os eq 'cygwin';
+        return "$ga-pc-msys"         if $os eq 'msys';
+        return "$ga-pc-solaris2.11"  if $os eq 'solaris';
+        return "$ga-pc-illumos"      if $os eq 'illumos';
+        return "$ga-ibm-aix"         if $os eq 'aix';
+        return "$ga-pc-gnu"          if $os eq 'hurd';
         return "$ga-unknown-$libc"   if $os eq 'wasm';
         return "$ga-unknown-$os";
     }
@@ -356,6 +388,13 @@ class Xeno::ABI v0.0.1 {
             openbsd   => 'OpenBSD',
             netbsd    => 'NetBSD',
             dragonfly => 'DragonFly',
+            solaris   => 'SunOS',
+            illumos   => 'SunOS',
+            haiku     => 'Haiku',
+            cygwin    => 'CYGWIN',
+            msys      => 'MSYS',
+            aix       => 'AIX',
+            hurd      => 'GNU',
             wasm      => 'Emscripten'
         );
         return $map{$os} // ucfirst($os);

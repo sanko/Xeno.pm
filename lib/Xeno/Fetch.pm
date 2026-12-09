@@ -15,6 +15,7 @@ class Xeno::Fetch v0.0.1 {
     field $offline      : param = undef;
     field $os           : param = $^O;
     field $git_bin      : param : reader = undef;
+    field $_git_is_win_on_cygwin = false;
     #
     my $TMP_SEQ = 0;
     my sub default_download_dir () {
@@ -89,6 +90,15 @@ class Xeno::Fetch v0.0.1 {
         $download_dir = File::Spec->canonpath( $download_dir // default_download_dir() );
         $offline //= ( $ENV{XENO_OFFLINE} ? true : false );
         $git_bin //= find_bin( 'git', $os );
+        if ( $os eq 'cygwin' && defined $git_bin ) {
+            my ( $ep, $rc ) = $self->capture_git( undef, '--exec-path' );
+            $_git_is_win_on_cygwin = true if $rc == 0 && $ep =~ /\A[A-Za-z]:/;
+        }
+    }
+
+    method _git_path ($p) {
+        return $p unless defined $p && $_git_is_win_on_cygwin;
+        return Cygwin::posix_to_win_path($p);
     }
 
     method sha256_file ($file) {
@@ -193,7 +203,7 @@ class Xeno::Fetch v0.0.1 {
 
     method run_git ( $dir, @args ) {
         my $bin = $git_bin // die "git binary not found on PATH\n";
-        my @cmd = ( defined $dir ? ( $bin, '-C', $dir, @args ) : ( $bin, @args ) );
+        my @cmd = ( defined $dir ? ( $bin, '-C', $self->_git_path($dir), @args ) : ( $bin, @args ) );
         my $rc  = system(@cmd);
         die "git command failed (exit " . ( $rc >> 8 ) . "): @cmd\n" unless $rc == 0;
         return true;
@@ -201,7 +211,7 @@ class Xeno::Fetch v0.0.1 {
 
     method capture_git ( $dir, @args ) {
         my $bin = $git_bin // return ( '', -1 );
-        my @cmd = ( defined $dir ? ( $bin, '-C', $dir, @args ) : ( $bin, @args ) );
+        my @cmd = ( defined $dir ? ( $bin, '-C', $self->_git_path($dir), @args ) : ( $bin, @args ) );
         open my $old_err, '>&', \*STDERR;
         open STDERR,      '>',  File::Spec->devnull;
         my $ok = open my $fh, '-|', @cmd;
@@ -229,14 +239,21 @@ class Xeno::Fetch v0.0.1 {
 
         # Convert local dirs to file:// URIs so git honors --depth locally
         if ( $clean_url !~ m{://} && -d $clean_url ) {
-            ( my $p = File::Spec->rel2abs($clean_url) ) =~ s{\\}{/}g;
+            my $p = $self->_git_path( File::Spec->rel2abs($clean_url) );
+            $p =~ s{\\}{/}g;
             $clean_url = $p =~ m{\A/} ? "file://$p" : "file:///$p";
+        }
+        elsif ( $_git_is_win_on_cygwin && $clean_url =~ m{\Afile://(/.*)}i && $1 !~ m{\A/[A-Za-z]:} ) {
+            my $p = $self->_git_path($1);
+            $p =~ s{\\}{/}g;
+            $clean_url = "file:///$p";
         }
         my $ref        = $opts{ref}        // $opts{commit} // $opts{tag} // $opts{branch};
         my $depth      = $opts{depth}      // 1;
         my $submodules = $opts{submodules} // true;
         my $git        = $git_bin          // die "git binary not found on PATH\n";
         Xeno::Util::ensure_dir($dest_dir);
+        my $git_dest   = $self->_git_path($dest_dir);
         my @git_cfg    = ( '-c', 'advice.detachedHead=false', '-c', 'core.autocrlf=false' );
         my @base_clone = ( $git, @git_cfg, 'clone', '--quiet', '--depth', $depth );
 
@@ -247,7 +264,7 @@ class Xeno::Fetch v0.0.1 {
             if ( $ref !~ /\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z/i ) {
                 open my $old_err, '>&', \*STDERR;
                 open STDERR,      '>',  File::Spec->devnull;
-                $cloned = ( system( @base_clone, '--branch', $ref, $clean_url, $dest_dir ) == 0 );
+                $cloned = ( system( @base_clone, '--branch', $ref, $clean_url, $git_dest ) == 0 );
                 open STDERR, '>&', $old_err if $old_err;
                 close $old_err if $old_err;
             }
@@ -260,10 +277,11 @@ class Xeno::Fetch v0.0.1 {
             }
         }
         else {
-            $self->run_git( undef, @git_cfg, 'clone', '--quiet', '--depth', $depth, $clean_url, $dest_dir );
+            $self->run_git( undef, @git_cfg, 'clone', '--quiet', '--depth', $depth, $clean_url, $git_dest );
         }
-        $self->run_git( $dest_dir, @git_cfg, 'submodule', 'update', '--init', '--recursive', '--depth', $depth )
-            if $submodules && -f File::Spec->catfile( $dest_dir, '.gitmodules' );
+        if ( $submodules && -f File::Spec->catfile( $dest_dir, '.gitmodules' ) ) {
+            $self->run_git( $dest_dir, @git_cfg, 'submodule', 'update', '--init', '--recursive', '--depth', $depth );
+        }
         return $self->git_head_commit($dest_dir);
     }
 
