@@ -102,6 +102,10 @@
       "Xeno::Language::zig" : {
          "file" : "lib/Xeno.pm"
       },
+      "Xeno::Receipt" : {
+         "file" : "lib/Xeno/Receipt.pm",
+         "version" : "v0.0.1"
+      },
       "Xeno::Source" : {
          "file" : "lib/Xeno.pm"
       },
@@ -225,6 +229,10 @@
       },
       "Xeno::UX" : {
          "file" : "lib/Xeno.pm"
+      },
+      "Xeno::Util" : {
+         "file" : "lib/Xeno/Util.pm",
+         "version" : "v0.0.1"
       },
       "Xeno::Version" : {
          "file" : "lib/Xeno/Version.pm",

@@ -1,0 +1,247 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Receipt - Build/installation receipt model, compiler/linker projection, and serialization
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::Receipt;
+
+    my $openssl = Xeno::Receipt->new(
+        name         => 'openssl',
+        version      => '3.2.1',
+        kind         => 'library',
+        source       => 'sandbox',
+        prefix       => '/opt/xeno/openssl/3.2.1',
+        include_dirs => ['/opt/xeno/openssl/3.2.1/include'],
+        lib_dirs     => ['/opt/xeno/openssl/3.2.1/lib'],
+        libs         => [ 'ssl', 'crypto' ],
+        static_libs  => ['/opt/xeno/openssl/3.2.1/lib/libssl.a']
+    );
+
+    say $openssl->cflags_string;                 # -I/opt/xeno/openssl/3.2.1/include
+    say $openssl->libs_string( static => true ); # -L... /opt/.../libssl.a -lcrypto
+
+    $openssl->write_file( '/tmp/openssl.receipt.json' );
+    my $loaded = Xeno::Receipt->read_file( '/tmp/openssl.receipt.json' );
+
+=head1 DESCRIPTION
+
+C<Xeno::Receipt> represents the resolved metadata and compiler/linker/runtime artifacts for an installed or discovered
+package. It supports projecting flags for GCC/Clang and MSVC, merging transitive dependency receipts, slicing by
+package components, building runtime environments, and atomic JSON persistence via L<Xeno::Util>.
+
+=head1 CONSTRUCTOR AND ATTRIBUTES
+
+=head2 new
+
+    my $receipt = Xeno::Receipt->new(
+        name              => 'zlib',              # required, non-empty
+        schema_version    => 1,                   # >= 1 integer (default 1)
+        version           => '1.3.1',
+        kind              => 'library',           # library|header_only|binary|toolchain|meta
+        source            => 'sandbox',           # sandbox|system
+        provider          => 'xrepo',             # lowercased automatically
+        abi_key           => 'linux-x86_64-gcc14',
+        digest            => 'sha256:...',
+        recipe_hash       => '...',
+        commit            => '...',
+        prefix            => '/opt/xeno/zlib',
+        bin_dirs          => [],
+        include_dirs      => [],
+        lib_dirs          => [],
+        pkgconfig_dirs    => [],
+        cmake_prefix_dirs => [],
+        cflags            => [],
+        defines           => [],
+        ldflags           => [],
+        frameworks        => [],
+        libs              => [],
+        shared_libs       => [],
+        static_libs       => [],
+        options           => {},
+        dependencies      => [],
+        env               => {},
+        components        => {},
+        active_components => []
+    );
+
+Validates scalar fields and deep/defensively copies container parameters. Dies on invalid C<kind>, C<source>,
+C<schema_version>, blank C<name>, or wrong reference types.
+
+=head2 Scalar Reader Methods
+
+C<schema_version>, C<name>, C<version>, C<kind>, C<source>, C<provider>, C<abi_key>, C<digest>, C<recipe_hash>,
+C<commit>, C<prefix>.
+
+=head2 List Accessors
+
+All return lists (safe copies of internal arrays):
+
+C<bin_dirs>, C<include_dirs>, C<lib_dirs>, C<pkgconfig_dirs>, C<cmake_prefix_dirs>, C<cflags>, C<defines>, C<ldflags>,
+C<frameworks>, C<libs>, C<shared_libs>, C<static_libs>, C<dependencies>, C<active_components>.
+
+=head2 Hash Accessors
+
+=head3 C<options( )>
+
+    my $opts = $receipt->options;
+
+Returns a shallow copy hashref of package build options.
+
+=head3 C<env( )>
+
+    my $env = $receipt->env;
+
+Returns a defensive copy hashref of package environment overrides.
+
+=head2 FFI Helpers
+
+=head3 C<ffi_libs( )>
+
+    my @paths = $receipt->ffi_libs;
+
+Alias for L<shared_libs|C<shared_libs( )>>.
+
+=head3 C<primary_shared_lib( )>
+
+    my $so = $receipt->primary_shared_lib;
+
+Returns the first entry in C<shared_libs>, or C<undef>.
+
+=head1 COMPILER AND LINKER PROJECTIONS
+
+=head2 C<cflags_list( ... )>
+
+    my @flags = $receipt->cflags_list( msvc => false, external => false );
+
+Builds compiler flags from C<include_dirs>, C<defines>, and C<cflags>. Uses C<-I>/C<-isystem>/C<-D> by default, or
+C</I>/C</external:I>/C</D> when C<msvc =E<gt> true>.
+
+=head2 C<cflags_string( ... )>
+
+    my $str = $receipt->cflags_string(%opts);
+
+Joins L<cflags_list|C<cflags_list( ... )>> with spaces, quoting arguments containing spaces or C<">.
+
+=head2 C<ldflags_list( ... )>
+
+    my @flags = $receipt->ldflags_list(
+        msvc   => false,
+        static => false,
+        os     => 'linux',
+        rpath  => true
+    );
+
+Builds linker search path flags (C<-L> or C</LIBPATH:>), optional C<-Wl,-rpath> flags (enabled by default for non-MSVC,
+non-static, non-Windows C<sandbox> receipts), custom C<ldflags>, and Apple C<-framework> flags.
+
+=head2 C<libs_list( ... )>
+
+    my @libs = $receipt->libs_list( msvc => false, static => false );
+
+Builds library link arguments. When C<static =E<gt> true>, includes C<static_libs> first and suppresses redundant
+entries from C<libs> whose archive stem matches. Formats remaining libraries as C<-lfoo> (POSIX) or C<foo.lib> (MSVC),
+while passing raw flags (C<-Wl,...>) and file paths through untouched.
+
+=head2 C<link_flags_list( ... )>
+
+    my @all = $receipt->link_flags_list(%opts);
+
+Returns C<< ( $receipt->ldflags_list(%opts), $receipt->libs_list(%opts) ) >>.
+
+=head2 C<libs_string( ... )>
+
+    my $str = $receipt->libs_string(%opts);
+
+Joins L<link_flags_list|C<link_flags_list( ... )>> with spaces, quoting arguments as needed.
+
+=head2 C<xs_args( ... )>
+
+    my %mm_args = $receipt->xs_args(%opts);
+    # ( INC => '...', LIBS => ['...'] )
+
+Returns key/value pairs suitable for passing to L<ExtUtils::MakeMaker>.
+
+=head1 ENVIRONMENT, COMPOSITION, AND COMPONENTS
+
+=head2 C<build_env( [...] )>
+
+    my $new_env = $receipt->build_env(\%ENV, os => $^O);
+
+Non-destructively merges C<bin_dirs>, C<lib_dirs>, C<pkgconfig_dirs>, C<cmake_prefix_dirs>, and custom C<env> entries
+onto C<$base> (defaults to C<\%ENV>), prepending and deduplicating C<PATH>, C<LD_LIBRARY_PATH> (or C<DYLD_LIBRARY_PATH>
+on macOS), C<PKG_CONFIG_PATH>, and C<CMAKE_PREFIX_PATH>.
+
+=head2 C<combine( $left, $right )>
+
+    my $merged = $app->combine($dep1, $dep2);
+
+Produces a new C<Xeno::Receipt> merging C<$self> with its dependencies in dependent-first order:
+
+=over
+
+=item * Paths, flags, defines, and frameworks preserve first-seen order via C<dedup_first>.
+
+=item * C<libs> and C<static_libs> preserve last-seen order via C<dedup_last> for correct static linking.
+
+=item * C<env> merges across the chain with C<$self> taking precedence.
+
+=back
+
+=head2 C<components( )> / C<has_components( )> / C<active_components( )>
+
+    my %comps = $receipt->components;
+    say 'yes' if $receipt->has_components;
+    my @active = $receipt->active_components;
+
+Query component definitions and currently projected active component names.
+
+=head2 C<for_components( $component )>
+
+    my $slice = $receipt->for_components('ssl');
+
+Resolves transitive component C<requires> in topological dependent-first order and returns a new C<Xeno::Receipt>
+projected to those components' C<links>, C<defines>, C<include_dirs>, C<lib_dirs>, and C<frameworks>. Dies if a
+requested or required component does not exist.
+
+=head1 SERIALIZATION
+
+=head2 C<to_hash( )> / C<from_hash( $hash )>
+
+    my $hash    = $receipt->to_hash;
+    my $receipt = Xeno::Receipt->from_hash($hash);
+
+Converts between a C<Xeno::Receipt> instance and a plain Perl hashref.
+
+=head2 C<to_json( [...] )> / C<from_json( $bytes )>
+
+    my $utf8_bytes = $receipt->to_json( pretty => true );
+    my $receipt    = Xeno::Receipt->from_json($utf8_bytes);
+
+Encodes to / decodes from UTF-8 JSON bytes via L<Xeno::Util>.
+
+=head2 C<write_file( $path )> / C<read_file( $path )>
+
+    $receipt->write_file('/path/to/receipt.json');
+    my $loaded = Xeno::Receipt->read_file('/path/to/receipt.json');
+
+Atomically writes pretty-printed UTF-8 JSON to disk and reads it back via L<Xeno::Util>.
+
+=head1 SEE ALSO
+
+L<Xeno::Util>, L<Xeno::Spec>, L<Xeno::Version>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

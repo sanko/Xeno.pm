@@ -1,0 +1,168 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Util - File, directory, atomic I/O, JSON, and list utilities for Xeno
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::Util qw[
+        ensure_dir read_text write_text
+        read_json write_json
+        dedup_first dedup_last
+    ];
+
+    ensure_dir( '/tmp/xeno/build' );
+    write_text( '/tmp/xeno/build/stamp.txt', "ok\n" );
+
+    write_json( '/tmp/xeno/build/meta.json', { ok => true, items => [qw/a b/] } );
+    my $data = read_json( '/tmp/xeno/build/meta.json' );
+
+    my @paths = dedup_first( '/opt/bin', '/usr/bin', '/opt/bin' ); # ('/opt/bin', '/usr/bin')
+    my @libs  = dedup_last( 'ssl', 'crypto', 'ssl' );              # ('crypto', 'ssl')
+
+=head1 DESCRIPTION
+
+C<Xeno::Util> centralizes cross-platform directory creation, atomic file I/O, cached canonical JSON serialization, and
+deduplication/quoting helpers.
+
+=head1 EXPORTS
+
+Nothing is exported by default. All functions are exportable individually or via tags:
+
+=over
+
+=item * C<:all> — all functions
+
+=item * C<:file> — C<ensure_dir>, C<ensure_parent_dir>, C<read_bytes>, C<write_bytes>, C<read_text>, C<write_text>
+
+=item * C<:json> — C<json_codec>, C<encode_json>, C<decode_json>, C<read_json>, C<write_json>
+
+=item * C<:list> — C<dedup_first>, C<dedup_last>
+
+=back
+
+=head1 FUNCTIONS
+
+=head2 C<is_windows_os( [$os] )>
+
+    my $bool = is_windows_os();
+    my $bool = is_windows_os($os_name);
+
+Returns true if C<$os_name> (defaulting to C<$^O>) represents native Windows (C<MSWin32>, C<windows>, C<win32>,
+C<win64>, case-insensitive).
+
+=head2 C<dedup_first( @items )>
+
+    my @uniq = dedup_first(@items);
+
+Filters out C<undef> and empty strings while preserving the first occurrence of each unique item. Ideal for include
+paths and C<PATH>-style lists.
+
+=head2 C<dedup_last( @items )>
+
+    my @uniq = dedup_last(@items);
+
+Filters out C<undef> and empty strings while preserving the last occurrence of each unique item. Ideal for linker
+library lists (C<-lfoo>).
+
+=head2 C<quote_flag( $flag )>
+
+    my $quoted = quote_flag($flag);
+
+Wraps C<$flag> in double quotes (escaping embedded C<">) only if it contains whitespace or double quotes.
+
+=head2 C<ensure_dir( $dir )>
+
+    ensure_dir($dir);
+
+Creates C<$dir> (including missing parents) if it does not exist. Dies if C<$dir> is empty or exists as a non-directory
+file. Returns C<$dir>.
+
+=head2 C<ensure_parent_dir( $file_path )>
+
+    ensure_parent_dir($file_path);
+
+Ensures the parent directory of C<$file_path> exists, returning the directory name.
+
+=head2 C<read_bytes( $path )>
+
+    my $bytes = read_bytes($path);
+
+Reads raw binary bytes from C<$path>. Dies on open/close failure.
+
+=head2 C<write_bytes( $path, $bytes )>
+
+    write_bytes($path, $bytes);
+
+Atomically writes raw bytes to C<$path> by creating parent directories, writing a unique temporary file, and renaming
+it into place. Cleans up the temporary file on error. Returns C<$path>.
+
+=head2 C<read_text( $path )>
+
+    my $str = read_text($path);
+
+Reads UTF-8 decoded character text from C<$path>.
+
+=head2 C<write_text( $path, $string )>
+
+    write_text($path, 'Whatever');
+
+Encodes C<$string> as UTF-8 and writes it atomically via L<write_bytes|C<write_bytes( $path, $bytes )>>.
+
+=head2 C<json_codec( ... )>
+
+    my $json = json_codec(pretty => true, utf8 => true, canonical => true);
+
+Returns a cached L<JSON::PP> instance with C<core_bools(1)> enabled. Defaults: C<pretty =E<gt> false>, C<utf8 =E<gt>
+true>, C<canonical =E<gt> true>.
+
+=head2 C<encode_json( $json, [...] )>
+
+    my $bytes = encode_json($data, pretty => true);
+
+Serializes C<$data> using L<json_codec|C<json_codec( ... )>>. By default emits UTF-8 bytes.
+
+=head2 C<decode_json( $json_bytes )>
+
+    my $data = decode_json($json_bytes);
+
+Parses JSON via L<json_codec|C<json_codec( ... )>>. Dies on empty input or invalid JSON.
+
+=head2 C<read_json( $path )>
+
+    my $data = read_json($path);
+
+Reads raw bytes from C<$path> and decodes them as UTF-8 JSON.
+
+=head2 C<write_json( $path, $data, [...] )>
+
+    write_json($path, $data, pretty => true);
+
+Encodes C<$data> (pretty-printed by default) and writes it atomically to C<$path>.
+
+=head1 See Also
+
+TODO
+
+=head1 LICENSE
+
+This software is Copyright (c) 2026 by Sanko Robinson.
+
+This is free software, licensed under:
+
+  The Artistic License 2.0 (GPL Compatible)
+
+See the F<LICENSE> file for full text.
+
+=head1 AUTHOR
+
+Sanko Robinson - https://github.com/sanko
+
+=begin stopwords
+
+
+=end stopwords
+
+=cut
