@@ -1,0 +1,186 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Fetch - Core-Perl HTTP/file downloads, SHA-256 verification, Git checkouts, and safe archive extraction
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::Fetch;
+
+    my $fetcher = Xeno::Fetch->new;
+
+    # Download, verify checksum, and extract into a staging directory
+    $fetcher->fetch_and_extract(
+        'https://example.org/zlib-1.3.1.tar.gz',
+        '/tmp/work/src',
+        sha256           => '9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23',
+        strip_components => 1
+    );
+
+    # Shallow Git checkout (supports branches, tags, commit SHAs, submodules)
+    if ( $fetcher->is_git_url('https://github.com/libsdl-org/SDL.git') ) {
+        my $sha = $fetcher->checkout_git(
+            'https://github.com/libsdl-org/SDL.git',
+            '/tmp/work/sdl',
+            ref => 'release-3.4.20'
+        );
+    }
+
+=head1 DESCRIPTION
+
+C<Xeno::Fetch> handles source acquisition for Xeno using only Perl core modules, with automatic fallback to OS
+downloaders (C<curl>, C<wget>, C<fetch>, C<powershell>) when C<IO::Socket::SSL> is absent, and external C<tar>/C<7z>
+fallback for C<.tar.xz>, C<.tar.zst>, and C<.7z>.
+
+All archive extractors reject absolute paths, C<..> traversal (ZipSlip/TarSlip), and unsafe symlinks.
+
+=head1 CONSTRUCTOR AND ATTRIBUTES
+
+=head2 C<new( ... )>
+
+    my $fetcher = Xeno::Fetch->new(
+        download_dir => '/path/to/downloads', # defaults to $XENO_CACHE/downloads
+        http_client  => $mock_client,         # optional HTTP::Tiny-compatible object
+        offline      => false,                # defaults to !!$ENV{XENO_OFFLINE}
+        os           => $^O,
+        git_bin      => '/usr/bin/git'        # auto-detected on PATH
+    );
+
+Constructs a new C<Xeno::Fetch> instance, resolving the default download cache directory and locating C<git> on C<PATH>
+if not supplied explicitly.
+
+=head2 C<download_dir( )>
+
+    my $dir = $fetcher->download_dir;
+
+Returns the resolved download cache directory path.
+
+=head2 C<git_bin( )>
+
+    my $git = $fetcher->git_bin;
+
+Returns the discovered path to the C<git> executable, or C<undef> if C<git> was not found on C<PATH>.
+
+=head1 METHODS
+
+=head2 C<sha256_file( $path )>
+
+    my $hex = $fetcher->sha256_file($path);
+
+Computes and returns the lowercase hexadecimal SHA-256 digest of C<$path>. Dies if C<$path> is undefined or does not
+exist.
+
+=head2 C<verify_sha256( $path, $expected_hex )>
+
+    my $ok = $fetcher->verify_sha256($path, $expected_hex);
+
+Verifies a file's SHA-256 digest against C<$expected_hex> (case-insensitive, surrounding whitespace ignored). Returns
+true on match; dies on empty digest, missing file, or digest mismatch.
+
+=head2 C<download( $url, $dest_path, [...] )>
+
+    my $dest = $fetcher->download($url, $dest_path, sha256 => $hex);
+
+Downloads C<$url> (or copies a local file / C<file://> URI) atomically to C<$dest_path> via a temporary file. Skips
+downloading and returns C<$dest_path> immediately if C<$dest_path> already exists and passes C<sha256> verification.
+Dies on remote URLs when C<offline> is enabled.
+
+=head2 C<fetch( $url, [...] )>
+
+    my $cached_path = $fetcher->fetch(
+        $url,
+        sha256   => $hex,
+        filename => 'custom.tgz'
+    );
+
+Computes a deterministic destination path inside C<download_dir> (deriving the filename from C<$url> if C<filename> is
+omitted, and prefixing it with the first 12 hex characters of C<sha256> when given) and calls L<download|/"download(
+$url, $dest_path, [...] )">.
+
+=head2 C<extract( $archive, $dest_dir, [...] )>
+
+    my @files = $fetcher->extract(
+        $archive,
+        $dest_dir,
+        strip_components => 1,
+        format           => 'tar.gz'
+    );
+
+Safely extracts C<.tar>, C<.tar.gz>/C<.tgz>, C<.tar.bz2>/C<.tbz2>, C<.zip>, and (via external C<tar>/C<7z>) C<.tar.xz>,
+C<.tar.zst>, and C<.7z> into C<$dest_dir>. Returns the list of extracted relative paths for pure-Perl formats (empty
+list when delegating to external C<tar>/C<7z>).
+
+=head2 C<fetch_and_extract( $url, $dest_dir, [...] )>
+
+    my @files = $fetcher->fetch_and_extract(
+        $url,
+        $dest_dir,
+        sha256           => $hex,
+        filename         => 'custom.tgz',
+        strip_components => 1,
+        format           => 'tar.gz'
+    );
+
+Combines L<fetch|/"fetch( $url, [...] )"> and L<extract|/"extract( $archive, $dest_dir, [...] )"> in one step.
+
+=head2 C<is_git_url( $url )>
+
+    if ( $fetcher->is_git_url($url) ) { ... }
+
+Returns true if C<$url> looks like a Git URL (C<git://>, C<git+https://>, C<git@host:repo.git>, or ending in C<.git>),
+and false otherwise.
+
+=head2 C<checkout_git( $url, $dest_dir, [...] )>
+
+    my $commit = $fetcher->checkout_git(
+        $url,
+        $dest_dir,
+        ref        => 'release-3.4.20', # or commit / tag / branch
+        depth      => 1,
+        submodules => true
+    );
+
+Performs a shallow Git clone into C<$dest_dir> with C<core.autocrlf=false> so line endings match upstream archives
+across platforms. Accepts C<ref>, C<commit>, C<tag>, or C<branch>; falls back automatically to C<init> + C<fetch> +
+C<checkout FETCH_HEAD> when checking out raw commit SHAs, and initializes recursive submodules if C<.gitmodules> is
+present. Respects C<offline> for remote URLs while allowing local paths and C<file://> URIs. Returns the resolved
+40-character HEAD commit SHA via L<git_head_commit|/"git_head_commit( $dir )">.
+
+=head2 C<run_git( $dir, @args )>
+
+    $fetcher->run_git( $repo_dir, 'status', '--short' );
+    $fetcher->run_git( undef, '--version' );
+
+Executes C<git> directly (adding C<-C $dir> when C<$dir> is defined) via list-form C<system>. Returns true on success;
+dies with the failing command and exit status on non-zero exit.
+
+=head2 C<capture_git( $dir, @args )>
+
+    my ( $stdout, $exit_code ) = $fetcher->capture_git( $repo_dir, 'rev-parse', '--abbrev-ref', 'HEAD' );
+
+Executes C<git> silently (suppressing C<STDERR>) and returns a two-element list containing the trimmed C<STDOUT> output
+and the process exit code (or C<('', -1)> if C<git> is unavailable).
+
+=head2 C<git_head_commit( $dir )>
+
+    my $sha = $fetcher->git_head_commit($repo_dir);
+
+Returns the 40-character hexadecimal C<HEAD> commit SHA for the repository at C<$dir>, or C<undef> if unavailable.
+
+=head1 SEE ALSO
+
+L<Xeno::Util>, L<Xeno::ABI>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut
