@@ -14,8 +14,8 @@ Status legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[-]` int
 - [x] Provider registry (`Xeno::_provider_registry`) consumed by `xeno providers`
 - [x] `provider_installer` dispatch for `xrepo::` and `github::`
 - [x] Probe path for `pkgconfig:: cmake:: alien:: system::` (`Xeno::Probe`)
-- [ ] Shared staged-install helper on `Xeno::Provider` (digest → work → promote → receipt)
-- [ ] Shared `System` base for distro package managers (sudo prefix, version normalization, install skeleton)
+- [x] Shared staged-install helper on `Xeno::Provider` (digest → work → promote → receipt)
+- [x] Shared `System` base for distro package managers (sudo prefix, version normalization, install skeleton)
 - [ ] Expand registry + `Xeno::Resolver` provider sets so every ported name is recognized
 - [ ] Provider `install()` contract: system managers return `source => system` receipts;
       sandbox toolchains stage into the store and return promoted `source => sandbox` receipts
@@ -116,7 +116,20 @@ track the intent.
 
 ---
 
-## 7. Docs / packaging
+## 7. Recipe & build parity (xmake-repo porting)
+
+- [x] xmake-style `patch`/`patches` arguments: `(version, patch, sha256, patch2, sha2562, ...)` and ranges
+- [x] Local patch paths relative to recipe/package dir, globs, directories, and archive bundles
+- [x] URL patches with sha256 verification, `reverse`, per-patch `strip`/`subdir`, `when`
+- [x] Apply patches relative to effective source/subdir target
+- [x] Include patch identities/options in effective recipe hash so patch edits invalidate cached builds
+- [x] Automatic build-system detection (`cmake`, `meson`, `autotools`, `make`, `cargo`, `zig`) when no driver is declared
+- [ ] Audit xmake-repo edge cases: `add_patchfiles`/`add_patchdirs`, patch list table forms
+- [ ] Port prerequisite/action parity gaps discovered while porting packages
+
+---
+
+## 8. Docs / packaging
 
 - [ ] `lib/Xeno/Provider.pod`: base contract + list of providers
 - [ ] Per-provider pods (`lib/Xeno/Provider/*.pod`)

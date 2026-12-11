@@ -8,7 +8,6 @@ kind 'library';
 description 'Simple DirectMedia Layer';
 homepage 'https://www.libsdl.org/';
 license 'zlib';
-driver 'custom';
 #
 extsources 'pacman::SDL3', when => sub ($ctx) { $ctx->is_mingw && $ctx->is_subhost('msys') };
 extsources 'pacman::sdl3', 'apt::libsdl3-dev', when => sub ($ctx) { $ctx->is_linux };

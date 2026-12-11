@@ -140,6 +140,10 @@ class Xeno::Recipe v0.0.1 {
     # Flatten xmake-style patch arguments into a list of spec hashrefs.
     # Accepts flat (path, sha256, path2, sha2562, ...) lists, arrayrefs and
     # hashref specs, so both Exotic and xmake recipe idioms work.
+    my sub _looks_like_url ($s) {
+        return defined($s) && !ref($s) && $s =~ m{\A(?:https?|ftp|file)://}i;
+    }
+
     my sub _patch_specs_from (@list) {
         my @out;
         my $i = 0;
@@ -156,7 +160,7 @@ class Xeno::Recipe v0.0.1 {
                 next;
             }
             if ( defined $e && !ref($e) && $e =~ /\S/ ) {
-                my %p = ( path => $e );
+                my %p = _looks_like_url($e) ? ( url => $e ) : ( path => $e );
                 if ( $i + 1 < @list && defined $list[ $i + 1 ] && !ref( $list[ $i + 1 ] ) && $list[ $i + 1 ] =~ /\A[0-9a-fA-F]{64}\z/ ) {
                     $p{sha256} = $list[ ++$i ];
                 }

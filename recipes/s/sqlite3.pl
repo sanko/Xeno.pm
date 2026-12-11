@@ -7,7 +7,6 @@ kind 'library';
 description 'Small, fast, self-contained, high-reliability, full-featured SQL database engine';
 homepage 'https://www.sqlite.org/';
 license 'blessing';
-driver 'custom';
 #
 extsources 'pacman::sqlite3',     when => sub ($ctx) { $ctx->is_mingw };
 extsources 'apt::libsqlite3-dev', 'pacman::sqlite', when => sub ($ctx) { $ctx->is_linux };

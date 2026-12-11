@@ -275,7 +275,7 @@ class Xeno::Resolver v0.0.1 {
                     provider           => ( $prov // 'recipe' ),
                     action             => 'recipe_pending',            # Finalized to reuse_store or build once child digests resolve
                     recipe             => $recipe,
-                    recipe_hash        => $recipe->recipe_hash,
+                    recipe_hash        => $eval->{recipe_hash} // $recipe->recipe_hash,
                     evaluation         => $eval,
                     spec               => $merged_spec,
                     version            => $eval->{version},

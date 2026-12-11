@@ -3,7 +3,10 @@ use experimental qw[class builtin];
 
 class Xeno::Build {
     use Config         qw[%Config];
+    use Digest::SHA    qw[sha256_hex];
     use File::Basename qw[basename dirname];
+    use File::Find     ();
+    use File::Path     qw[remove_tree];
     use File::Spec;
     use Xeno::ABI;
     use Xeno::Build::Context;
@@ -282,6 +285,24 @@ class Xeno::Build {
         return;
     }
 
+    method detect_driver ( $src_dir, $ctx = undef ) {
+        return undef unless defined $src_dir && -d $src_dir;
+        return 'cmake'     if -f File::Spec->catfile( $src_dir, 'CMakeLists.txt' );
+        return 'meson'     if -f File::Spec->catfile( $src_dir, 'meson.build' );
+        return 'cargo'     if -f File::Spec->catfile( $src_dir, 'Cargo.toml' );
+        return 'zig'       if -f File::Spec->catfile( $src_dir, 'build.zig' );
+        my $is_windows = $ctx ? $ctx->is_windows : Xeno::Util::is_windows_os($^O);
+        if ( -f File::Spec->catfile( $src_dir, 'configure' ) && !$is_windows ) {
+            return 'autotools';
+        }
+        # Makefile projects are common but ambiguous (install targets vary);
+        # only auto-select when configure.ac/makefile.am isn't present as a hint? keep simple.
+        if ( -f File::Spec->catfile( $src_dir, 'Makefile' ) || -f File::Spec->catfile( $src_dir, 'makefile' ) || -f File::Spec->catfile( $src_dir, 'GNUmakefile' ) ) {
+            return 'make';
+        }
+        return undef;
+    }
+
     method _acquire_sources ( $sources, $src_dir ) {
         return unless defined $sources && @$sources;
         my $last_err;
@@ -319,6 +340,56 @@ class Xeno::Build {
         return;
     }
 
+    my sub _looks_like_patch_archive ($name) {
+        return false unless defined $name && $name ne '';
+        my $lc = lc($name);
+        return $lc =~ /\.(?:tar\.gz|tgz|tar\.bz2|tbz2?|tar\.xz|txz|tar\.zst|tzst|tar|zip|7z)\z/ ? true : false;
+    }
+
+    my sub _patch_files_in_dir ($dir) {
+        my @files;
+        File::Find::find(
+            {   no_chdir => 1,
+                wanted   => sub { push @files, $File::Find::name if -f $File::Find::name }
+            },
+            $dir
+        );
+        @files = sort @files;
+        my @preferred = grep { $_ =~ /\.(?:patch|diff)(?:\.(?:gz|xz|bz2|zst))?\z/i } @files;
+        return @preferred ? @preferred : @files;
+    }
+
+    method _apply_patch_item ( $patch_file, $target_dir, %opts ) {
+        my $strip   = $opts{strip} // 1;
+        my $reverse = $opts{reverse} ? true : false;
+        my $name    = $opts{name} // basename($patch_file);
+        my $is_dir  = -d $patch_file;
+
+        # Archive bundle: extract to temp then apply contained patch files.
+        my $archive = ( $opts{archive} || ( !$is_dir && _looks_like_patch_archive($name) ) ) ? true : false;
+        if ($archive) {
+            my $work_dir = $opts{work_dir} // dirname($target_dir);
+            my $tmp = File::Spec->catdir( $work_dir, '.xeno-patch-' . substr( Digest::SHA::sha256_hex($name . "\0" . $patch_file), 0, 16 ) );
+            File::Path::remove_tree($tmp) if -d $tmp;
+            Xeno::Util::ensure_dir($tmp);
+            $fetcher->extract( $patch_file, $tmp, strip_components => 0 );
+            return $self->_apply_patch_item( $tmp, $target_dir, strip => $strip, reverse => $reverse, name => $name, work_dir => $work_dir, archive => false );
+        }
+
+        if ($is_dir) {
+            my @files = _patch_files_in_dir($patch_file);
+            die "Patch directory '$patch_file' contains no patch files\n" unless @files;
+            for my $f (@files) {
+                # Nested archives inside a patch dir are supported.
+                $self->_apply_patch_item( $f, $target_dir, strip => $strip, reverse => $reverse, work_dir => $opts{work_dir} );
+            }
+            return;
+        }
+
+        Xeno::Patch->apply_file( $patch_file, $target_dir, strip => $strip, reverse => $reverse );
+        return;
+    }
+
     method build_node ( $node, %opts ) {
         my $on_event      = $opts{on_event};
         my $recipe        = $node->{recipe}      // die "build_node requires a recipe on node '$node->{name}'\n";
@@ -328,11 +399,12 @@ class Xeno::Build {
         my $tool_receipts = $opts{tool_receipts} // [];
         my $dep_digests   = $node->{dep_digests} // [ map { $_->digest } grep { defined $_->digest } @$dep_receipts ];
         my $eval          = $node->{evaluation}  // {};
+        my $eff_recipe_hash = $node->{recipe_hash} // $eval->{recipe_hash} // $recipe->recipe_hash;
         my $digest        = $node->{digest}      // $store->compute_digest(
             name         => $recipe->name,
             version      => $node->{version},
             kind         => $node->{kind} // $recipe->kind,
-            recipe_hash  => $recipe->recipe_hash,
+            recipe_hash  => $eff_recipe_hash,
             abi          => $abi,
             options      => $node->{options} // {},
             dependencies => $dep_digests
@@ -353,17 +425,32 @@ class Xeno::Build {
         my $patches = $node->{patches} // $eval->{patches} // [];
         if (@$patches) {
             $on_event->( 'log', $node, 'applying patches...' ) if $on_event;
+            my $src_root = $work->{src};
+            my $src_subdir = ( ref($acquired_src) eq 'HASH' && defined $acquired_src->{subdir} && $acquired_src->{subdir} ne '' )
+                ? $acquired_src->{subdir}
+                : undef;
             for my $p (@$patches) {
-                my $strip = $p->{strip} // 1;
+                my $strip   = $p->{strip} // 1;
+                my $reverse = $p->{reverse} ? true : false;
+                my $target  = $src_root;
+                my $psub    = $p->{subdir} // $src_subdir;
+                if ( defined $psub && $psub ne '' ) {
+                    my $cand = File::Spec->catdir( $src_root, grep { $_ ne '' } split m{[/\\]+}, $psub );
+                    $target = $cand if -d $cand;
+                }
                 if ( defined $p->{content} ) {
-                    Xeno::Patch->apply_text( $p->{content}, $work->{src}, strip => $strip );
+                    Xeno::Patch->apply_text( $p->{content}, $target, strip => $strip, reverse => $reverse );
                 }
                 elsif ( defined $p->{path} ) {
-                    Xeno::Patch->apply_file( $p->{path}, $work->{src}, strip => $strip );
+                    $self->_apply_patch_item( $p->{path}, $target, strip => $strip, reverse => $reverse, work_dir => $work->{bld}, archive => $p->{archive} );
                 }
                 elsif ( defined $p->{url} ) {
-                    my $pfile = $fetcher->download( $p->{url}, File::Spec->catfile( $work->{bld}, basename( $p->{url} ) ), sha256 => $p->{sha256} );
-                    Xeno::Patch->apply_file( $pfile, $work->{src}, strip => $strip );
+                    my $name  = $p->{filename} // basename( $p->{url} );
+                    my $pfile = $fetcher->download( $p->{url}, File::Spec->catfile( $work->{bld}, $name ), sha256 => $p->{sha256} );
+                    $self->_apply_patch_item( $pfile, $target, strip => $strip, reverse => $reverse, work_dir => $work->{bld}, archive => $p->{archive}, name => $name );
+                }
+                else {
+                    die "Patch entry has no content/path/url\n";
                 }
             }
         }
@@ -379,6 +466,18 @@ class Xeno::Build {
                     $first_src->{cmake_args}->@*
                 ];
             }
+        }
+        # Auto-detect driver when recipe/source didn't declare one (or declared
+        # custom but has no build hook). Explicit non-custom drivers win.
+        my $need_detect = ( !defined($eff_driver) || $eff_driver eq '' || $eff_driver eq 'custom' ) && !defined( $recipe->build_hook );
+        if ($need_detect) {
+            my $probe_dir = $work->{src};
+            if ( ref($first_src) eq 'HASH' && defined $first_src->{subdir} && $first_src->{subdir} ne '' ) {
+                my $cand = File::Spec->catdir( $work->{src}, grep { $_ ne '' } split m{[/\\]+}, $first_src->{subdir} );
+                $probe_dir = $cand if -d $cand;
+            }
+            my $detected = $self->detect_driver( $probe_dir, undef );
+            $eff_driver = $detected if defined $detected;
         }
         my $ctx    = Xeno::Build::Context->new(
             abi        => $abi,
@@ -406,14 +505,17 @@ class Xeno::Build {
         if ( defined $recipe->build_hook ) {
             $recipe->build_hook->($ctx);
         }
-        elsif ( defined $eff_driver ) {
+        elsif ( defined $eff_driver && $eff_driver ne 'custom' ) {
             $self->run_driver( $eff_driver, $ctx, $eff_driver_args );
         }
         elsif ( ( $node->{kind} // $recipe->kind ) eq 'header_only' ) {
             $self->run_driver( 'header_only', $ctx );
         }
         elsif ( ( $node->{sources} // [] )->@* ) {
-            $self->run_driver( 'archive', $ctx );
+            # Last resort: if it looks like a source tree we recognize, build it;
+            # otherwise stage it as an archive/binary payload.
+            my $fallback = $self->detect_driver( $ctx->src_dir, $ctx ) // 'archive';
+            $self->run_driver( $fallback, $ctx, $eff_driver_args );
         }
         $self->unnest_destdir( $work->{stage} );
         my $scanned = $self->scan_stage( $work->{stage}, $abi, $ctx->kind );
@@ -426,7 +528,7 @@ class Xeno::Build {
             provider          => $node->{provider} // 'recipe',
             abi_key           => $abi->abi_key( $ctx->kind ),
             digest            => $digest,
-            recipe_hash       => $recipe->recipe_hash,
+            recipe_hash       => $eff_recipe_hash,
             commit            => $commit,
             prefix            => $work->{stage},
             bin_dirs          => [ Xeno::Util::dedup_first( $ctx->bin_dirs,     $scanned->{bin_dirs}->@* ) ],
