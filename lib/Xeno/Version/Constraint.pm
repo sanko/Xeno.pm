@@ -131,20 +131,125 @@ class Xeno::Version::Constraint v0.0.1 {
         return false;
     }
 
+    my sub ver_key ($v) {
+        return '' unless defined $v;
+        my @c = $v->core;
+        pop @c while @c > 1 && $c[-1][0] == 0 && $c[-1][1] eq '';
+        my $core_k = join '.', map { $_->[0] . $_->[1] } @c;
+        my @pre    = $v->prerelease;
+        return @pre ? "$core_k-" . join( '.', @pre ) : $core_k;
+    }
+    my sub term_key ($t) {
+        return '*' if $t->{op} eq '*';
+        return $t->{op} . ':' . ver_key( $t->{ver} );
+    }
+    my sub branch_key ($b) {
+        my %seen;
+        my @tkeys = sort grep { !$seen{$_}++ } map { term_key($_) } $b->{terms}->@*;
+        return ( $b->{allow_pre} ? '1' : '0' ) . '|' . join( ',', @tkeys );
+    }
+    my sub dedup_terms (@terms) {
+        my %seen;
+        my @out;
+        for my $t (@terms) {
+            my $tk = term_key($t);
+            next if $seen{$tk}++;
+            push @out, $t;
+        }
+        return @out;
+    }
+    my sub branch_is_satisfiable ($b) {
+        my ( $low_v, $low_inc, $high_v, $high_inc );
+        my @ne_vers;
+        for my $t ( $b->{terms}->@* ) {
+            my $op = $t->{op};
+            my $v  = $t->{ver};
+            next if $op eq '*';
+            if ( $op eq '!=' ) {
+                push @ne_vers, $v;
+                next;
+            }
+            if ( $op eq '=' || $op eq '>=' || $op eq '>' ) {
+                my $inc = ( $op eq '=' || $op eq '>=' ) ? 1 : 0;
+                if ( !defined $low_v ) {
+                    ( $low_v, $low_inc ) = ( $v, $inc );
+                }
+                else {
+                    my $c = Xeno::Version::compare( $v, $low_v );
+                    if ( $c > 0 || ( $c == 0 && !$inc ) ) {
+                        ( $low_v, $low_inc ) = ( $v, $inc );
+                    }
+                }
+            }
+            if ( $op eq '=' || $op eq '<=' || $op eq '<' ) {
+                my $inc = ( $op eq '=' || $op eq '<=' ) ? 1 : 0;
+                if ( !defined $high_v ) {
+                    ( $high_v, $high_inc ) = ( $v, $inc );
+                }
+                else {
+                    my $c = Xeno::Version::compare( $v, $high_v );
+                    if ( $c < 0 || ( $c == 0 && !$inc ) ) {
+                        ( $high_v, $high_inc ) = ( $v, $inc );
+                    }
+                }
+            }
+        }
+        if ( defined $low_v && defined $high_v ) {
+            my $c = Xeno::Version::compare( $low_v, $high_v );
+            return false if $c > 0;
+            if ( $c == 0 ) {
+                return false if !$low_inc || !$high_inc;
+                return false if $low_v->is_prerelease && !$b->{allow_pre};
+                for my $nv (@ne_vers) {
+                    return false if Xeno::Version::compare( $low_v, $nv ) == 0;
+                }
+            }
+        }
+        return true;
+    }
+
+    method canonical_signature () {
+        return "ref:$git_ref" if $self->is_ref;
+        my %seen;
+        my @bkeys = sort grep { !$seen{$_}++ } map { branch_key($_) } $branches->@*;
+        return join( ' || ', @bkeys );
+    }
+
+    method equals ($other) {
+        return false unless defined $other;
+        my $rhs = $other isa Xeno::Version::Constraint ? $other : __CLASS__->parse($other);
+        return $self->canonical_signature eq $rhs->canonical_signature;
+    }
+
+    method is_satisfiable () {
+        return true if $self->is_ref;
+        for my $b ( $branches->@* ) {
+            return true if branch_is_satisfiable($b);
+        }
+        return false;
+    }
+
     method and ($other) {
         my $rhs = $other isa Xeno::Version::Constraint ? $other : __CLASS__->parse($other);
         if ( $self->is_ref || $rhs->is_ref ) {
             die "Cannot intersect incompatible git refs\n" unless $self->is_ref && $rhs->is_ref && $git_ref eq $rhs->git_ref;
             return $self;
         }
+        return $self if $self->equals($rhs);
+        my %seen_b;
         my @merged;
         for my $b1 ( $branches->@* ) {
             for my $b2 ( $rhs->branches ) {
-                push @merged,
-                    { terms => [ $b1->{terms}->@*, $b2->{terms}->@* ], allow_pre => ( $b1->{allow_pre} || $b2->{allow_pre} ) ? true : false };
+                my @terms = dedup_terms( $b1->{terms}->@*, $b2->{terms}->@* );
+                my $cand  = { terms => \@terms, allow_pre => ( $b1->{allow_pre} || $b2->{allow_pre} ) ? true : false };
+                my $bk    = branch_key($cand);
+                next if $seen_b{$bk}++;
+                push @merged, $cand;
             }
         }
-        return __CLASS__->new( raw => "($raw) && (" . $rhs->raw . ')', branches => \@merged );
+        my $res = __CLASS__->new( raw => "($raw) && (" . $rhs->raw . ')', branches => \@merged );
+        return $self if $res->equals($self);
+        return $res;
     }
 
     method select_best (@candidates) {

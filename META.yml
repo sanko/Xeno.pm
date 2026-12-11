@@ -27,6 +27,12 @@ provides:
   Xeno::ABI:
     file: lib/Xeno/ABI.pm
     version: v0.0.1
+  Xeno::Build:
+    file: lib/Xeno/Build.pm
+  Xeno::Build::Context:
+    file: lib/Xeno/Build/Context.pm
+  Xeno::CLI:
+    file: lib/Xeno/CLI.pm
   Xeno::Fetch:
     file: lib/Xeno/Fetch.pm
     version: v0.0.1
@@ -70,9 +76,15 @@ provides:
     file: lib/Xeno.pm
   Xeno::Language::zig:
     file: lib/Xeno.pm
+  Xeno::Lockfile:
+    file: lib/Xeno/Lockfile.pm
+  Xeno::Meta:
+    file: lib/Xeno/Meta.pm
   Xeno::Probe:
     file: lib/Xeno/Probe.pm
     version: v0.0.1
+  Xeno::Provider::xrepo:
+    file: lib/Xeno/Provider/xrepo.pm
   Xeno::Receipt:
     file: lib/Xeno/Receipt.pm
     version: v0.0.1
@@ -170,7 +182,7 @@ provides:
   Xeno::Tool::xmake:
     file: lib/Xeno.pm
   Xeno::UX:
-    file: lib/Xeno.pm
+    file: lib/Xeno/UX.pm
   Xeno::Util:
     file: lib/Xeno/Util.pm
     version: v0.0.1

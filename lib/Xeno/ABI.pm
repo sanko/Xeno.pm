@@ -238,11 +238,9 @@ class Xeno::ABI v0.0.1 {
                     my $cxx = $msys eq 'CLANG64' ? 'libcxx' : 'libstdcxx';
                     $base = $class->new( os => 'windows', arch => $perl->arch, libc => $crt, cxx_stdlib => $cxx );
                 }
-                elsif ( defined $ENV{VCToolsInstallDir} || defined $ENV{VSINSTALLDIR} ) {
-                    $base = $class->new( os => 'windows', arch => $perl->arch, libc => 'msvc', cxx_stdlib => 'msvc', compiler => 'msvc' );
-                }
                 else {
-                    $base = $perl;
+                    # Standard Windows shell (PowerShell / cmd.exe) -> native Windows
+                    $base = $class->new( os => 'windows', arch => $perl->arch, libc => 'msvc', cxx_stdlib => 'msvc', compiler => 'msvc' );
                 }
             }
             else {

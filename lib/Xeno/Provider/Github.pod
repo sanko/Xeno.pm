@@ -1,0 +1,85 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Provider::Github - Pure-Perl GitHub Release asset scoring and installation
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::ABI;
+    use Xeno::Provider::Github;
+
+    my $gh  = Xeno::Provider::Github->new( token => $ENV{GITHUB_TOKEN} );
+    my $abi = Xeno::ABI->host_abi;
+
+    my $info    = $gh->info( 'jqlang/jq@1.7.1', abi => $abi );
+    my $receipt = $gh->install( 'jqlang/jq@1.7.1', abi => $abi );
+
+=head1 DESCRIPTION
+
+C<Xeno::Provider::Github> resolves C<owner/repo> specifications against GitHub Releases without requiring C<git> or
+a build toolchain. It ranks candidate assets against the target ABI, downloads and verifies the selected archive
+or bare executable, and promotes the result into the Xeno store as a normal L<Xeno::Receipt>.
+
+Both Git-style C<github::> requests and C<Xeno->install('github::...')> dispatches use this class. Authentication
+is optional; set C<GITHUB_TOKEN> or C<GH_TOKEN> to raise API rate limits.
+
+=head1 CONSTRUCTOR AND ATTRIBUTES
+
+=head2 C<new( ... )>
+
+    my $gh = Xeno::Provider::Github->new(
+        token       => $token,
+        store       => $store,
+        fetch       => $fetch,
+        http_client => $http
+    );
+
+The token defaults to C<$ENV{GITHUB_TOKEN}> then C<$ENV{GH_TOKEN}>. Other collaborators default through
+L<Xeno::Provider>.
+
+=head1 METHODS
+
+=head2 C<id( )>
+
+Returns C<github>.
+
+=head2 C<supports_cross( )>, C<available( )>
+
+GitHub supports cross-target ABIs and is always considered available (network permitting).
+
+=head2 C<score_asset( $filename, $abi )>
+
+Scores a release asset filename for the given L<Xeno::ABI>. Higher scores are preferred; C<-1> disqualifies an
+asset (for example the wrong OS or CPU architecture). The scorer understands common archive suffixes and
+platform/architecture tokens used by C<cmake>, C<ninja>, and similar tools.
+
+=head2 C<info( $spec, %opts )>
+
+Returns a hashref describing the resolved release, including the chosen asset, version, tag, and download URL.
+Accepts C<abi>, C<version>, and repository hints in C<%opts>.
+
+=head2 C<install( $spec, %opts )>
+
+Downloads the selected asset into a short-lived work directory, extracts it when necessary, collects executables
+into a staged C<bin/> directory, and promotes the staged tree into the store. Returns a L<Xeno::Receipt>.
+
+Supports both archives and bare executables; archive extraction honors the asset layout while guaranteeing that
+binaries land under the receipt's C<bin_dirs>.
+
+=head1 SEE ALSO
+
+L<Xeno::Provider>, L<Xeno::ABI>, L<Xeno::Receipt>, L<Xeno::Store>, L<Xeno::Fetch>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

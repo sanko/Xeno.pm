@@ -1,0 +1,108 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Provider - Base class for external package providers
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::Provider;
+
+    my $p = Xeno::Provider::Github->new( token => $ENV{GITHUB_TOKEN} );
+
+    say $p->id;
+    say 'available' if $p->available;
+
+    my $info = $p->info('jqlang/jq@1.7.1');
+    my $receipt = $p->install( 'jqlang/jq@1.7.1', abi => $abi );
+
+=head1 DESCRIPTION
+
+C<Xeno::Provider> defines the small contract shared by provider adapters that resolve, download, or delegate
+installation to an external ecosystem (GitHub releases, C<xrepo>, and future C<vcpkg>/C<conan>/C<scoop> style
+integrations).
+
+Subclasses override the behavior methods and receive a common set of collaborating objects: a command runner, a
+L<Xeno::Store>, a L<Xeno::Fetch>, and an C<HTTP::Tiny> client. Providers return standard L<Xeno::Receipt> objects
+after promoting artifacts into the Xeno store, so resolution and consumer projections stay uniform.
+
+=head1 CONSTRUCTOR AND ATTRIBUTES
+
+=head2 C<new( ... )>
+
+    my $provider = My::Provider->new(
+        cmd_runner  => sub { system @_ },   # or a coderef/object for tests
+        bin_path    => '/path/to/tool',
+        store       => $store,
+        fetch       => $fetch,
+        http_client => $http
+    );
+
+Missing C<store>, C<fetch>, and C<http_client> collaborators are constructed with defaults during object
+adjustment.
+
+=head2 C<bin_path( )>
+
+Optional explicit path to the provider's CLI executable.
+
+=head1 INTERFACE
+
+=head2 C<id( )>
+
+Returns the short provider identifier (for example C<github> or C<xrepo>). Subclasses must implement this.
+
+=head2 C<is_system_mutating( )>
+
+Returns true when installing through this provider mutates the host system. Defaults to false.
+
+=head2 C<supports_cross( )>
+
+Returns true when the provider can target cross-compilation ABIs. Defaults to false.
+
+=head2 C<available( )>
+
+Returns true when the provider's backing tool or network service is usable. Defaults to false.
+
+=head2 C<search( $query, %opts )>
+
+Returns provider-specific search results. Defaults to an empty list.
+
+=head2 C<info( $spec, %opts )>
+
+Returns a hashref describing a package or release. Defaults to C<undef>.
+
+=head2 C<install( $spec, %opts )>
+
+Installs (or promotes) the requested package and returns a L<Xeno::Receipt>. Subclasses must implement this.
+
+=head1 HELPERS
+
+=head2 C<find_bin( $bin )>
+
+Returns C<bin_path> when set, otherwise searches C<PATH> for C<$bin>.
+
+=head2 C<capture( @cmd )>, C<run_cmd( @cmd )>
+
+Execute a command through the configured runner, either capturing and returning output or running it in
+inherited streams.
+
+=head2 C<supported_oses( )>, C<supports_os( $target_os )>
+
+Return the provider's OS allow-list and test whether a target OS is supported.
+
+=head1 SEE ALSO
+
+L<Xeno::Provider::Github>, L<Xeno::Provider::xrepo>, L<Xeno::Store>, L<Xeno::Fetch>, L<Xeno::Receipt>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

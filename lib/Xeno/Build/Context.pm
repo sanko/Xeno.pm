@@ -1,0 +1,345 @@
+use v5.40;
+use experimental qw[class builtin];
+
+class Xeno::Build::Context {
+    use Config          qw[%Config];
+    use Cwd             ();
+    use File::Path      qw[make_path remove_tree];
+    use File::Spec      ();
+    use Xeno::ABI       ();
+    use Xeno::Receipt   ();
+    use Xeno::Util      ();
+    my $SNIPPET_SEQ = 0;
+    field $abi        : param : reader;
+    field $host_abi   : param : reader = undef;
+    field $name       : param : reader;
+    field $version    : param : reader;
+    field $kind       : param : reader = 'library';
+    field $src_dir    : param : reader;
+    field $build_dir  : param : reader;
+    field $stage_dir  : param : reader;
+    field $prefix     : param : reader = undef;
+    field $options    : param = {};
+    field $deps       : param = [];
+    field $tools      : param = [];
+    field $env        : param = {};
+    field $jobs       : param : reader = 1;
+    field $cmd_runner : param = undef;
+    field $builder    : param = undef;
+    field $policies   : param = {};
+    field $driver     : param : reader = undef;
+    field $source     : param : reader = undef;
+
+    # Extra metadata accumulated by custom build hooks
+    field $cflags                   = [];
+    field $cxxflags                 = [];
+    field $defines                  = [];
+    field $ldflags                  = [];
+    field $frameworks               = [];
+    field $libs                     = [];
+    field $include_dirs             = [];
+    field $lib_dirs                 = [];
+    field $bin_dirs                 = [];
+    field $shared_libs              = [];
+    field $static_libs              = [];
+    field $receipt : param : reader = undef;
+    ADJUST {
+        $host_abi //= Xeno::ABI->host_abi;
+        $prefix   //= $stage_dir;
+        die "Build::Context 'abi' must be a Xeno::ABI\n"      unless $abi isa Xeno::ABI;
+        die "Build::Context 'host_abi' must be a Xeno::ABI\n" unless $host_abi isa Xeno::ABI;
+        $options  = { $options->%* };
+        $deps     = [ $deps->@* ];
+        $tools    = [ $tools->@* ];
+        $env      = { $env->%* };
+        $policies = { $policies->%* };
+    }
+    method plat ()       { $abi->os }
+    method os ()         { $abi->os }
+    method arch ()       { $abi->arch }
+    method crt ()        { $abi->libc }
+    method linkage ()    { $self->is_shared ? 'shared' : 'static' }
+    method host_os ()    { $host_abi->os }
+    method host_arch ()  { $host_abi->arch }
+    method is_plat (@p)  { $abi->is_plat(@p) }
+    method is_arch (@a)  { $abi->is_arch(@a) }
+    method is_cross ()   { $abi->is_cross($host_abi) }
+    method is_linux ()   { $abi->os eq 'linux' }
+    method is_windows () { $abi->is_windows }
+    method is_apple ()   { $abi->is_apple }
+    method is_darwin ()  { $abi->os eq 'macosx' }
+    method is_bsd ()     { $abi->is_bsd }
+    method is_posix ()   { $abi->is_posix }
+    method is_mingw ()   { $abi->is_mingw }
+    method is_msvc ()    { $abi->os eq 'windows' && $abi->libc eq 'msvc' }
+    method is_android () { $abi->os eq 'android' }
+    method is_wasm ()    { $abi->os eq 'wasm' }
+    method is_sunos ()   { $abi->is_sunos }
+    method is_shared ()  { exists( $options->{shared} ) ? !!$options->{shared} : $abi->is_shared }
+    method is_static ()  { !$self->is_shared }
+    method is_termux ()  { $abi->is_termux }
+    method config ($k)   { $options->{$k} }
+    method policies ()   { +{ $policies->%* } }
+    method policy ($k)   { $policies->{$k} }
+
+    method is_debug () {
+        my $m = lc( $options->{mode} // $options->{build_type} // '' );
+        return $m eq 'debug' || ( $options->{debug} ? true : false );
+    }
+    method options ()  { +{ $options->%* } }
+    method option ($k) { $options->{$k} }
+    method env ()      { +{ $env->%* } }
+    method deps ()     { $deps->@* }
+    method tools ()    { $tools->@* }
+
+    method dep ($pkg_name) {
+        for my $r ( $deps->@* ) {
+            return $r if $r->name eq $pkg_name;
+        }
+        return undef;
+    }
+
+    method dep_closure () {
+        return undef unless $deps->@*;
+        my $first = $deps->[0];
+        return @{$deps} > 1 ? $first->combine( @{$deps}[ 1 .. $#$deps ] ) : $first;
+    }
+    method cflags ()       { $cflags->@* }
+    method cxxflags ()     { $cxxflags->@* }
+    method defines ()      { $defines->@* }
+    method ldflags ()      { $ldflags->@* }
+    method frameworks ()   { $frameworks->@* }
+    method libs ()         { $libs->@* }
+    method include_dirs () { $include_dirs->@* }
+    method lib_dirs ()     { $lib_dirs->@* }
+    method bin_dirs ()     { $bin_dirs->@* }
+    method shared_libs ()  { $shared_libs->@* }
+    method static_libs ()  { $static_libs->@* }
+    method add_cflags       (@v) { push @$cflags,       @v; }
+    method add_cxxflags     (@v) { push @$cxxflags,     @v; }
+    method add_cxflags      (@v) { push @$cflags,       @v; push @$cxxflags, @v; }
+    method add_defines      (@v) { push @$defines,      @v; }
+    method add_ldflags      (@v) { push @$ldflags,      @v; }
+    method add_frameworks   (@v) { push @$frameworks,   @v; }
+    method add_libs         (@v) { push @$libs,         @v; }
+    method add_syslinks     (@v) { push @$libs,         @v; }
+    method add_include_dirs (@v) { push @$include_dirs, @v; }
+    method add_lib_dirs     (@v) { push @$lib_dirs,     @v; }
+    method add_bin_dirs     (@v) { push @$bin_dirs,     @v; }
+    method add_shared_libs  (@v) { push @$shared_libs,  @v; }
+    method add_static_libs  (@v) { push @$static_libs,  @v; }
+
+    method tool ($tool_name) {
+        for my $t ( $tools->@* ) {
+            return $t if $t->name eq $tool_name;
+        }
+        return undef;
+    }
+
+    method find_tool ($bin) {
+        return Xeno::Util::find_in_env_path( $bin, $env, $host_abi );
+    }
+
+    method set_meta (%fields) {
+        push @$include_dirs, ( $fields{include_dirs} // [] )->@* if ref( $fields{include_dirs} ) eq 'ARRAY';
+        push @$lib_dirs,     ( $fields{lib_dirs}     // [] )->@* if ref( $fields{lib_dirs} )     eq 'ARRAY';
+        push @$bin_dirs,     ( $fields{bin_dirs}     // [] )->@* if ref( $fields{bin_dirs} )     eq 'ARRAY';
+        push @$cflags,       ( $fields{cflags}       // [] )->@* if ref( $fields{cflags} )       eq 'ARRAY';
+        push @$defines,      ( $fields{defines}      // [] )->@* if ref( $fields{defines} )      eq 'ARRAY';
+        push @$ldflags,      ( $fields{ldflags}      // [] )->@* if ref( $fields{ldflags} )      eq 'ARRAY';
+        push @$frameworks,   ( $fields{frameworks}   // [] )->@* if ref( $fields{frameworks} )   eq 'ARRAY';
+        push @$libs,         ( $fields{libs}         // [] )->@* if ref( $fields{libs} )         eq 'ARRAY';
+        push @$shared_libs,  ( $fields{shared_libs}  // [] )->@* if ref( $fields{shared_libs} )  eq 'ARRAY';
+        push @$static_libs,  ( $fields{static_libs}  // [] )->@* if ref( $fields{static_libs} )  eq 'ARRAY';
+        if ( ref( $fields{env} ) eq 'HASH' ) {
+            $env->{$_} = $fields{env}{$_} for keys $fields{env}->%*;
+        }
+        return $self;
+    }
+
+    method cmake_install ( $configs = [], %opts ) {
+        if ( !ref($configs) && defined($configs) ) {
+            %opts    = ( $configs, %opts );
+            $configs = delete $opts{configs} // [];
+        }
+        require Xeno::Build;
+        my $b = $builder // Xeno::Build->new( cmd_runner => $cmd_runner );
+        return $b->run_driver( 'cmake', $self, $configs );
+    }
+
+    method run_driver ( $driver_name, $driver_args = undef ) {
+        require Xeno::Build;
+        my $b = $builder // Xeno::Build->new( cmd_runner => $cmd_runner );
+        return $b->run_driver( $driver_name, $self, $driver_args );
+    }
+
+    method meson_install ( $configs = [], %opts ) {
+        if ( !ref($configs) && defined($configs) ) {
+            %opts    = ( $configs, %opts );
+            $configs = delete $opts{configs} // [];
+        }
+        require Xeno::Build;
+        my $b = $builder // Xeno::Build->new( cmd_runner => $cmd_runner );
+        return $b->run_driver( 'meson', $self, $configs );
+    }
+
+    method autotools_install ( $configs = [], %opts ) {
+        if ( !ref($configs) && defined($configs) ) {
+            %opts    = ( $configs, %opts );
+            $configs = delete $opts{configs} // [];
+        }
+        require Xeno::Build;
+        my $b = $builder // Xeno::Build->new( cmd_runner => $cmd_runner );
+        return $b->run_driver( 'autotools', $self, $configs );
+    }
+
+    my sub norm_args ($v) {
+        return () unless defined $v;
+        return $v->@* if ref($v) eq 'ARRAY';
+        return grep { $_ ne '' } split /\s+/, trim($v);
+    }
+
+    my sub parse_snippet_args (@args) {
+        die "Snippet argument required\n" unless @args;
+        my ( %snippets, %opts );
+        if ( ref( $args[0] ) eq 'HASH' ) {
+            my $href = shift @args;
+            %snippets = $href->%*;
+            die "Odd number of options passed to check_snippets\n" unless @args % 2 == 0;
+            %opts = @args;
+        }
+        elsif ( @args % 2 == 1 ) {
+            my $code = shift @args;
+            %snippets = ( test => $code );
+            %opts     = @args;
+        }
+        elsif ( @args == 2 && defined( $args[0] ) && $args[0] =~ /\A[A-Za-z_][A-Za-z0-9_]*\z/ ) {
+            %snippets = ( $args[0] => $args[1] );
+        }
+        elsif ( @args >= 2 && defined( $args[0] ) && $args[0] =~ /\A[A-Za-z_][A-Za-z0-9_]*\z/ && defined( $args[1] ) && $args[1] =~ /[\n;{}#]/ ) {
+            my ( $k, $v ) = ( shift @args, shift @args );
+            %snippets = ( $k => $v );
+            %opts     = @args;
+        }
+        else {
+            my $code = shift @args;
+            die "Odd number of options passed to check_snippets\n" unless @args % 2 == 0;
+            %snippets = ( test => $code );
+            %opts     = @args;
+        }
+        return ( \%snippets, \%opts );
+    }
+
+    method _check_snippets ( $is_cxx, @args ) {
+        my ( $snippets, $opts ) = parse_snippet_args(@args);
+        if ( ref($cmd_runner) eq 'CODE' ) {
+            for my $sname ( sort keys $snippets->%* ) {
+                $cmd_runner->( [ ( $is_cxx ? 'check_cxxsnippets' : 'check_csnippets' ), $sname ], code => $snippets->{$sname}, context => $self, $opts->%* );
+            }
+            return true;
+        }
+        return true if $self->is_cross && !$opts->{allow_cross};
+        require ExtUtils::CBuilder;
+        my $host_os = $host_abi->os;
+        my $is_msvc = ( $host_os eq 'windows' && ( $Config{ccname} // $Config{cc} // '' ) =~ /\Acl(?:\.exe)?\z/i ) ? true : false;
+        my $eff     = $receipt;
+        if ( !defined $eff ) {
+            require Xeno::Build;
+            my $b       = $builder // Xeno::Build->new( cmd_runner => $cmd_runner );
+            my $scanned = $b->scan_stage( $stage_dir, $abi, $kind );
+            $eff = Xeno::Receipt->new(
+                name    => $name,
+                version => $version,
+                kind    => $kind,
+                source  => 'sandbox',
+                abi_key => $abi->abi_key($kind),
+                prefix  => $stage_dir,
+                $scanned->%*
+            );
+        }
+        my $effective  = @$deps ? $eff->combine(@$deps) : $eff;
+        my @inc_dirs   = ( $effective->include_dirs, norm_args( $opts->{include_dirs} ) );
+        my @comp_flags = (
+            ( map { $is_msvc ? "/D$_" : "-D$_" } ( $effective->defines, norm_args( $opts->{defines} ) ) ),
+            $effective->cflags,
+            norm_args( $opts->{cflags} ),
+            norm_args( $opts->{cxflags} ),
+            ( $is_cxx ? norm_args( $opts->{cxxflags} ) : () )
+        );
+        my $static_link = $self->is_static;
+        my @link_flags  = (
+            $effective->link_flags_list( msvc => $is_msvc, static => $static_link, os => $host_os, rpath => ( !$is_msvc && $host_os ne 'windows' ) ),
+            norm_args( $opts->{ldflags} )
+        );
+        my $work = File::Spec->catdir( $build_dir, "xeno-snippet-$$-" . ++$SNIPPET_SEQ );
+        make_path($work);
+        my $ok = eval {
+            local %ENV = $effective->build_env( $env, os => $host_os )->%*;
+            my $cb = ExtUtils::CBuilder->new( quiet => !( $opts->{verbose} // false ) );
+            if ($is_cxx) {
+                die "check_cxxsnippets requires a working C++ compiler\n" unless $cb->have_cplusplus;
+            }
+            else {
+                die "check_csnippets requires a working C compiler\n" unless $cb->have_compiler;
+            }
+            my $ext     = $is_cxx ? 'cpp' : 'c';
+            my $do_link = $opts->{link} // !( $opts->{compile_only} // false );
+            my $do_run  = $opts->{run}  // $opts->{tryrun} // false;
+            for my $sname ( sort keys $snippets->%* ) {
+                ( my $safe = $sname ) =~ s{[^A-Za-z0-9_.-]}{_}g;
+                my $src_file = File::Spec->catfile( $work, "$safe.$ext" );
+                Xeno::Util::write_bytes( $src_file, $snippets->{$sname} );
+                my $obj = $cb->compile(
+                    source               => $src_file,
+                    'C++'                => ( $is_cxx ? 1 : 0 ),
+                    include_dirs         => \@inc_dirs,
+                    extra_compiler_flags => \@comp_flags
+                );
+                if ($do_link) {
+                    my $exe = $cb->link_executable( objects => [$obj], extra_linker_flags => \@link_flags );
+                    if ($do_run) {
+                        my $rc = system($exe);
+                        die "Snippet '$sname' failed at runtime (exit " . ( $rc >> 8 ) . ")\n" unless $rc == 0;
+                    }
+                }
+            }
+            1;
+        };
+        my $err = $@;
+        remove_tree($work) if -d $work;
+        die $err unless $ok;
+        return true;
+    }
+
+    method check_csnippets   (@args) { $self->_check_snippets( false, @args ) }
+    method check_cxxsnippets (@args) { $self->_check_snippets( true,  @args ) }
+
+    method run_in ( $dir, @cmd ) {
+        die "Command list must be non-empty\n" unless @cmd;
+        my $cwd = $dir // $build_dir;
+        if ( ref($cmd_runner) eq 'CODE' ) {
+            return $cmd_runner->( \@cmd, cwd => $cwd, env => { $env->%* }, context => $self );
+        }
+        my $orig_cwd = Cwd::getcwd();
+        chdir($cwd) or die "Cannot chdir to '$cwd': $!\n";
+        my $rc;
+        my $ok = eval {
+            local %ENV = $env->%*;
+            $rc = system(@cmd);
+            1;
+        };
+        my $err = $@;
+        chdir($orig_cwd);
+        die $err                                                 unless $ok;
+        die "Command failed (exit " . ( $rc >> 8 ) . "): @cmd\n" unless $rc == 0;
+        return true;
+    }
+
+    method run (@cmd) {
+        return $self->run_in( $build_dir, @cmd );
+    }
+
+    method run_src (@cmd) {
+        return $self->run_in( $src_dir, @cmd );
+    }
+}

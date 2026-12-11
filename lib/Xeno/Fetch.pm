@@ -8,7 +8,7 @@ class Xeno::Fetch v0.0.1 {
     use File::Spec            ();
     use HTTP::Tiny            ();
     use IO::Uncompress::Unzip qw[$UnzipError];
-    use Xeno::Util            ();
+    use Xeno::Util            qw[find_bin];
     #
     field $download_dir : param : reader = undef;
     field $http_client  : param = undef;
@@ -36,23 +36,6 @@ class Xeno::Fetch v0.0.1 {
             ( defined( $ENV{HOME} ) &&
                 $ENV{HOME} ne '' ? File::Spec->catdir( $ENV{HOME}, '.cache', 'xeno', 'downloads' ) :
                 File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'downloads' ) );
-    }
-    my sub find_bin ( $bin, $target_os = $^O ) {
-        my $is_win = Xeno::Util::is_windows_os($target_os);
-        my $sep    = $is_win ? ';' : ':';
-        my @exts   = ('');
-        if ( $is_win && $bin !~ /\.[A-Za-z0-9]+\z/ ) {
-            my $pathext = $ENV{PATHEXT} // '.COM;.EXE;.BAT;.CMD';
-            @exts = ( '', split /;/, $pathext );
-        }
-        for my $dir ( split /\Q$sep\E/, ( $ENV{PATH} // '' ) ) {
-            next unless defined $dir && $dir ne '';
-            for my $ext (@exts) {
-                my $p = File::Spec->catfile( $dir, "$bin$ext" );
-                return $p if -f $p && !-d $p && ( -x $p || ( $is_win && $ext ne '' ) );
-            }
-        }
-        return undef;
     }
     my sub decode_file_uri ( $uri, $target_os = $^O ) {
         my $p = $uri;

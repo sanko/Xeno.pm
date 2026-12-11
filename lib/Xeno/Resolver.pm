@@ -5,21 +5,24 @@ class Xeno::Resolver v0.0.1 {
     use Xeno::ABI;
     use Xeno::Probe;
     use Xeno::Recipe;
+    use Xeno::Repo;
     use Xeno::Spec;
     use Xeno::Store;
     use Xeno::Version;
     use Xeno::Version::Constraint;
     use Xeno::Util qw[values_equal];
     #
-    field $store             : param : reader = undef;
-    field $target_abi        : param : reader = undef;
-    field $host_abi          : param : reader = undef;
-    field $no_system         : param : reader = undef;
-    field $dist_dirs         : param = undef;
-    field $recipe_dirs       : param = undef;
-    field $repo_dir          : param = undef;
-    field $probe_opts        : param = {};
-    field $provider_resolver : param = undef;
+    field $store              : param : reader = undef;
+    field $target_abi         : param : reader = undef;
+    field $host_abi           : param : reader = undef;
+    field $no_system          : param : reader = undef;
+    field $dist_dirs          : param = undef;
+    field $recipe_dirs        : param = undef;
+    field $repo_dir           : param = undef;
+    field $repo               : param = undef;
+    field $probe_opts         : param = {};
+    field $provider_resolver  : param = undef;
+    field $fallback_providers : param : reader = [];
     #
     my %SYSTEM_MUTATING_PROVS = map { $_ => true } qw[apt brew dnf yum pacman apk zypper];
     my %PROBE_PROVS           = map { $_ => true } qw[pkgconfig cmake alien system];
@@ -53,7 +56,13 @@ class Xeno::Resolver v0.0.1 {
         if ( defined $provider && $provider eq 'dist' ) {
             return Xeno::Recipe->find_recipe( $name, %find_opts, dist => true );
         }
-        return Xeno::Recipe->find_recipe( $name, %find_opts );
+        my $found = Xeno::Recipe->find_recipe( $name, %find_opts );
+        return $found if defined $found;
+
+        # An explicitly empty repo_dir disables repository lookups (useful for tests).
+        return undef if defined $repo_dir && $repo_dir eq '';
+        my $repo = $repo // Xeno::Repo->new;
+        return $repo->find_recipe_file($name);
     }
 
     method _find_store_match ( $name, $abi, $constraint, $explicit_opts ) {
@@ -86,7 +95,63 @@ class Xeno::Resolver v0.0.1 {
         return $matches[0];
     }
 
-    method _resolve_single_node ( $req, $warnings ) {
+    method _probe_readonly_extsources ( $recipe, $abi, $spec, $options = {} ) {
+        return undef unless defined $recipe;
+        my @exts;
+        eval { @exts = $recipe->resolve_extsources( $abi, host_abi => $host_abi, options => $options ); 1 } or return undef;
+        my %readonly = map { $_ => true } qw[pkgconfig cmake alien system];
+        my $probe    = $self->_make_probe($abi);
+        for my $ext (@exts) {
+            my $ep = $ext->provider // '';
+            next unless $readonly{$ep};
+            my $q = ( defined($spec) && $spec->has_version && !$ext->has_version ) ? $ext->with_overrides( version => $spec->version ) : $ext;
+            my $hit = eval { $probe->probe( $q, kind => $recipe->kind, allow_unverified_options => true ) };
+            return $hit if defined $hit;
+        }
+        return undef;
+    }
+
+    method probe_satisfied ( $spec, $abi, %opts ) {
+        if ( my $cached = $self->_find_store_match( $spec->name, $abi, $spec->version, $spec->options ) ) {
+            return $cached;
+        }
+        return undef if $no_system;
+        my $recipe = $opts{recipe};
+        if ( !defined $recipe && !$spec->has_provider ) {
+            my $rp = $self->_find_recipe( $spec->name, undef );
+            $recipe = defined $rp ? eval { Xeno::Recipe->load_file($rp) } : undef;
+        }
+        my $kind  = $opts{kind} // ( defined($recipe) ? $recipe->kind : 'library' );
+        my $probe = $self->_make_probe($abi);
+        if ( my $direct = eval { $probe->probe( $spec, kind => $kind ) } ) {
+            return $direct;
+        }
+        if ( defined $recipe && !$spec->has_provider ) {
+            my $hit = $self->_probe_readonly_extsources( $recipe, $abi, $spec, $spec->options );
+            return $hit if defined $hit;
+        }
+        return undef;
+    }
+
+    method _evaluate_recipe_auto ( $recipe, $abi, $chosen_ver, $con, $exp_opts ) {
+        my $eval   = $recipe->evaluate( $abi, host_abi => $host_abi, version => $chosen_ver, constraint => $con, options => $exp_opts );
+        my $ospec  = $recipe->options_spec;
+        my $cur    = $eval->{options};
+        my $exp    = $eval->{explicit_options};
+        my %auto_ov;
+        for my $k ( sort keys $ospec->%* ) {
+            next unless ( $ospec->{$k}{type} // '' ) eq 'tristate' && ( $cur->{$k} // '' ) eq 'auto' && !$exp->{$k};
+            my ($req) = grep { $_->name eq $k } ( $eval->{requires}->@*, $eval->{recommends}->@* );
+            $req //= Xeno::Spec->parse($k);
+            my $found = defined( $self->probe_satisfied( $req, $abi ) );
+            $auto_ov{$k} = $found ? 'on' : 'off';
+        }
+        return %auto_ov ?
+            $recipe->evaluate( $abi, host_abi => $host_abi, version => $chosen_ver, constraint => $con, options => { %$exp_opts, %auto_ov } ) :
+            $eval;
+    }
+
+    method _resolve_single_node ( $req, $warnings, $pinned_versions = {}, $decisions = undef ) {
         my $name     = $req->{name};
         my $role     = $req->{role};
         my $abi      = $req->{abi};
@@ -182,31 +247,52 @@ class Xeno::Resolver v0.0.1 {
 
         # Check sandbox store first for unqualified / recipe
         if ( defined $recipe ) {
+            my @cands = $recipe->matching_versions($con);
+            die "No matching version found in recipe '$name'" . ( defined($con) ? " for constraint '$con'" : '' ) . "\n" unless @cands;
+            my $chosen_ver;
+            if ( defined( my $pin_v = $pinned_versions->{ $req->{key} } ) ) {
+                if ( defined($con) && !$con->satisfies($pin_v) ) {
+                    die "Version conflict for '$name': pinned '$pin_v' does not satisfy '$con'\n";
+                }
+                $chosen_ver = $pin_v;
+            }
+            else {
+                $chosen_ver = $cands[0];
+                if ( defined $decisions && @cands > 1 && !$decisions->{seen}{ $req->{key} }++ ) {
+                    push $decisions->{list}->@*, { key => $req->{key}, name => $name, chosen => $chosen_ver, candidates => \@cands };
+                }
+            }
             try {
-                my $eval  = $recipe->evaluate( $abi, host_abi => $host_abi, constraint => $con, options => $exp_opts );
+                my $eval  = $self->_evaluate_recipe_auto( $recipe, $abi, $chosen_ver, $con, $exp_opts );
                 my $rkind = $role eq 'tool' ? ( $recipe->kind eq 'toolchain' ? 'toolchain' : 'binary' ) : $recipe->kind;
                 return {
-                    key              => $req->{key},
-                    name             => $name,
-                    role             => $role,
-                    abi              => $abi,
-                    abi_key          => $abi->abi_key($rkind),
-                    kind             => $rkind,
-                    provider         => ( $prov // 'recipe' ),
-                    action           => 'recipe_pending',            # Finalized to reuse_store or build once child digests resolve
-                    recipe           => $recipe,
-                    recipe_hash      => $recipe->recipe_hash,
-                    evaluation       => $eval,
-                    spec             => $merged_spec,
-                    version          => $eval->{version},
-                    options          => $eval->{options},
-                    explicit_options => $eval->{explicit_options},
-                    requires         => $eval->{requires},
-                    requires_tool    => $eval->{requires_tool},
-                    recommends       => $eval->{recommends},
-                    conflicts        => $eval->{conflicts},
-                    sources          => $eval->{sources},
-                    digest           => undef
+                    key                => $req->{key},
+                    name               => $name,
+                    role               => $role,
+                    abi                => $abi,
+                    abi_key            => $abi->abi_key($rkind),
+                    kind               => $rkind,
+                    provider           => ( $prov // 'recipe' ),
+                    action             => 'recipe_pending',            # Finalized to reuse_store or build once child digests resolve
+                    recipe             => $recipe,
+                    recipe_hash        => $recipe->recipe_hash,
+                    evaluation         => $eval,
+                    spec               => $merged_spec,
+                    version            => $eval->{version},
+                    options            => $eval->{options},
+                    explicit_options   => $eval->{explicit_options},
+                    requires           => $eval->{requires},
+                    requires_tool      => $eval->{requires_tool},
+                    recommends         => $eval->{recommends},
+                    conflicts          => $eval->{conflicts},
+                    private_deps       => $eval->{private_deps}       // {},
+                    extsources         => $eval->{extsources}         // [],
+                    patches            => $eval->{patches}            // [],
+                    policies           => $eval->{policies}           // {},
+                    components         => $eval->{components}         // {},
+                    default_components => $eval->{default_components} // [],
+                    sources            => $eval->{sources},
+                    digest             => undef
                 };
             }
             catch ($e) {
@@ -265,6 +351,34 @@ class Xeno::Resolver v0.0.1 {
                 };
             }
         }
+
+        # Fall back to sandboxed providers (e.g. xrepo) for unqualified specs
+        if ( !defined $prov && @$fallback_providers ) {
+            for my $fp (@$fallback_providers) {
+                if ( $fp eq 'xrepo' &&
+                    ( Xeno::Util::find_in_env_path( 'xrepo', \%ENV, $host_abi ) || Xeno::Util::find_in_env_path( 'xmake', \%ENV, $host_abi ) ) ) {
+                    return {
+                        key           => $req->{key},
+                        name          => $name,
+                        role          => $role,
+                        abi           => $abi,
+                        abi_key       => $abi->abi_key($kind),
+                        kind          => $kind,
+                        provider      => 'xrepo',
+                        action        => 'provider_install',
+                        spec          => Xeno::Spec->new( provider => 'xrepo', name => $name, version => $con, options => $exp_opts ),
+                        version       => defined($con) ? $con->raw : undef,
+                        options       => { $exp_opts->%* },
+                        requires      => [],
+                        requires_tool => [],
+                        recommends    => [],
+                        conflicts     => [],
+                        sources       => [],
+                        digest        => undef
+                    };
+                }
+            }
+        }
         die "Could not resolve '$merged_spec' for ABI '$abi' (not in store, system, or recipes)\n";
     }
 
@@ -301,16 +415,20 @@ class Xeno::Resolver v0.0.1 {
         # Version constraint intersection
         if ( defined $spec->version ) {
             if ( !defined $cur->{constraint} ) {
+                die "Version conflict for '$name': unsatisfiable constraint '" . $spec->version->raw . "'\n"
+                    unless $spec->version->is_satisfiable;
                 $cur->{constraint} = $spec->version;
                 $changed = true;
             }
             else {
-                my $old_raw = $cur->{constraint}->raw;
-                my $merged  = eval { $cur->{constraint}->and( $spec->version ) };
+                my $old_con = $cur->{constraint};
+                my $merged  = eval { $old_con->and( $spec->version ) };
                 die "Version conflict for '$name': $@" if $@;
+                die "Version conflict for '$name': incompatible constraints '$old_con' and '" . $spec->version->raw . "'\n"
+                    unless $merged->is_satisfiable;
 
-                # Only mark dirty if the new constraint is not already identical
-                if ( $spec->version->raw ne $old_raw ) {
+                # Only mark dirty if the normalized constraint actually narrowed/changed
+                if ( !$old_con->equals($merged) ) {
                     $cur->{constraint} = $merged;
                     $changed = true;
                 }
@@ -335,145 +453,216 @@ class Xeno::Resolver v0.0.1 {
         return ( $key, $changed );
     }
 
-    method plan (@raw_specs) {
-        die "plan() requires at least one package spec\n" unless @raw_specs;
-        my @root_specs = map { $_ isa Xeno::Spec ? $_ : Xeno::Spec->parse($_) } @raw_specs;
+    method _solve_plan ( $root_specs, $pinned_versions, $budget_ref ) {
         my %reqs;
         my %nodes;
         my @root_keys;
         my @warnings;
         my %disabled_optional;    # edges broken by optional cycles or unavailable recommends
-        for my $rs (@root_specs) {
-            my ($rk) = $self->_merge_request( \%reqs, $rs, 'target', $target_abi );
-            push @root_keys, $rk;
-        }
+        my %requested_by;         # child_key => { parent_key => 1 }
+        my $decisions = { seen => {}, list => [] };
+        my $failing_key;
 
-        # Fixed-point resolution loop until all constraints & options converge
-        my $max_passes = 64;
-        my $pass       = 0;
-        while ( ++$pass <= $max_passes ) {
-            my $any_dirty = false;
-            for my $key ( sort keys %reqs ) {
-                next unless $reqs{$key}{dirty};
-                $any_dirty         = true;
-                $reqs{$key}{dirty} = false;
-                $nodes{$key}       = $self->_resolve_single_node( $reqs{$key}, \@warnings );
+        my $ok = eval {
+            for my $rs (@$root_specs) {
+                my ($rk) = $self->_merge_request( \%reqs, $rs, 'target', $target_abi );
+                push @root_keys, $rk;
             }
 
-            # Traverse graph from roots to discover & merge child edges, and check cycles
-            my ( %visited, %on_stack );
-            my @stack_frames;
-            my $restart_walk = false;
-            my $walk;
-            $walk = sub ($k) {
-                return if $visited{$k} || $restart_walk;
-                my $node = $nodes{$k} // return;
-                $on_stack{$k} = $#stack_frames;
-                my @edges = (
-                    ( map { { spec => $_, role => 'target', optional => false } } $node->{requires}->@* ),
-                    ( map { { spec => $_, role => 'tool',   optional => false } } $node->{requires_tool}->@* ),
-                    ( map { { spec => $_, role => 'target', optional => true } } $node->{recommends}->@* )
-                );
-                my @resolved_edges;
-                for my $edge (@edges) {
-                    my $cspec   = $edge->{spec};
-                    my $crole   = $edge->{role};
-                    my $cabi    = $crole eq 'tool' ? $host_abi : $target_abi;
-                    my $ckey    = node_key( $cspec->name, $crole, $cabi );
-                    my $edge_id = "$k->$ckey";
-                    next if $disabled_optional{$edge_id};
-                    if ( exists $on_stack{$ckey} ) {
-                        if ( $edge->{optional} ) {
-                            $disabled_optional{$edge_id} = true;
-                            push @warnings, "Broke optional cycle on '$node->{name}' -> '" . $cspec->name . "'";
-                            next;
-                        }
+            # Fixed-point resolution loop until all constraints & options converge
+            my $max_passes = 64;
+            my $pass       = 0;
+            while ( ++$pass <= $max_passes ) {
+                my $any_dirty   = false;
+                my $need_repass = false;
+                for my $key ( sort keys %reqs ) {
+                    next unless $reqs{$key}{dirty};
+                    $any_dirty         = true;
+                    $reqs{$key}{dirty} = false;
+                    $failing_key       = $key;
+                    $nodes{$key}       = $self->_resolve_single_node( $reqs{$key}, \@warnings, $pinned_versions, $decisions );
+                    $failing_key       = undef;
+                }
 
-                        # Scan backward along the active cycle for an optional edge to break
-                        my $cycle_start = $on_stack{$ckey};
-                        my $broke       = false;
-                        for ( my $idx = $#stack_frames; $idx > $cycle_start; $idx-- ) {
-                            my $fr = $stack_frames[$idx];
-                            if ( $fr->{incoming_optional} ) {
-                                $disabled_optional{ $fr->{incoming_edge_id} } = true;
-                                push @warnings, "Broke optional cycle on '$fr->{parent_name}' -> '$fr->{name}'";
-                                $broke        = true;
-                                $restart_walk = true;
-                                last;
+                # Traverse graph from roots to discover & merge child edges, and check cycles
+                my ( %visited, %on_stack );
+                my @stack_frames;
+                my $restart_walk = false;
+                my $walk;
+                $walk = sub ($k) {
+                    return if $visited{$k} || $restart_walk;
+                    my $node = $nodes{$k} // return;
+                    $on_stack{$k} = $#stack_frames;
+                    my @edges = (
+                        ( map { { spec => $_, role => 'target', optional => false } } $node->{requires}->@* ),
+                        ( map { { spec => $_, role => 'tool',   optional => false } } $node->{requires_tool}->@* ),
+                        ( map { { spec => $_, role => 'target', optional => true } } $node->{recommends}->@* )
+                    );
+                    my @resolved_edges;
+                    for my $edge (@edges) {
+                        my $cspec   = $edge->{spec};
+                        my $crole   = $edge->{role};
+                        my $cabi    = $crole eq 'tool' ? $host_abi : $target_abi;
+                        my $ckey    = node_key( $cspec->name, $crole, $cabi );
+                        my $edge_id = "$k->$ckey";
+                        next if $disabled_optional{$edge_id};
+                        $requested_by{$ckey}{$k} = true;
+                        if ( exists $on_stack{$ckey} ) {
+                            if ( $edge->{optional} ) {
+                                $disabled_optional{$edge_id} = true;
+                                push @warnings, "Broke optional cycle on '$node->{name}' -> '" . $cspec->name . "'";
+                                next;
+                            }
+
+                            # Scan backward along the active cycle for an optional edge to break
+                            my $cycle_start = $on_stack{$ckey};
+                            my $broke       = false;
+                            for ( my $idx = $#stack_frames; $idx > $cycle_start; $idx-- ) {
+                                my $fr = $stack_frames[$idx];
+                                if ( $fr->{incoming_optional} ) {
+                                    $disabled_optional{ $fr->{incoming_edge_id} } = true;
+                                    push @warnings, "Broke optional cycle on '$fr->{parent_name}' -> '$fr->{name}'";
+                                    $broke        = true;
+                                    $restart_walk = true;
+                                    last;
+                                }
+                            }
+                            return if $restart_walk;
+                            if ( !$broke ) {
+                                my @names = map { $_->{name} } @stack_frames[ $cycle_start .. $#stack_frames ];
+                                my $trace = join ' -> ', @names, $cspec->name;
+                                $failing_key = $ckey;
+                                die "Dependency cycle detected: $trace\n";
                             }
                         }
-                        return if $restart_walk;
-                        if ( !$broke ) {
-                            my @names = map { $_->{name} } @stack_frames[ $cycle_start .. $#stack_frames ];
-                            my $trace = join ' -> ', @names, $cspec->name;
-                            die "Dependency cycle detected: $trace\n";
+                        if ( $edge->{optional} ) {
+                            my $eok = eval {
+                                my ( $added_k, $changed ) = $self->_merge_request( \%reqs, $cspec, $crole, $cabi );
+                                if ( $reqs{$added_k}{dirty} ) {
+                                    my $had_node = exists $nodes{$added_k};
+                                    $reqs{$added_k}{dirty} = false;
+                                    $nodes{$added_k}       = $self->_resolve_single_node( $reqs{$added_k}, \@warnings, $pinned_versions, $decisions );
+                                    $need_repass           = true if $had_node && $changed;
+                                }
+                                1;
+                            };
+                            if ( !$eok ) {
+                                $disabled_optional{$edge_id} = true;
+                                push @warnings, "Skipping optional dependency '$cspec' for '$node->{name}': $@";
+                                next;
+                            }
                         }
-                    }
-                    if ( $edge->{optional} ) {
-                        my $ok = eval {
+                        else {
+                            $failing_key = $ckey;
                             my ( $added_k, $changed ) = $self->_merge_request( \%reqs, $cspec, $crole, $cabi );
                             if ( $reqs{$added_k}{dirty} ) {
+                                my $had_node = exists $nodes{$added_k};
                                 $reqs{$added_k}{dirty} = false;
-                                $nodes{$added_k} = $self->_resolve_single_node( $reqs{$added_k}, \@warnings );
+                                $nodes{$added_k}       = $self->_resolve_single_node( $reqs{$added_k}, \@warnings, $pinned_versions, $decisions );
+                                $need_repass           = true if $had_node && $changed;
                             }
-                            1;
-                        };
-                        if ( !$ok ) {
-                            $disabled_optional{$edge_id} = true;
-                            push @warnings, "Skipping optional dependency '$cspec' for '$node->{name}': $@";
-                            next;
+                            $failing_key = undef;
                         }
+                        my $is_priv = ( $crole eq 'target' && ( $node->{private_deps}{ $cspec->name } // false ) ) ? true : false;
+                        push @resolved_edges, { key => $ckey, role => $crole, optional => $edge->{optional}, private => $is_priv };
+                        push @stack_frames,
+                            {
+                            key               => $ckey,
+                            name              => $cspec->name,
+                            parent_name       => $node->{name},
+                            incoming_edge_id  => $edge_id,
+                            incoming_optional => $edge->{optional}
+                            };
+                        $walk->($ckey);
+                        pop @stack_frames;
+                        return if $restart_walk;
                     }
-                    else {
-                        my ( $added_k, $changed ) = $self->_merge_request( \%reqs, $cspec, $crole, $cabi );
-                        if ( $reqs{$added_k}{dirty} ) {
-                            $reqs{$added_k}{dirty} = false;
-                            $nodes{$added_k} = $self->_resolve_single_node( $reqs{$added_k}, \@warnings );
-                        }
-                    }
-                    push @resolved_edges, { key => $ckey, role => $crole, optional => $edge->{optional} };
+                    $node->{edges} = \@resolved_edges;
+                    delete $on_stack{$k};
+                    $visited{$k} = true;
+                };
+                for my $rk (@root_keys) {
                     push @stack_frames,
-                        {
-                        key               => $ckey,
-                        name              => $cspec->name,
-                        parent_name       => $node->{name},
-                        incoming_edge_id  => $edge_id,
-                        incoming_optional => $edge->{optional}
-                        };
-                    $walk->($ckey);
+                        { key => $rk, name => $nodes{$rk}{name}, parent_name => undef, incoming_edge_id => undef, incoming_optional => false };
+                    $walk->($rk);
                     pop @stack_frames;
-                    return if $restart_walk;
+                    last if $restart_walk;
                 }
-                $node->{edges} = \@resolved_edges;
-                delete $on_stack{$k};
-                $visited{$k} = true;
-            };
-            for my $rk (@root_keys) {
-                push @stack_frames,
-                    { key => $rk, name => $nodes{$rk}{name}, parent_name => undef, incoming_edge_id => undef, incoming_optional => false };
-                $walk->($rk);
-                pop @stack_frames;
-                last if $restart_walk;
+                last unless $restart_walk || $need_repass || $any_dirty || grep { $_->{dirty} } values %reqs;
             }
-            last unless $restart_walk || $any_dirty || grep { $_->{dirty} } values %reqs;
-        }
-        die "Resolver exceeded $max_passes convergence passes\n" if $pass > $max_passes;
+            die "Resolver exceeded $max_passes convergence passes\n" if $pass > $max_passes;
 
-        # Check declared conflicts across all resolved target nodes
-        for my $k ( sort keys %nodes ) {
-            my $node = $nodes{$k};
-            for my $cspec ( $node->{conflicts}->@* ) {
-                for my $ok ( sort keys %nodes ) {
-                    next if $ok eq $k;
-                    my $other = $nodes{$ok};
-                    next unless $other->{name} eq $cspec->name;
-                    next if $other->{role} eq 'tool' && $node->{role} eq 'target';
-                    if ( !defined( $other->{version} ) || $cspec->matches_version( $other->{version} ) ) {
-                        die "Conflict: '$node->{name}' forbids '$other->{name}' ($cspec)\n";
+            # Check declared conflicts across all resolved target nodes
+            for my $k ( sort keys %nodes ) {
+                my $node = $nodes{$k};
+                for my $cspec ( $node->{conflicts}->@* ) {
+                    for my $ok ( sort keys %nodes ) {
+                        next if $ok eq $k;
+                        my $other = $nodes{$ok};
+                        next unless $other->{name} eq $cspec->name;
+                        next if $other->{role} eq 'tool' && $node->{role} eq 'target';
+                        if ( !defined( $other->{version} ) || $cspec->matches_version( $other->{version} ) ) {
+                            $failing_key = $k;
+                            die "Conflict: '$node->{name}' forbids '$other->{name}' ($cspec)\n";
+                        }
                     }
                 }
             }
+            1;
+        };
+        if ( !$ok ) {
+            my $err = $@;
+
+            # Conflict-directed chronological backtracking across recipe version choices
+            if ( $$budget_ref > 0 && $decisions->{list}->@* ) {
+                my @ordered_decisions;
+                my %seen_d;
+
+                # Prioritize decisions that directly requested the failing key (or were themselves failing)
+                if ( defined $failing_key ) {
+                    for my $d ( reverse $decisions->{list}->@* ) {
+                        if ( $d->{key} eq $failing_key || $requested_by{$failing_key}{ $d->{key} } ) {
+                            push @ordered_decisions, $d unless $seen_d{ $d->{key} }++;
+                        }
+                    }
+                }
+                for my $d ( reverse $decisions->{list}->@* ) {
+                    push @ordered_decisions, $d unless $seen_d{ $d->{key} }++;
+                }
+                for my $d (@ordered_decisions) {
+                    my @alts;
+                    my $past = false;
+                    for my $c ( $d->{candidates}->@* ) {
+                        if ($past) {
+                            push @alts, $c;
+                        }
+                        elsif ( $c eq $d->{chosen} ) {
+                            $past = true;
+                        }
+                    }
+                    for my $alt (@alts) {
+                        last if $$budget_ref <= 0;
+                        $$budget_ref--;
+                        my $next_pins = { %$pinned_versions, $d->{key} => $alt };
+                        my $res       = eval { $self->_solve_plan( $root_specs, $next_pins, $budget_ref ) };
+                        return $res if !$@ && defined $res;
+                    }
+                }
+            }
+            die $err;
         }
+        return ( \%reqs, \%nodes, \@root_keys, \@warnings );
+    }
+
+    method plan (@raw_specs) {
+        die "plan() requires at least one package spec\n" unless @raw_specs;
+        my @root_specs = map { $_ isa Xeno::Spec ? $_ : Xeno::Spec->parse($_) } @raw_specs;
+        my $budget     = 64;
+        my ( $reqs_ref, $nodes_ref, $root_keys_ref, $warnings_ref ) = $self->_solve_plan( \@root_specs, {}, \$budget );
+        my %reqs      = $reqs_ref->%*;
+        my %nodes     = $nodes_ref->%*;
+        my @root_keys = $root_keys_ref->@*;
+        my @warnings  = $warnings_ref->@*;
 
         # Topological build order (dependencies before dependents)
         my ( %topo_seen, @order );
@@ -518,7 +707,8 @@ class Xeno::Resolver v0.0.1 {
             }
             elsif ( !$no_system && !req_is_explicit_recipe( $reqs{$k} ) ) {
                 my $probe   = $self->_make_probe( $node->{abi} );
-                my $receipt = $probe->probe( $node->{spec}, kind => $node->{kind} );
+                my $receipt = $probe->probe( $node->{spec}, kind => $node->{kind} )
+                    // $self->_probe_readonly_extsources( $node->{recipe}, $node->{abi}, $node->{spec}, $node->{options} );
                 if ( defined $receipt ) {
                     $node->{action}  = 'reuse_system';
                     $node->{receipt} = $receipt;
@@ -540,6 +730,57 @@ class Xeno::Resolver v0.0.1 {
             order      => \@order,
             link_order => [ reverse @order ],
             warnings   => \@warnings
+        };
+    }
+
+    method plan_to_tree ($plan) {
+        die "plan_to_tree() expects a resolver plan hashref\n" unless ref($plan) eq 'HASH' && ref( $plan->{nodes} ) eq 'HASH';
+        my %nodes     = $plan->{nodes}->%*;
+        my @root_keys = ( $plan->{roots} // [] )->@*;
+        my %visited;
+        my $build_node;
+        $build_node = sub ($k) {
+            my $n = $nodes{$k} // return undef;
+            return { name => $n->{name}, version => $n->{version} // '', status => 'installed', deps => [] } if $visited{$k}++; # Break display cycles
+            my $status = $n->{action} eq 'reuse_store'  ? 'installed' : $n->{action} eq 'reuse_system' ? 'system' : 'install';
+            my $type   = $n->{action} eq 'reuse_system' ? 'system'    : 'local';
+            my $recipe = $n->{recipe};
+            my $lic    = defined($recipe) ? $recipe->license : undef;
+            my @deps;
+            for my $edge ( ( $n->{edges} // [] )->@* ) {
+                my $sub = $build_node->( $edge->{key} );
+                push @deps, $sub if defined $sub;
+            }
+            return {
+                name        => $n->{name},
+                version     => $n->{version} // 'latest',
+                req_version => defined( $n->{spec} ) && $n->{spec}->has_version ? $n->{spec}->version_string : '*',
+                source      => $n->{provider} // 'sandbox',
+                type        => $type,
+                status      => $status,
+                license     => $lic // 'n/a',
+                deps        => \@deps
+            };
+        };
+        if ( @root_keys == 1 ) {
+            return $build_node->( $root_keys[0] );
+        }
+
+        # Multiple roots: wrap in a virtual plan root
+        my @children;
+        for my $rk (@root_keys) {
+            my $t = $build_node->($rk);
+            push @children, $t if defined $t;
+        }
+        return {
+            name        => 'install-plan',
+            version     => '',
+            req_version => '*',
+            source      => 'xeno',
+            type        => 'local',
+            status      => 'install',
+            license     => '',
+            deps        => \@children
         };
     }
 };

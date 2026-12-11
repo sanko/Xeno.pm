@@ -2,10 +2,11 @@ use v5.40;
 use experimental qw[class builtin];
 #
 class Xeno::Store v0.0.1 {
+    use Archive::Tar ();
     use Digest::SHA qw[sha256_hex];
     use Fcntl          qw[:flock];
     use File::Find     qw[find];
-    use File::Path     qw[remove_tree];
+    use File::Path     qw[remove_tree make_path];
     use File::Basename qw[dirname];
     use File::Spec;
     use Xeno::ABI;
@@ -73,6 +74,26 @@ class Xeno::Store v0.0.1 {
     method locks_dir () { File::Spec->catdir( $root_dir, '.locks' ) }
     method roots_dir () { File::Spec->catdir( $root_dir, '.roots' ) }
     method work_root () { File::Spec->catdir( $root_dir, '.work' ) }
+
+    method short_digest ($digest) {
+        return '' unless defined $digest && $digest ne '';
+        return substr( $digest, 0, 8 );
+    }
+
+    method cache_dir () {
+        return File::Spec->canonpath( $ENV{XENO_CACHE} ) if defined $ENV{XENO_CACHE} && $ENV{XENO_CACHE} ne '';
+        if ( Xeno::Util::is_windows_os($^O) ) {
+            my $base = $ENV{LOCALAPPDATA} // $ENV{USERPROFILE};
+            return
+                defined($base) && $base ne '' ? File::Spec->catdir( $base, 'xeno', 'cache' ) :
+                File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'cache' );
+        }
+        my $xdg = $ENV{XDG_CACHE_HOME};
+        return
+            defined($xdg) && $xdg ne '' ? File::Spec->catdir( $xdg, 'xeno' ) :
+            ( defined( $ENV{HOME} ) && $ENV{HOME} ne '' ? File::Spec->catdir( $ENV{HOME}, '.cache', 'xeno' ) :
+                File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'cache' ) );
+    }
 
     method ensure_layout () {
         Xeno::Util::ensure_dir($root_dir);
@@ -398,6 +419,182 @@ class Xeno::Store v0.0.1 {
             }
         }
         return { dry_run => $dry_run, kept => \@kept, removed => \@removed, work_removed => \@work_removed, freed_bytes => $freed_bytes };
+    }
+
+    method prune_work (%opts) {
+        my $wroot = $self->work_root;
+        return { removed => [], freed_bytes => 0 } unless -d $wroot;
+        my @removed;
+        my $freed = 0;
+        opendir( my $dh, $wroot ) or return { removed => [], freed_bytes => 0 };
+        my @dirs = sort grep { !/\A\./ && -d File::Spec->catdir( $wroot, $_ ) } readdir($dh);
+        closedir $dh;
+        for my $d (@dirs) {
+            my $path = File::Spec->catdir( $wroot, $d );
+            my $sz   = dir_size($path);
+            $freed += $sz;
+            push @removed, { path => $path, bytes => $sz };
+            remove_tree($path) unless $opts{dry_run};
+        }
+        return { removed => \@removed, freed_bytes => $freed, dry_run => $opts{dry_run} ? true : false };
+    }
+
+    method _resolve_target ($target) {
+        return $target if $target isa Xeno::Receipt;
+        my $receipt = $self->find_by_digest($target);
+        return $receipt if defined $receipt;
+        my @by_name = grep { $_->{receipt}->name eq $target } $self->list_installed;
+        return $by_name[0]{receipt} if @by_name;
+        return undef;
+    }
+
+    method export_slot ( $target, $dest_path ) {
+        my $receipt = $self->_resolve_target($target)
+            // die "Cannot export: slot '$target' not found in store\n";
+        my $slot_dir = $receipt->prefix;
+        die "Cannot export: slot directory '$slot_dir' does not exist\n" unless defined $slot_dir && -d $slot_dir;
+        my $canon_dest = File::Spec->canonpath($dest_path);
+        my $parent     = dirname($canon_dest);
+        make_path($parent) unless -d $parent;
+
+        if ( $canon_dest =~ /\.(?:tar\.gz|tgz)\z/i ) {
+            my $tar   = Archive::Tar->new;
+            my @stack = ( [ '', $slot_dir ] );
+            while ( my $pair = shift @stack ) {
+                my ( $rel_base, $abs_dir ) = @$pair;
+                opendir my $dh, $abs_dir or die "Cannot read '$abs_dir': $!\n";
+                my @entries = grep { $_ ne '.' && $_ ne '..' } readdir $dh;
+                closedir $dh;
+                for my $e (@entries) {
+                    my $abs_p = File::Spec->catfile( $abs_dir, $e );
+                    my $rel_p = ( $rel_base eq '' ) ? $e : "$rel_base/$e";
+                    $rel_p =~ s{\\}{/}g;
+                    if ( -l $abs_p && !Xeno::Util::is_windows_os($^O) ) {
+                        my $link_target = readlink $abs_p;
+                        $tar->add_data( $rel_p, '', { type => Archive::Tar::SYMLINK, linkname => $link_target } );
+                    }
+                    elsif ( -d $abs_p ) {
+                        push @stack, [ $rel_p, $abs_p ];
+                    }
+                    elsif ( -f $abs_p ) {
+                        my $content = Xeno::Util::read_bytes($abs_p);
+                        my $mode    = ( stat($abs_p) )[2] & 0777;
+                        $tar->add_data( $rel_p, $content, { mode => $mode } );
+                    }
+                }
+            }
+            $tar->write( $canon_dest, Archive::Tar::COMPRESS_GZIP )
+                or die "Failed to write export tarball '$canon_dest': " . ( $tar->error // 'unknown error' ) . "\n";
+        }
+        else {
+            Xeno::Util::copy_tree( $slot_dir, $canon_dest );
+        }
+        return $canon_dest;
+    }
+
+    method import_slot ( $src_path, %opts ) {
+        die "Import source must be specified\n" unless defined $src_path && $src_path =~ /\S/;
+        my $canon_src = File::Spec->canonpath($src_path);
+        die "Import source '$canon_src' does not exist\n" unless -e $canon_src;
+        my $pin   = exists $opts{pin}   ? $opts{pin}   : true;
+        my $force = $opts{force} // false;
+        $self->ensure_layout;
+        my $stage_dir = File::Spec->catdir( $self->work_root, 'import-$$-' . time() . '-' . int( rand(1_000_000) ) );
+        Xeno::Util::ensure_dir($stage_dir);
+        try {
+            if ( -d $canon_src ) {
+                Xeno::Util::copy_tree( $canon_src, $stage_dir );
+            }
+            else {
+                require Xeno::Fetch;
+                my $fetch = Xeno::Fetch->new;
+                my $fmt;
+                if    ( $canon_src =~ /\.(?:tar\.gz|tgz)\z/i )  { $fmt = 'tar.gz' }
+                elsif ( $canon_src =~ /\.(?:tar\.xz|txz)\z/i )  { $fmt = 'tar.xz' }
+                elsif ( $canon_src =~ /\.(?:tar\.bz2|tbz2?)\z/i ) { $fmt = 'tar.bz2' }
+                elsif ( $canon_src =~ /\.zip\z/i )              { $fmt = 'zip' }
+                elsif ( $canon_src =~ /\.tar\z/i )              { $fmt = 'tar' }
+                else { die "Unsupported import format for '$canon_src' (expected .tar.gz, .tgz, .zip, or directory)\n" }
+                $fetch->extract( $canon_src, $stage_dir, format => $fmt );
+            }
+            my $rfile = $self->receipt_path($stage_dir);
+            die "Import bundle '$canon_src' does not contain .xeno/receipt.json\n" unless -f $rfile;
+            my $raw = Xeno::Util::read_json($rfile);
+            my $name    = $raw->{name}    // die "Imported receipt is missing 'name'\n";
+            my $version = $raw->{version} // die "Imported receipt is missing 'version'\n";
+            my $kind    = $raw->{kind}    // 'library';
+            my $abi_key = $raw->{abi_key} // die "Imported receipt is missing 'abi_key'\n";
+            my $digest  = $raw->{digest}  // die "Imported receipt is missing 'digest'\n";
+            my $final_slot = $self->slot_dir( name => $name, version => $version, abi_key => $abi_key, digest => $digest );
+
+            if ( -d $final_slot && !$force ) {
+                remove_tree($stage_dir);
+                my $existing = $self->load_receipt($final_slot);
+                $self->pin_root($existing) if $pin;
+                return $existing;
+            }
+
+            my $expanded = rewrite_paths( $raw, ['${prefix}'], $final_slot );
+            $expanded->{prefix} = $final_slot;
+            my $receipt = Xeno::Receipt->from_hash($expanded);
+            $self->write_slot_receipt( $stage_dir, $receipt );
+            Xeno::Util::ensure_parent_dir($final_slot);
+            remove_tree($final_slot) if -d $final_slot;
+            rename $stage_dir, $final_slot or die "Failed to commit imported slot to '$final_slot': $!\n";
+            my $loaded = $self->load_receipt($final_slot);
+            $self->pin_root($loaded) if $pin;
+            return $loaded;
+        }
+        catch ($err) {
+            remove_tree($stage_dir) if -d $stage_dir;
+            die $err;
+        }
+    }
+
+    method clean_cache (%opts) {
+        my $cache = $self->cache_dir;
+        my ( $freed, @removed ) = ( 0, () );
+        for my $sub (qw[downloads raw repos]) {
+            my $d = File::Spec->catdir( $cache, $sub );
+            next unless -d $d;
+            $freed += dir_size($d);
+            push @removed, $d;
+            remove_tree($d) unless $opts{dry_run};
+        }
+        return { freed_bytes => $freed, removed => \@removed, cache_dir => $cache, dry_run => $opts{dry_run} ? true : false };
+    }
+
+    method scan_packages (@patterns) {
+        my @all = map { $_->{receipt} } $self->list_installed;
+        my @filtered;
+        if (@patterns) {
+            for my $p (@patterns) {
+                next unless defined $p && $p =~ /\S/;
+                my $re = ( $p =~ /[*?]/ )
+                    ? do { ( my $q = $p ) =~ s/\*/.*/g; $q =~ s/\?/./g; qr/\A$q\z/i }
+                    : qr/\A\Q$p\E\z/i;
+                push @filtered, grep { ( $_->name // '' ) =~ $re } @all;
+            }
+        }
+        else {
+            @filtered = @all;
+        }
+        my %seen;
+        my @unique = grep { defined( $_->prefix ) && !$seen{ $_->prefix }++ } @filtered;
+        my @results;
+        for my $r (@unique) {
+            my $pfx = $r->prefix;
+            my @missing;
+            push @missing, 'prefix'       unless -d $pfx;
+            push @missing, 'receipt.json' unless -f $self->receipt_path($pfx);
+            for my $b ( $r->bin_dirs )          { push @missing, "bin_dir: $b"         unless -d $b }
+            for my $i ( $r->include_dirs )      { push @missing, "include_dir: $i"     unless -d $i }
+            for my $l ( $r->lib_dirs )          { push @missing, "lib_dir: $l"         unless -d $l }
+            for my $pc ( $r->pkgconfig_dirs )   { push @missing, "pkgconfig_dir: $pc"  unless -d $pc }
+            for my $cm ( $r->cmake_prefix_dirs ) { push @missing, "cmake_dir: $cm"     unless -d $cm }
+            push @results, { receipt => $r, status => @missing ? 'broken' : 'ok', missing => \@missing };
+        }
+        return @results;
     }
 };
 #

@@ -1,39 +1,180 @@
+=pod
+
 =encoding utf-8
 
 =head1 NAME
 
-Xeno - ...
+Xeno - Cross-ecosystem C/C++ package resolver, sandboxed builder, and FFI/XS metadata engine
 
 =head1 SYNOPSIS
 
+    use v5.40;
     use Xeno;
-    ...;
+
+    # In Makefile.PL for XS extensions (automatically matches perl's compiled ABI):
+    my %xs = Xeno->xs_args('libsdl3@^3.4');
+
+    # Or from CPAN META.json's x_xeno section:
+    my %meta_xs = Xeno->xs_args_from_meta('META.json');
+
+    # For FFI (Affix / FFI::Platypus):
+    my $sdl = Xeno->receipt('libsdl3@^3.4');
+    Xeno->activate_env($sdl);
+    my $dll = $sdl->primary_shared_lib;
+
+    # Shell one-liner (auto-exports :dsl when run under -e / -E / -):
+    # perl -MXeno -e 'install "ninja"'
 
 =head1 DESCRIPTION
 
-...
+C<Xeno> is the top-level programmatic facade over L<Xeno::Resolver>, L<Xeno::Build>, L<Xeno::Store>, L<Xeno::Probe>,
+L<Xeno::Lockfile>, and L<Xeno::Meta>.
 
-=head1 See Also
+When imported normally in modules, scripts, or C<Makefile.PL>, C<use Xeno;> leaves the caller's namespace completely
+clean. When C<caller(0)> detects package C<main> executing via C<-e>, C<-E>, or standard input (C<->), C<:dsl>
+functions are automatically exported unless suppressed with C<use Xeno ();>.
 
-TODO
+=head1 CONSTRUCTOR AND ATTRIBUTES
 
-=head1 LICENSE
+=head2 C<new( ... )>
 
-This software is Copyright (c) 2026 by Sanko Robinson.
+    my $xeno = Xeno->new(
+        store       => $store,
+        target_abi  => $abi,
+        host_abi    => $host_abi,
+        no_system   => false,
+        dist_dirs   => \@dist_dirs,
+        recipe_dirs => \@recipe_dirs,
+        repo_dir    => $repo_dir,
+        probe_opts  => \%probe_opts
+    );
 
-This is free software, licensed under:
+Creates an isolated C<Xeno> session instance.
 
-  The Artistic License 2.0 (GPL Compatible)
+=head2 C<default( )>
 
-See the F<LICENSE> file for full text.
+    my $xeno = Xeno->default;
+
+Returns the process-wide default C<Xeno> singleton used when calling class methods or exported DSL functions.
+
+=head2 C<store( )> / C<target_abi( )> / C<host_abi( ... )> / C<perl_abi( ... )> / C<no_system( )>
+
+Accessors and ABI helpers. C<< Xeno->host_abi >> and C<< Xeno->perl_abi >> delegate to L<Xeno::ABI>.
+
+=head1 METHODS AND DSL FUNCTIONS
+
+=head2 C<install( @specs, [...] )>
+
+    my $receipt = Xeno->install('libsdl3@^3.4', with => ['wayland']);
+    # Or in -e one-liner: install 'ninja';
+
+Resolves, builds (when not already cached in store/system), pins root artifacts in C<.roots/>, and returns the combined
+transitive L<Xeno::Receipt> (or list of closures in list context). Supports C<locked =E<gt> true> and C<lockfile =E<gt>
+$path>.
+
+=head2 C<resolve( @specs, [...] )>
+
+    my $receipt = Xeno->resolve('zlib@^1.3');
+
+Resolves/builds C<@specs> without pinning new roots in C<.roots/>.
+
+=head2 C<receipt( @specs, [...] )>
+
+    my $receipt = Xeno->receipt('boost/filesystem,system@>=1.80');
+
+Resolves C<@specs>, applies any C</components> projection via L<Xeno::Receipt/for_components( @names )>, and returns
+the merged closure L<Xeno::Receipt>.
+
+=head2 C<xs_args( @specs, [...] )>
+
+    my %mm_args = Xeno->xs_args('openssl@^3.0');
+    # ( INC => '...', LIBS => ['...'] )
+
+Resolves C<@specs> targeting L<Xeno::ABI/perl_abi( [...] )> (so Windows Strawberry MinGW vs. MSVC ABIs always match
+Perl's own compiler) and returns L<ExtUtils::MakeMaker>-compatible C<INC> and C<LIBS> arguments.
+
+=head2 C<xs_args_from_meta( [$meta_path, ...] )>
+
+    my %mm_args = Xeno->xs_args_from_meta('META.json');
+
+Reads C<x_xeno> from C<META.json> / C<MYMETA.json> via L<Xeno::Meta>, resolves tools and target dependencies, and
+returns C<xs_args>.
+
+=head2 C<env( @specs, [...] )>
+
+    my $merged_env = Xeno->env('libsdl3');
+
+Returns a non-destructive merged environment hashref (including C<PATH>, C<LD_LIBRARY_PATH>/C<DYLD_LIBRARY_PATH>,
+C<PKG_CONFIG_PATH>, C<CMAKE_PREFIX_PATH>) for C<@specs>.
+
+=head2 C<activate_env( $receipt_or_spec, [...] )>
+
+    Xeno->activate_env($receipt);
+
+Applies the runtime environment of C<$receipt_or_spec> onto C<%ENV> in place (ensuring Windows transitive DLLs and tool
+paths are active before FFI loading).
+
+=head2 C<info( @specs, [...] )>
+
+    my $receipt = Xeno->info('zlib');
+
+Alias for C<receipt(...)>; returns the resolved L<Xeno::Receipt> without pinning roots.
+
+=head2 C<test( @specs, [...] )>
+
+    my $receipt = Xeno->test('zlib', skip_test => 1);
+
+Forces recipe-backed packages to rebuild and runs their C<test>/C<on_test> verification hooks. C<skip_test =E<gt> true>
+rebuilds without running the hook.
+
+=head2 C<cflags( @specs, [...] )> / C<libs( @specs, [...] )> / C<ffi_libs( @specs, [...] )>
+
+    my $cflags = Xeno->cflags('zlib');
+    my $libs   = Xeno->libs('zlib');
+    my $dll    = Xeno->ffi_libs('zlib');          # scalar: primary shared library
+    my @dlls   = Xeno->ffi_libs('zlib');          # list: all shared libraries
+
+Convenience wrappers around C<receipt(...)> that render compiler flags, linker flags, or shared-library paths.
+
+=head2 C<fetch_info( @specs, [...] )>
+
+    my $info = Xeno->fetch_info('zlib');
+    # { includedirs => [...], linkdirs => [...], links => [...], defines => [...] }
+
+Returns a hashref of raw arrays suitable for build-system or FFI integrations.
+
+=head2 C<env_for( $specs, [...] )>
+
+    my ($receipt, $merged, $delta) = Xeno->env_for(['zlib', 'libpng'], base_env => \%ENV);
+
+Combines C<$specs> (a spec or arrayref of specs) into one receipt, applies its runtime environment to C<base_env>
+(default C<%ENV>), and returns the combined receipt, the merged environment, and only the changed keys.
+
+=head2 C<search( $pattern, [...] )>
+
+    my @hits = Xeno->search('zlib');
+
+Searches configured recipe repositories via L<Xeno::Repo>.
+
+=head2 C<providers( [...] )>
+
+    my @avail = Xeno->providers;
+    my @all   = Xeno->providers( all => true );
+
+Lists registered providers filtered by the active target/host OS (or all providers when C<all =E<gt> true>).
+
+=head1 SEE ALSO
+
+L<Xeno::Resolver>, L<Xeno::Build>, L<Xeno::Store>, L<Xeno::Lockfile>, L<Xeno::Meta>, L<Xeno::Receipt>, L<Xeno::ABI>
 
 =head1 AUTHOR
 
-Sanko Robinson - https://github.com/sanko
+Sanko Robinson - L<https://github.com/sanko>
 
-=begin stopwords
+=head1 COPYRIGHT
 
+Copyright (C) 2026 by Sanko Robinson.
 
-=end stopwords
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
 
 =cut

@@ -8,17 +8,24 @@ class Xeno::Recipe::Context v0.0.1 {
     field $abi              : param : reader;
     field $host_abi         : param : reader = undef;
     field $version          : param : reader = undef;
+    field $source           : param : reader = undef;
+    field $recipe           : param : reader = undef;
     field $options          : param = {};
     field $explicit_options : param = {};
-    field $requires      = [];
-    field $requires_tool = [];
-    field $recommends    = [];
-    field $conflicts     = [];
-    field $cflags        = [];
-    field $defines       = [];
-    field $ldflags       = [];
-    field $frameworks    = [];
-    field $libs          = [];
+    field $requires         = [];
+    field $requires_tool    = [];
+    field $recommends       = [];
+    field $conflicts        = [];
+    field $private_deps     = {};
+    field $cflags           = [];
+    field $cxxflags         = [];
+    field $defines          = [];
+    field $ldflags          = [];
+    field $frameworks       = [];
+    field $libs             = [];
+    field $syslinks         = [];
+    field $policies         = {};
+    field $changed_opts     = {};
     #
     ADJUST {
         $host_abi //= Xeno::ABI->host_abi;
@@ -29,20 +36,43 @@ class Xeno::Recipe::Context v0.0.1 {
         $options          = { $options->%* };
         $explicit_options = { $explicit_options->%* };
     }
-    method plat () { $abi->os }
-    method arch () { $abi->arch }
-    method is_plat (@p) { $abi->is_plat(@p) }
-    method is_arch (@a) { $abi->is_arch(@a) }
+    method plat ()       { $abi->os }
+    method os ()         { $abi->os }
+    method arch ()       { $abi->arch }
+    method crt ()        { $abi->libc }
+    method linkage ()    { $abi->linkage }
+    method host_os ()    { $host_abi->os }
+    method host_arch ()  { $host_abi->arch }
+    method is_plat (@p)  { $abi->is_plat(@p) }
+    method is_arch (@a)  { $abi->is_arch(@a) }
     method is_cross ()   { $abi->is_cross($host_abi) }
+    method is_linux ()   { $abi->os eq 'linux' }
     method is_windows () { $abi->is_windows }
     method is_apple ()   { $abi->is_apple }
+    method is_darwin ()  { $abi->os eq 'macosx' }
     method is_bsd ()     { $abi->is_bsd }
     method is_posix ()   { $abi->is_posix }
     method is_mingw ()   { $abi->is_mingw }
+    method is_msvc ()    { $abi->os eq 'windows' && $abi->libc eq 'msvc' }
+    method is_android () { $abi->os eq 'android' }
+    method is_wasm ()    { $abi->os eq 'wasm' }
     method is_sunos ()   { $abi->is_sunos }
-    method is_shared ()  { $abi->is_shared }
-    method is_static ()  { $abi->is_static }
+    method is_shared ()  { exists( $options->{shared} ) ? !!$options->{shared} : $abi->is_shared }
+    method is_static ()  { !$self->is_shared }
     method is_termux ()  { $abi->is_termux }
+
+    method is_subhost (@hosts) {
+        my $hos = $host_abi->os;
+        for my $raw (@hosts) {
+            my $h = lc($raw);
+            return true if $h eq 'msys'   && $^O eq 'MSWin32' && ( ( $ENV{MSYSTEM} // '' ) ne '' );
+            return true if $h eq 'cygwin' && $^O eq 'cygwin';
+            return true if $h eq $hos;
+            return true if ( $h eq 'macosx' || $h eq 'macos' ) && $hos eq 'darwin';
+            return true if $host_abi->is_plat($h);
+        }
+        return false;
+    }
 
     method is_debug () {
         my $m = lc( $options->{mode} // $options->{build_type} // '' );
@@ -50,25 +80,95 @@ class Xeno::Recipe::Context v0.0.1 {
     }
     method options ()          { +{ $options->%* } }
     method explicit_options () { +{ $explicit_options->%* } }
-    method option     ($k)       { $options->{$k} }
-    method set_option ( $k, $v ) { $options->{$k} = $v; $explicit_options->{$k} = true; }
+    method option     ($k)     { $options->{$k} }
+    method config     ($k)     { $options->{$k} }
+    method config_was_set ($k) { $explicit_options->{$k} ? true : false }
+    method config_changed ($k) { $changed_opts->{$k}     ? true : false }
+
+    method config_set ( $k, $v ) {
+        $options->{$k}          = $v;
+        $explicit_options->{$k} = true;
+        $changed_opts->{$k}     = true;
+        return $self;
+    }
+    method set_option ( $k, $v ) { $self->config_set( $k, $v ) }
     method requires ()      { $requires->@* }
     method requires_tool () { $requires_tool->@* }
     method recommends ()    { $recommends->@* }
     method conflicts ()     { $conflicts->@* }
+    method private_deps ()  { +{ $private_deps->%* } }
+    method is_private_dep ($name) { $private_deps->{$name} ? true : false }
     method cflags ()        { $cflags->@* }
+    method cxxflags ()      { $cxxflags->@* }
     method defines ()       { $defines->@* }
     method ldflags ()       { $ldflags->@* }
     method frameworks ()    { $frameworks->@* }
     method libs ()          { $libs->@* }
+    method syslinks ()      { $syslinks->@* }
+    method policies ()      { +{ $policies->%* } }
+    method policy ($name)   { $policies->{$name} }
 
-    method add_requires (@specs) {
-        push @$requires, map { $_ isa Xeno::Spec ? $_ : Xeno::Spec->parse($_) } @specs;
+    method set_policy ( $name, $val = true ) {
+        $policies->{$name} = $val;
+        return $self;
     }
 
-    method add_requires_tool (@specs) {
-        push @$requires_tool, map { $_ isa Xeno::Spec ? $_ : Xeno::Spec->parse($_) } @specs;
+    method set_source ($s) {
+        $source = $s;
+        return $self;
     }
+
+    my sub parse_dep_args (@args) {
+        my @specs;
+        my %ov;
+        my $private = false;
+        while (@args) {
+            my $item = shift @args;
+            if ( !ref($item) && defined($item) && $item =~ /\A(?:private|configs|opts|with|without|version)\z/ && @args ) {
+                unshift @args, $item;
+                my %kv = @args;
+                $private     = true                 if delete $kv{private};
+                $ov{opts}    = delete $kv{configs} // delete $kv{opts} if exists $kv{configs} || exists $kv{opts};
+                $ov{with}    = delete $kv{with}     if exists $kv{with};
+                $ov{without} = delete $kv{without}  if exists $kv{without};
+                $ov{version} = delete $kv{version}  if exists $kv{version};
+                last;
+            }
+            elsif ( ref($item) eq 'HASH' ) {
+                my %kv = $item->%*;
+                $private     = true                 if $kv{private};
+                $ov{opts}    = $kv{configs} // $kv{opts} if exists $kv{configs} || exists $kv{opts};
+                $ov{with}    = $kv{with}            if exists $kv{with};
+                $ov{without} = $kv{without}         if exists $kv{without};
+                $ov{version} = $kv{version}         if exists $kv{version};
+            }
+            elsif ( defined $item ) {
+                push @specs, $item;
+            }
+        }
+        my @out = map {
+            my $s = $_ isa Xeno::Spec ? $_ : Xeno::Spec->parse($_);
+            %ov ? $s->with_overrides(%ov) : $s;
+        } @specs;
+        return ( \@out, $private );
+    }
+
+    method add_requires (@args) {
+        my ( $specs, $private ) = parse_dep_args(@args);
+        push @$requires, @$specs;
+        if ($private) {
+            $private_deps->{ $_->name } = true for @$specs;
+        }
+        return $self;
+    }
+    method add_dep (@args) { $self->add_requires(@args) }
+
+    method add_requires_tool (@args) {
+        my ($specs) = parse_dep_args(@args);
+        push @$requires_tool, @$specs;
+        return $self;
+    }
+    method add_tool (@args) { $self->add_requires_tool(@args) }
 
     method add_recommends (@specs) {
         push @$recommends, map { $_ isa Xeno::Spec ? $_ : Xeno::Spec->parse($_) } @specs;
@@ -77,11 +177,15 @@ class Xeno::Recipe::Context v0.0.1 {
     method add_conflicts (@specs) {
         push @$conflicts, map { $_ isa Xeno::Spec ? $_ : Xeno::Spec->parse($_) } @specs;
     }
-    method add_cflags     (@v) { push @$cflags,     @v; }
-    method add_defines    (@v) { push @$defines,    @v; }
-    method add_ldflags    (@v) { push @$ldflags,    @v; }
-    method add_frameworks (@v) { push @$frameworks, @v; }
-    method add_libs       (@v) { push @$libs,       @v; }
+    method add_cflags     (@v) { push @$cflags,     @v; $self }
+    method add_cxxflags   (@v) { push @$cxxflags,   @v; $self }
+    method add_cxflags    (@v) { push @$cflags,     @v; push @$cxxflags, @v; $self }
+    method add_defines    (@v) { push @$defines,    @v; $self }
+    method add_ldflags    (@v) { push @$ldflags,    @v; $self }
+    method add_frameworks (@v) { push @$frameworks, @v; $self }
+    method add_libs       (@v) { push @$libs,       @v; $self }
+    method add_links      (@v) { push @$libs,       @v; $self }
+    method add_syslinks   (@v) { push @$syslinks,   @v; $self }
 };
 #
 1;

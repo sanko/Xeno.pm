@@ -1,0 +1,127 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Build - Native build driver engine, staging, artifact scanning, and plan execution
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::Build;
+    use Xeno::Resolver;
+
+    my $resolver = Xeno::Resolver->new;
+    my $plan     = $resolver->plan( 'zlib@^1.3', 'cmake@>=3.25' );
+
+    my $builder  = Xeno::Build->new( store => $resolver->store );
+    my $result   = $builder->build_plan($plan);
+
+    say $_->name . ' installed at ' . $_->prefix for $result->{roots}->@*;
+
+=head1 DESCRIPTION
+
+C<Xeno::Build> executes resolved build plans from L<Xeno::Resolver> inside L<Xeno::Store>'s short C<.work/> staging
+directories. It acquires sources via L<Xeno::Fetch>, constructs sandboxed dependency environments, invokes either
+custom recipe C<build> hooks or built-in drivers (C<archive>, C<binary>, C<header_only>, C<cmake>, C<meson>,
+C<autotools>, C<make>, C<cargo>, C<zig>), normalizes C<DESTDIR> layouts, fixes up Apple C<.dylib> C<@rpath> metadata,
+scans staged artifacts, runs C<test> verification hooks, and atomically promotes passing builds into L<Xeno::Store>.
+
+=head1 CONSTRUCTOR AND ATTRIBUTES
+
+=head2 C<new( ... )>
+
+    my $builder = Xeno::Build->new(
+        store              => $store,
+        fetcher            => $fetcher,
+        jobs               => 8,
+        cmd_runner         => $mock_runner,
+        provider_installer => sub ($node, $deps, $tools) { ... }
+    );
+
+Constructs a new C<Xeno::Build> instance.
+
+=head2 C<store( )>
+
+Returns the configured L<Xeno::Store>.
+
+=head2 C<fetcher( )>
+
+Returns the configured L<Xeno::Fetch>.
+
+=head2 C<jobs( )>
+
+Returns the default parallel job count (from C<$ENV{XENO_JOBS}>, host CPU detection, or C<4>).
+
+=head1 METHODS
+
+=head2 C<build_environment( $abi, $dep_receipts, $tool_receipts )>
+
+    my $env = $builder->build_environment( $target_abi, \@deps, \@tools );
+
+Constructs a clean build environment hashref containing dependency runtime/search paths (C<PATH>,
+C<LD_LIBRARY_PATH>/C<DYLD_LIBRARY_PATH>, C<PKG_CONFIG_PATH>, C<CMAKE_PREFIX_PATH>) and prepended host build-tool
+C<bin_dirs>.
+
+=head2 C<unnest_destdir( $stage_dir )>
+
+    $builder->unnest_destdir($stage_dir);
+
+Un-nests accidental C<DESTDIR> hierarchies (such as C<$stage_dir/usr/local/{include,lib,bin}>) cleanly to the top of
+C<$stage_dir>.
+
+=head2 C<fixup_apple_rpaths( $ctx, $shared_libs )>
+
+    $builder->fixup_apple_rpaths( $ctx, \@dylibs );
+
+On Apple targets, sets each staged C<.dylib> install name to C<@rpath/<filename>> via C<install_name_tool> when
+available so macOS SIP stripping C<DYLD_LIBRARY_PATH> does not break runtime loading.
+
+=head2 C<scan_stage( $stage_dir, $abi, [$kind] )>
+
+    my $meta = $builder->scan_stage( $stage_dir, $abi, 'library' );
+
+Inspects C<bin/>, C<include/>, C<lib/>, C<lib64/>, and C<share/> under C<$stage_dir> and returns discovered
+C<bin_dirs>, C<include_dirs>, C<lib_dirs>, C<pkgconfig_dirs>, C<cmake_prefix_dirs>, C<shared_libs>, C<static_libs>, and
+library link stems (C<libs>).
+
+=head2 C<run_driver( $driver_name, $ctx, [$driver_args] )>
+
+    $builder->run_driver( 'cmake', $ctx, ['-DZLIB_BUILD_EXAMPLES=OFF'] );
+
+Executes one of the built-in build drivers (C<archive>, C<binary>, C<header_only>, C<cmake>, C<meson>, C<autotools>,
+C<make>, C<cargo>, C<zig>) against C<$ctx>.
+
+=head2 C<build_node( $node, [...] )>
+
+    my $receipt = $builder->build_node(
+        $node,
+        host_abi      => $host_abi,
+        dep_receipts  => \@deps,
+        tool_receipts => \@tools
+    );
+
+Executes a single C<action =E<gt> 'build'> plan node: acquires sources, runs build/driver hooks, normalizes and scans
+staging artifacts, runs the recipe C<test> hook, and promotes into L<Xeno::Store>.
+
+=head2 C<build_plan( $plan, [...] )>
+
+    my $res = $builder->build_plan( $plan, pin_roots => true );
+
+Executes an entire L<Xeno::Resolver> plan in topological order, reusing store/system nodes, building missing nodes, and
+pinning root receipts in C<.roots/> when C<pin_roots> is true.
+
+=head1 SEE ALSO
+
+L<Xeno::Build::Context>, L<Xeno::Resolver>, L<Xeno::Store>, L<Xeno::Recipe>, L<Xeno::Fetch>, L<Xeno::Receipt>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

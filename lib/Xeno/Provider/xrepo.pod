@@ -1,0 +1,89 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Provider::xrepo - External xmake/xrepo provider delegation and Receipt adapter
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::ABI;
+    use Xeno::Provider::xrepo;
+
+    my $xrepo   = Xeno::Provider::xrepo->new;
+    my $receipt = $xrepo->install_and_fetch( 'libsdl3@^3.4[+wayland]', Xeno::ABI->host_abi );
+
+    say $receipt->cflags_string;
+
+=head1 DESCRIPTION
+
+C<Xeno::Provider::xrepo> delegates C<xrepo::*> package requests directly to the C<xrepo> CLI (or triggers an optional
+bootstrap hook to install C<xmake>/C<xrepo> into Xeno's store when missing), then parses C<xrepo fetch --json> into a
+standard L<Xeno::Receipt>.
+
+=head1 CONSTRUCTOR AND ATTRIBUTES
+
+=head2 C<new( ... )>
+
+    my $xrepo = Xeno::Provider::xrepo->new(
+        xrepo_bin      => '/usr/local/bin/xrepo', # auto-detected on PATH
+        auto_bootstrap => false,
+        bootstrap_cb   => sub { ... },
+        cmd_runner     => $mock_run,
+        capture_run    => $mock_capture
+    );
+
+Constructs a new C<Xeno::Provider::xrepo> adapter.
+
+=head2 C<xrepo_bin( )>
+
+Returns the discovered C<xrepo> binary path, or C<undef>.
+
+=head1 METHODS
+
+=head2 C<ensure_xrepo( [...] )>
+
+    my $bin = $xrepo->ensure_xrepo( bootstrap => true );
+
+Returns the path to C<xrepo>, invoking C<bootstrap_cb> if missing and bootstrapping is enabled, or dying with
+instructions if unavailable.
+
+=head2 C<format_pkg_arg( $spec )>
+
+    my $str = $xrepo->format_pkg_arg('libsdl3@^3.4'); # 'libsdl3 ^3.4'
+
+Formats a L<Xeno::Spec> into the C<xrepo> CLI package expression string.
+
+=head2 C<build_cli_args( $spec, $abi )>
+
+    my @args = $xrepo->build_cli_args( 'libsdl3@^3.4[+wayland]', $abi );
+
+Builds the C<-p>, C<-a>, C<-m>, C<-k>, and C<--configs=...> flags for C<xrepo install> / C<xrepo fetch>.
+
+=head2 C<parse_fetch_json( $json_str, $spec, $abi )>
+
+    my $receipt = $xrepo->parse_fetch_json( $json, $spec, $abi );
+
+Converts JSON output from C<xrepo fetch --json> into a L<Xeno::Receipt>.
+
+=head2 C<install_and_fetch( $spec, $abi )>
+
+    my $receipt = $xrepo->install_and_fetch( 'zlib@^1.3', $abi );
+
+Executes C<xrepo install -y ...> followed by C<xrepo fetch --json ...> and returns the resulting L<Xeno::Receipt>.
+
+=head1 SEE ALSO
+
+L<Xeno::ABI>, L<Xeno::Spec>, L<Xeno::Receipt>, L<Xeno::Util>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

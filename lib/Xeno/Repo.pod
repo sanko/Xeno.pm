@@ -1,0 +1,151 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Repo - Multi-repository recipe registry, lookup, and sync
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::Repo;
+
+    my $repo = Xeno::Repo->new;
+
+    $repo->add_repo( name => 'default', url => 'https://github.com/sanko/xeno-recipes.git' );
+    $repo->update;
+
+    my $file   = $repo->find_recipe_file('zlib');
+    my $recipe = $repo->load('zlib');
+
+    for my $hit ( $repo->search_details('^lib') ) {
+        say $hit->{name}, ' ', $hit->{version}, ' ', $hit->{description};
+    }
+
+=head1 DESCRIPTION
+
+C<Xeno::Repo> owns the recipe repository layer used by L<Xeno::Resolver>. It discovers recipes from local
+override directories, a set of configured Git repositories cached under C<$XENO_CACHE/repos>, and an optional raw
+HTTPS fallback for hosts without C<git>.
+
+Repository definitions are persisted as C<repos.json> in the cache directory, so CLI commands such as
+C<xeno repo add> and C<xeno repo sync> share state across invocations. Every lookup accepts both the sharded
+layout (C<recipes/E<lt>shardE<gt>/E<lt>pkgE<gt>.pl>) and the flat layout (C<recipes/E<lt>pkgE<gt>.pl>).
+
+=head1 CONSTRUCTOR AND ATTRIBUTES
+
+=head2 C<new( ... )>
+
+    my $repo = Xeno::Repo->new(
+        cache_dir         => '/custom/cache',   # defaults to XENO_CACHE or platform cache dir
+        local_dirs        => ['/path/to/recipes'],
+        repos             => [ { name => 'default', url => '...' } ],
+        use_default_paths => true,
+        auto_sync         => false,
+        offline           => false,
+        allow_raw_fallback => false,
+        http_client       => $http,
+        git_bin           => '/usr/bin/git'
+    );
+
+Constructs a repository registry. When C<use_default_paths> is true, C<$ENV{XENO_RECIPES}>, C<./recipes>, and the
+default upstream repository are consulted as appropriate.
+
+=head2 C<offline( )>
+
+Returns true when network access is disabled for this instance.
+
+=head1 REPOSITORY MANAGEMENT
+
+=head2 C<repos_config_path( )>
+
+Returns the path to the persisted C<repos.json> registry.
+
+=head2 C<repo_dir( $name )>, C<raw_cache_dir( $name )>
+
+Return the Git checkout directory and raw-download cache directory for a named repository.
+
+=head2 C<list_repos( )>
+
+Returns the configured repository entries.
+
+=head2 C<add_repo( %spec )>
+
+Adds or replaces a repository. Recognized keys include C<name>, C<url> (Git URL), C<raw_url> (raw recipe root),
+and C<branch>.
+
+=head2 C<remove_repo( $name )>
+
+Removes a repository from the registry. Returns true when an entry was removed.
+
+=head2 C<save_repos( )>, C<load_repos( )>
+
+Serialize and restore the repository registry to and from C<repos_config_path>.
+
+=head2 C<sync_repo( $repo, %opts )>, C<update( %opts )>
+
+Clone or fast-forward configured repositories. C<update> syncs every configured repository and returns a summary.
+Both honor C<offline> and skip repositories that cannot be reached instead of aborting unrelated work.
+
+=head1 RECIPE LOOKUP
+
+=head2 C<shard_for( $pkg )>
+
+Returns the lowercase shard directory for a package name (digit, letter, or C<_> for punctuation prefixes).
+
+=head2 C<local_dirs( )>
+
+Returns the effective local override directories.
+
+=head2 C<find_recipe_file( $pkg, %opts )>
+
+Returns the first recipe file for C<$pkg>, checking local overrides, cached Git repositories, then the raw HTTPS
+fallback. Returns C<undef> when nothing is found.
+
+=head2 C<load( $pkg, %opts )>, C<load_from_dirs( $pkg, @dirs )>
+
+Locate and evaluate a recipe, returning a L<Xeno::Recipe> object or C<undef>.
+
+=head2 C<list_names( %opts )>
+
+Returns the sorted unique package names discoverable across all sources.
+
+=head2 C<search( $pattern, %opts )>
+
+Returns matching package names. C<$pattern> is matched against the name and, when available, description and
+version text.
+
+=head2 C<search_details( $pattern, %opts )>
+
+Returns hashrefs with C<name>, C<version>, C<description>, C<path>, and C<source> keys for matching recipes.
+
+=head1 ENVIRONMENT
+
+=over 4
+
+=item C<XENO_CACHE> - cache root for Git checkouts, raw downloads, and C<repos.json>
+
+=item C<XENO_RECIPES> - additional local recipe directory (highest priority)
+
+=item C<XENO_REPO_URL>, C<XENO_REPO_BRANCH>, C<XENO_REV> - override the default upstream repository
+
+=item C<XENO_RAW_URL> - override the raw HTTPS recipe root
+
+=item C<XENO_OFFLINE> - disable all network access
+
+=back
+
+=head1 SEE ALSO
+
+L<Xeno::Recipe>, L<Xeno::Resolver>, L<Xeno::CLI>, L<Xeno::Util>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

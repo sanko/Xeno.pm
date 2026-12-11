@@ -1,0 +1,193 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Build::Context - Runtime execution context passed to recipe build and test hooks
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::Build::Context;
+
+    # Passed automatically into recipe `build sub ($ctx) { ... }` and `test sub ($ctx) { ... }`
+    $ctx->run( 'cmake', '-S', $ctx->src_dir, '-B', $ctx->build_dir, "-DCMAKE_INSTALL_PREFIX=" . $ctx->stage_dir );
+    $ctx->run( 'cmake', '--build', $ctx->build_dir, '--parallel', $ctx->jobs );
+    $ctx->run( 'cmake', '--install', $ctx->build_dir );
+
+=head1 DESCRIPTION
+
+C<Xeno::Build::Context> exposes target ABI queries, dependency receipts, merged sandboxed environment variables,
+directory paths (C<src_dir>, C<build_dir>, C<stage_dir>), and safe working-directory command execution to build drivers
+and custom recipe C<build> / C<test> hooks.
+
+=head1 CONSTRUCTOR AND ATTRIBUTES
+
+=head2 C<new( ... )>
+
+    my $ctx = Xeno::Build::Context->new(
+        abi        => $target_abi,
+        host_abi   => $host_abi,
+        name       => 'zlib',
+        version    => '1.3.1',
+        kind       => 'library',
+        src_dir    => $work->{src},
+        build_dir  => $work->{bld},
+        stage_dir  => $work->{stage},
+        options    => \%resolved_opts,
+        deps       => \@dep_receipts,
+        tools      => \@tool_receipts,
+        env        => \%merged_env,
+        jobs       => 4,
+        cmd_runner => $optional_mock_sub
+    );
+
+Constructs a new build/test execution context.
+
+=head2 C<abi( )>
+
+Returns the target L<Xeno::ABI>.
+
+=head2 C<host_abi( )>
+
+Returns the host L<Xeno::ABI>.
+
+=head2 C<name( )>
+
+Returns the package name being built or tested.
+
+=head2 C<version( )>
+
+Returns the resolved concrete package version string.
+
+=head2 C<kind( )>
+
+Returns the package kind (e.g. C<'library'>, C<'binary'>, C<'header_only'>).
+
+=head2 C<src_dir( )>
+
+Returns the extracted source directory path.
+
+=head2 C<build_dir( )>
+
+Returns the out-of-tree build directory path.
+
+=head2 C<stage_dir( )>
+
+Returns the isolated staging installation prefix path.
+
+=head2 C<prefix( )>
+
+Returns the active prefix (C<stage_dir> during build/staging, or the promoted store slot during post-promotion
+queries).
+
+=head2 C<jobs( )>
+
+Returns the configured parallel build job count.
+
+=head2 C<receipt( )>
+
+During C<test> hooks, returns the staged draft L<Xeno::Receipt>; returns C<undef> prior to staging completion.
+
+=head1 TARGET PREDICATE METHODS
+
+=head2 C<plat( )> / C<arch( )>
+
+Return C<< $ctx->abi->os >> and C<< $ctx->abi->arch >> respectively.
+
+=head2 C<is_plat( @plats )>
+
+Delegates to L<Xeno::ABI/is_plat( @plats )>.
+
+=head2 C<is_arch( @archs )>
+
+Delegates to L<Xeno::ABI/is_arch( @archs )>.
+
+=head2 C<is_cross( )>
+
+Returns true if C<abi> is cross-compiled relative to C<host_abi>.
+
+=head2 C<is_windows( )> / C<is_apple( )> / C<is_bsd( )> / C<is_posix( )> / C<is_mingw( )> / C<is_sunos( )> / C<is_shared( )> / C<is_static( )> / C<is_termux( )>
+
+Target ABI predicates delegating to L<Xeno::ABI>.
+
+=head2 C<is_debug( )>
+
+Returns true if C<mode>/C<build_type> is C<'debug'> or C<debug> is true.
+
+=head1 OPTIONS, DEPENDENCIES, AND ENVIRONMENT
+
+=head2 C<options( )>
+
+Returns a shallow copy hashref of resolved package options.
+
+=head2 C<option( $key )>
+
+Returns the value of option C<$key>, or C<undef>.
+
+=head2 C<env( )>
+
+Returns a shallow copy hashref of the merged sandboxed build environment.
+
+=head2 C<deps( )>
+
+Returns the list of target-ABI dependency L<Xeno::Receipt> objects.
+
+=head2 C<tools( )>
+
+Returns the list of host-ABI build-tool L<Xeno::Receipt> objects.
+
+=head2 C<dep( $pkg_name )>
+
+Looks up and returns the dependency L<Xeno::Receipt> named C<$pkg_name>, or C<undef>.
+
+=head2 C<dep_closure( )>
+
+Combines all target dependency receipts via L<Xeno::Receipt/combine( @deps )>, returning C<undef> if there are no
+dependencies.
+
+=head1 METADATA ACCUMULATORS
+
+=head2 C<cflags( )> / C<defines( )> / C<ldflags( )> / C<frameworks( )> / C<libs( )> / C<include_dirs( )> / C<lib_dirs( )> / C<bin_dirs( )> / C<shared_libs( )> / C<static_libs( )>
+
+Return lists of custom flags, paths, or library artifacts accumulated by build hooks.
+
+=head2 C<add_cflags( @v )> / C<add_defines( @v )> / C<add_ldflags( @v )> / C<add_frameworks( @v )> / C<add_libs( @v )> / C<add_include_dirs( @v )> / C<add_lib_dirs( @v )> / C<add_bin_dirs( @v )> / C<add_shared_libs( @v )> / C<add_static_libs( @v )>
+
+Append custom metadata onto the build context before receipt generation.
+
+=head1 EXECUTION METHODS
+
+=head2 C<run_in( $dir, @cmd )>
+
+    $ctx->run_in( $ctx->src_dir, './configure', '--prefix=' . $ctx->stage_dir );
+
+Executes C<@cmd> inside C<$dir> with C<< $ctx->env >> applied to C<%ENV>, restoring the original working directory even
+on failure. Dies on non-zero exit status. Delegates to C<cmd_runner> when supplied.
+
+=head2 C<run( @cmd )>
+
+    $ctx->run( 'ninja', '-j', $ctx->jobs );
+
+Executes C<@cmd> inside C<build_dir> via L<run_in|/"run_in( $dir, @cmd )">.
+
+=head2 C<run_src( @cmd )>
+
+    $ctx->run_src( './bootstrap.sh' );
+
+Executes C<@cmd> inside C<src_dir> via L<run_in|/"run_in( $dir, @cmd )">.
+
+=head1 SEE ALSO
+
+L<Xeno::Build>, L<Xeno::Receipt>, L<Xeno::ABI>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

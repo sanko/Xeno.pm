@@ -8,7 +8,7 @@ Before I repeat bad ideas from my first attempt, let me set out with a plan.
 
 **Xeno** is a cross-ecosystem package resolver, sandboxed build system, and artifact metadata engine written in modern Perl (`v5.40+`). It serves four primary consumers from a single unified resolution model:
 
-1. **CLI:** `xeno install cmake`, `xeno info --cflags libsdl3`, `xeno info --json ninja`, `xeno install xrepo::libsdl3`, `xeno exec ninja -- --version`, `xeno env libsdl3`
+1. **CLI:** `xeno install cmake`, `xeno info --cflags libsdl3`, `xeno info --depgraph libsdl3`, `xeno info --json ninja`, `xeno install xrepo::libsdl3`, `xeno search zlib`, `xeno list`, `xeno repo add`, `xeno export/import`, `xeno exec ninja -- --version`, `xeno env libsdl3`
 2. **FFI** (`Affix`, `FFI::Platypus`, etc.): Direct resolution of shared library paths (`.so`, `.dylib`, `.dll`) and runtime library dependencies (`Xeno->activate_env($receipt)`).
 3. **XS** (`ExtUtils::MakeMaker`, `Module::Build`): Compiler flags, include paths, link flags (including `rpath`), static/shared archives, and build tools matching Perl's compiled ABI (`Xeno->xs_args(...)`).
 4. **One-liners & scripts:** `perl -MXeno -e 'install "ninja"'`
@@ -104,6 +104,17 @@ Xeno separates **what an artifact is** (_kind_) from **where it comes from** (_p
 **Planned / Extensible:**
 
 - `cargo::` (as a provider alongside the `cargo` build driver), `nuget`, `pip`/`uv`, `go`, `npm`/`bun`, `winget`, `pkg` (FreeBSD), `nix`
+
+**Provider adapters:**
+
+- `Xeno::Provider` is the shared adapter contract: every provider receives a store, fetcher, HTTP client, and
+  process runner, and returns a standard `Xeno::Receipt` after promoting artifacts into the sandbox store.
+- `Xeno::Provider::Github` is a pure-Perl implementation of `github::`: it scores release assets against the target
+  ABI, verifies downloads, and supports both archives and bare executables.
+- `Xeno::Provider::xrepo` delegates to the `xrepo` CLI and adapts `xrepo fetch --json` output into a Receipt.
+- The built-in starter recipe set ships in `recipes/<shard>/` (`cmake`, `curl`, `fmt`, `libpng`, `libsdl3`, `ninja`,
+  `openssl`, `sqlite3`, `zlib`) and exercises per-source drivers, GitHub release URLs, `subdir` relocation, and
+  conditional build tools.
 
 `Xeno->providers` / `xeno providers` filters providers by the active target/host OS by default (pass `--all` / `all => true` to inspect all registered providers).
 
@@ -305,10 +316,11 @@ Xeno stays **imperative-first** (`xeno install <spec>`, `Xeno->xs_args(...)`) wi
 Recipes live in a dedicated GitHub repository decoupled from the CPAN release cycle:
 
 - **Sharded layout:** `recipes/<shard>/<pkg>.pl` (e.g., `recipes/7/7zip.pl`, `recipes/l/libsdl3.pl`), where `<shard>` is lowercase `[a-z0-9]` (or `_` for non-alphanumeric prefixes, with optional `lib` shard if needed). Path traversal (`..`, `/`, `\`) is rejected.
-- **Lookup & sync order:**
+- **Registry & sync order:** `Xeno::Repo` keeps a versioned `repos.json` registry under the cache root, supports multiple named repositories (Git URL or raw HTTPS root), and resolves recipes in this order:
   1. Local overrides first: `$ENV{XENO_RECIPES}`, `./recipes` (supports both sharded and flat `<pkg>.pl` for rapid recipe authoring).
-  2. Local shallow Git cache: `$XDG_CACHE_HOME/xeno/repos/default` (`git clone --depth=1` on first use; updated via `xeno update` using `git pull --ff-only`).
-  3. Optional fallback: Raw HTTPS fetch via core `HTTP::Tiny` (`verify_SSL => 1`) when `git` is unavailable.
+  2. Local shallow Git checkouts for every configured repository (`git clone --depth=1` on first use; fast-forwarded via `xeno update` / `xeno repo sync`).
+  3. Optional fallback: Raw HTTPS fetch via core `HTTP::Tiny` (`verify_SSL => 1`) when `git` is unavailable, cached per repository.
+- **CLI surface:** `xeno search`, `xeno repo list|add|remove|sync`, `xeno update`, and the `add-repo` / `list-repo` / `rm-repo` / `update-repo` aliases operate on the same registry used by resolution.
 - **Security note:** Because recipes are executable Perl, top-level recipe code must remain purely declarative (all side effects inside build/test hooks), all remote transfers require verified HTTPS, and users may pin commits or inspect diffs via `git`.
 
 ### Sandboxed Artifact Store, Concurrency & Garbage Collection
@@ -349,6 +361,12 @@ store/
   - Top-level user installs are registered in `.roots/` (transient `requires` and `requires_tool` builds remain unpinned).
   - `xeno remove <spec>` unpins the matching entry from `.roots/` (and accepts `--gc` to sweep newly orphaned slots immediately) without breaking other pinned roots.
   - `xeno gc` performs reachability mark-and-sweep from `.roots/` (plus optional `--keep-latest` or `--lock xeno.lock` roots), removing unreachable slots and stale `.work/` dirs, with `--dry-run` byte accounting.
+- **Inspection and transport (`Xeno::Store` + `Xeno::CLI`):**
+  - `xeno list [--json]` enumerates installed slots; `xeno scan [--json]` verifies that declared include/lib/bin paths still exist.
+  - `xeno info --depgraph [--format plain|dot|json]` renders the resolved requirement graph (including tool edges).
+  - `xeno download <spec>` caches a recipe's declared source archive or Git checkout without building.
+  - `xeno export <spec> --out <path>` writes a portable slot bundle; `xeno import <bundle>` restores it under a new digest.
+  - `xeno clean [--cache|--work|--repos]` removes downloads, raw caches, and stale work directories; `xeno test <spec>` forces a rebuild and runs the recipe `test` hook.
 
 ---
 

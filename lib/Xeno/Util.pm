@@ -5,11 +5,14 @@ package Xeno::Util v0.0.1 {
     use Encode         qw[encode FB_CROAK];
     use Exporter       qw[import];
     use File::Basename qw[dirname];
-    use File::Path     qw[make_path];
+    use File::Path     qw[make_path remove_tree];
+    use File::Copy     qw[copy];
+    use File::Find     qw[find];
     use JSON::PP       ();
     our %EXPORT_TAGS = (
-        flags    => [qw[is_windows_os quote_flag]],
-        file     => [qw[ensure_dir ensure_parent_dir read_bytes write_bytes read_text write_text]],
+        environment => [qw[is_windows_os detect_jobs find_in_env_path quote_flag]],
+        file        =>
+            [qw[find_bin copy copy_tree ensure_dir ensure_parent_dir find merge_move_tree remove_tree read_bytes write_bytes read_text write_text]],
         json     => [qw[json_codec encode_json decode_json read_json write_json]],
         list     => [qw[dedup_first dedup_last]],
         equality => [qw[values_equal]]
@@ -23,16 +26,64 @@ package Xeno::Util v0.0.1 {
     #
     my $TMP_SEQ = 0;
 
-    sub is_windows_os ( $os = $^O ) {
-        return false unless defined $os;
-        return lc($os) =~ /\A(?:mswin32|windows|win32|win64)\z/;
-    }
-
     sub values_equal ( $a, $b ) {
         return true                 if !defined($a) && !defined($b);
         return false                if !defined($a)         || !defined($b);
         return ( !!$a ) == ( !!$b ) if builtin::is_bool($a) || builtin::is_bool($b);
         return "$a" eq "$b";
+    }
+
+    sub is_windows_os ( $os = $^O ) {
+        return false unless defined $os;
+        return lc($os) =~ /\A(?:mswin32|windows|win32|win64)\z/;
+    }
+
+    sub detect_jobs () {
+        return int( $ENV{XENO_JOBS} ) if defined $ENV{XENO_JOBS} && $ENV{XENO_JOBS} =~ /\A\d+\z/ && $ENV{XENO_JOBS} >= 1;
+        return int( $ENV{NUMBER_OF_PROCESSORS} ) if defined $ENV{NUMBER_OF_PROCESSORS} && $ENV{NUMBER_OF_PROCESSORS} =~ /\A\d+\z/;
+        if ( !Xeno::Util::is_windows_os($^O) ) {
+            my $n = qx(nproc 2>/dev/null) || qx(sysctl -n hw.ncpu 2>/dev/null) || '';
+            return int($1) if $n =~ /(\d+)/ && $1 >= 1;
+        }
+        return 4;
+    }
+
+    sub find_in_env_path ( $bin, $env_hash = \%ENV, $abi_or_os = $^O ) {
+        my $is_win = ( ref($abi_or_os) && builtin::blessed($abi_or_os) && $abi_or_os->can('is_windows') ) ? $abi_or_os->is_windows :
+            is_windows_os($abi_or_os);
+        my $sep  = $is_win ? ';' : ':';
+        my @exts = ('');
+        if ( $is_win && $bin !~ /\.[A-Za-z0-9]+\z/ ) {
+            my $pe = ( ref($env_hash) eq 'HASH' ? $env_hash->{PATHEXT} : undef ) // $ENV{PATHEXT} // '.COM;.EXE;.BAT;.CMD';
+            @exts = ( '', map { lc($_) } split /;/, $pe );
+        }
+        my $path_str = ref($env_hash) eq 'HASH' ? ( $env_hash->{PATH} // '' ) : '';
+        for my $dir ( split /\Q$sep\E/, $path_str ) {
+            next unless defined $dir && $dir ne '';
+            for my $ext (@exts) {
+                my $p = File::Spec->catfile( $dir, "$bin$ext" );
+                return $p if -f $p && !-d $p && ( -x $p || ( $is_win && $ext ne '' ) );
+            }
+        }
+        return undef;
+    }
+
+    sub find_bin ( $bin, $target_os = $^O ) {
+        my $is_win = is_windows_os($target_os);
+        my $sep    = $is_win ? ';' : ':';
+        my @exts   = ('');
+        if ( $is_win && $bin !~ /\.[A-Za-z0-9]+\z/ ) {
+            my $pathext = $ENV{PATHEXT} // '.COM;.EXE;.BAT;.CMD';
+            @exts = ( '', split /;/, $pathext );
+        }
+        for my $dir ( split /\Q$sep\E/, ( $ENV{PATH} // '' ) ) {
+            next unless defined $dir && $dir ne '';
+            for my $ext (@exts) {
+                my $p = File::Spec->catfile( $dir, "$bin$ext" );
+                return $p if -f $p && !-d $p && ( -x $p || ( $is_win && $ext ne '' ) );
+            }
+        }
+        return undef;
     }
 
     sub dedup_first (@items) {
@@ -50,6 +101,53 @@ package Xeno::Util v0.0.1 {
         return $flag unless $flag =~ /[\s"]/;
         my $escaped = $flag =~ s/"/\\"/gr;
         return qq{"$escaped"};
+    }
+
+    sub copy_tree ( $src, $dst ) {
+        return unless defined $src && -d $src;
+        ensure_dir($dst);
+        opendir( my $dh, $src ) or die "Cannot opendir '$src': $!\n";
+        my @entries = grep { $_ ne '.' && $_ ne '..' } readdir($dh);
+        closedir($dh);
+        for my $e (@entries) {
+            my $sp = File::Spec->catfile( $src, $e );
+            my $dp = File::Spec->catfile( $dst, $e );
+            if ( -l $sp && !is_windows_os($^O) ) {
+                my $target = readlink($sp);
+                unlink $dp if -l $dp || -e $dp;
+                symlink $target, $dp or die "Cannot symlink '$dp': $!\n";
+            }
+            elsif ( -d $sp ) {
+                __SUB__->( $sp, $dp );
+            }
+            elsif ( -f $sp ) {
+                copy( $sp, $dp ) or die "Cannot copy '$sp' to '$dp': $!\n";
+                my $mode = ( stat($sp) )[2];
+                chmod( $mode & 0777, $dp ) if defined $mode && !is_windows_os($^O);
+            }
+        }
+    }
+
+    sub merge_move_tree ( $src, $dst ) {
+        return unless -d $src;
+        ensure_dir($dst);
+        opendir( my $dh, $src ) or return;
+        my @entries = grep { $_ ne '.' && $_ ne '..' } readdir($dh);
+        closedir($dh);
+        for my $e (@entries) {
+            my $sp = File::Spec->catfile( $src, $e );
+            my $dp = File::Spec->catfile( $dst, $e );
+            if ( -d $sp && -d $dp ) {
+                __SUB__->( $sp, $dp );
+                rmdir $sp;
+            }
+            else {
+                rename $sp, $dp or do {
+                    copy_tree( $sp, $dp ) if -d $sp;
+                    copy( $sp, $dp )      if -f $sp;
+                };
+            }
+        }
     }
 
     sub ensure_dir ($dir) {
