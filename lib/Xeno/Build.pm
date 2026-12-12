@@ -14,6 +14,8 @@ class Xeno::Build {
     use Xeno::Patch;
     use Xeno::Receipt;
     use Xeno::Store;
+    use Xeno::Tool::Cmake;
+    use Xeno::Tool::Make;
     use Xeno::Util qw[:file detect_jobs find_in_env_path];
     #
     field $store              : param : reader = undef;
@@ -270,57 +272,14 @@ BAT
             return true;
         }
         if ( $d eq 'cmake' ) {
-            my $build_type = $opts{build_type} // ( $ctx->is_debug ? 'Debug' : 'Release' );
-            my @extra_args = ( $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
-            my @cfg        = ( 'cmake', '-S', $src_root, '-B', $ctx->build_dir );
-            push @cfg, "-DCMAKE_BUILD_TYPE=$build_type"            unless grep {/\A-DCMAKE_BUILD_TYPE=/} @extra_args;
-            push @cfg, '-DCMAKE_INSTALL_PREFIX=' . $ctx->stage_dir unless grep {/\A-DCMAKE_INSTALL_PREFIX=/} @extra_args;
-            push @cfg, '-DCMAKE_INSTALL_LIBDIR=lib'                unless grep {/\A-DCMAKE_INSTALL_LIBDIR=/} @extra_args;
-            push @cfg, '-DBUILD_SHARED_LIBS=' . ( $ctx->is_shared ? 'ON' : 'OFF' ) unless grep {/\A-DBUILD_SHARED_LIBS=/} @extra_args;
-            if ( my $prefix_path = $ctx->env->{CMAKE_PREFIX_PATH} ) {
-                push @cfg, "-DCMAKE_PREFIX_PATH=$prefix_path" unless grep {/\A-DCMAKE_PREFIX_PATH=/} @extra_args;
-            }
-            my $gen = $opts{generator} // $src_meta->{cmake_generator} // $ctx->option('cmake_generator')
-                // ( $ctx->policy('package.cmake_generator.ninja') ? 'Ninja' : undef );
-            if ( !defined $gen && !$ctx->is_cross ) {
-                if ( find_in_env_path( 'ninja', $ctx->env, $ctx->host_abi ) ) {
-                    $gen = 'Ninja';
-                }
-                elsif ( $abi->is_windows && $abi->is_mingw ) {
-                    $gen = 'MinGW Makefiles';
-                }
-            }
-            if ( defined $gen ) {
-                push @cfg, '-G', $gen;
-                if ( $gen eq 'MinGW Makefiles' ) {
-                    push @cfg, '-DCMAKE_SH=CMAKE_SH-NOTFOUND';
-                    if ( !find_in_env_path( 'mingw32-make', $ctx->env, $ctx->host_abi ) ) {
-                        my $gm = find_in_env_path( 'gmake', $ctx->env, $ctx->host_abi ) // find_in_env_path( 'make', $ctx->env, $ctx->host_abi );
-                        push @cfg, "-DCMAKE_MAKE_PROGRAM=$gm" if defined $gm;
-                    }
-                }
-            }
-            elsif ( $abi->is_windows && !$abi->is_mingw ) {
-                push @cfg, '-A', $abi->cmake_arch;
-            }
-            if ( $ctx->is_cross ) {
-                push @cfg, '-DCMAKE_SYSTEM_NAME=' . $abi->cmake_system_name unless grep {/\A-DCMAKE_SYSTEM_NAME=/} @extra_args;
-                push @cfg, '-DCMAKE_SYSTEM_PROCESSOR=' . $abi->cmake_arch
-                    unless ( $abi->is_windows && !$abi->is_mingw ) || grep {/\A-DCMAKE_SYSTEM_PROCESSOR=/} @extra_args;
-                push @cfg, '-DCMAKE_SYSROOT=' . $abi->sysroot                         if defined $abi->sysroot;
-                push @cfg, '-DCMAKE_TOOLCHAIN_FILE=' . $ctx->option('toolchain_file') if defined $ctx->option('toolchain_file');
-            }
-            my @cflags   = ( $ctx->cflags,   norm_opt_list( $opts{cflags} ),   norm_opt_list( $opts{cxflags} ) );
-            my @cxxflags = ( $ctx->cxxflags, norm_opt_list( $opts{cxxflags} ), norm_opt_list( $opts{cxflags} ) );
-            my @ldflags  = ( $ctx->ldflags,  norm_opt_list( $opts{ldflags} ) );
-            push @cfg, '-DCMAKE_C_FLAGS=' . join( ' ', @cflags )              if @cflags;
-            push @cfg, '-DCMAKE_CXX_FLAGS=' . join( ' ', @cxxflags )          if @cxxflags;
-            push @cfg, '-DCMAKE_SHARED_LINKER_FLAGS=' . join( ' ', @ldflags ) if @ldflags;
-            push @cfg, '-DCMAKE_EXE_LINKER_FLAGS=' . join( ' ', @ldflags )    if @ldflags;
-            push @cfg, @extra_args;
-            $ctx->run(@cfg);
-            $ctx->run( 'cmake', '--build', $ctx->build_dir, '--config', $build_type, '--parallel', $ctx->jobs );
-            $ctx->run( 'cmake', '--install', $ctx->build_dir, '--config', $build_type );
+            return Xeno::Tool::Cmake->new->run_all( $ctx, $driver_args, %opts );
+        }
+        if ( $d eq 'make' ) {
+            $ctx = ctx_with_env_flags( $ctx, %opts );
+            my @extra = ( $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
+            my $mk    = Xeno::Tool::Make->new;
+            $mk->build( $ctx, \@extra, %opts );
+            $mk->install( $ctx, \@extra, %opts ) unless $src_meta->{no_install};
             return true;
         }
         if ( $d eq 'meson' ) {
@@ -346,8 +305,8 @@ BAT
             }
             push @cfg, $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} );
             $ctx->run(@cfg);
-            $ctx->run( 'meson', 'compile', '-C', $ctx->build_dir, '-j', $ctx->jobs );
-            $ctx->run( 'meson', 'install', '-C', $ctx->build_dir );
+            $ctx->run( $ctx->tool_bin('meson') // 'meson', 'compile', '-C', $ctx->build_dir, '-j', $ctx->jobs );
+            $ctx->run( $ctx->tool_bin('meson') // 'meson', 'install', '-C', $ctx->build_dir );
             return true;
         }
         if ( $d eq 'autotools' ) {
@@ -373,24 +332,10 @@ BAT
             $ctx->run_in( $run_dir, $make, 'install' );
             return true;
         }
-        if ( $d eq 'make' ) {
-            $ctx = ctx_with_env_flags( $ctx, %opts );
-            my @extra = ( $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
-            my $make  = ( $ctx->is_windows && $ctx->is_msvc ) ? ( $ctx->find_tool('nmake') // 'nmake' ) :
-                ( $ctx->find_tool('make') // $ctx->find_tool('gmake') // ( $ctx->is_windows ? 'mingw32-make' : 'make' ) );
-            my @bld_cmd = ($make);
-            push @bld_cmd, '-j' . $ctx->jobs unless $make =~ /nmake/i;
-            push @bld_cmd, @extra;
-            $ctx->run_in( $src_root, @bld_cmd );
-            if ( !$src_meta->{no_install} ) {
-                $ctx->run_in( $src_root, $make, 'install', 'PREFIX=' . $ctx->stage_dir, @extra );
-            }
-            return true;
-        }
         if ( $d eq 'cargo' ) {
             my @extra = ( $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
             if ( $ctx->kind eq 'binary' ) {
-                my @cmd = ( 'cargo', 'install', '--path', $src_root, '--root', $ctx->stage_dir, '-j', $ctx->jobs );
+                my @cmd = ( $ctx->tool_bin('cargo') // 'cargo', 'install', '--path', $src_root, '--root', $ctx->stage_dir, '-j', $ctx->jobs );
                 push @cmd, '--locked' if -f File::Spec->catfile( $src_root, 'Cargo.lock' );
                 push @cmd, '--debug'  if $ctx->is_debug;
                 push @cmd, '--target', rust_triple_for($abi) if $ctx->is_cross;
@@ -398,13 +343,13 @@ BAT
                 $ctx->run(@cmd);
             }
             elsif ( $src_meta->{cargo_c} ) {
-                my @cmd = ( 'cargo', 'cinstall', '--prefix=' . $ctx->stage_dir );
+                my @cmd = ( $ctx->tool_bin('cargo') // 'cargo', 'cinstall', '--prefix=' . $ctx->stage_dir );
                 push @cmd, '--target', rust_triple_for($abi) if $ctx->is_cross;
                 push @cmd, @extra;
                 $ctx->run_in( $src_root, @cmd );
             }
             else {
-                my @cmd = ( 'cargo', 'build', '--release' );
+                my @cmd = ( $ctx->tool_bin('cargo') // 'cargo', 'build', '--release' );
                 push @cmd, '--target', rust_triple_for($abi) if $ctx->is_cross;
                 push @cmd, @extra;
                 $ctx->run_in( $src_root, @cmd );
@@ -427,7 +372,7 @@ BAT
         }
         if ( $d eq 'zig' ) {
             my $opt = $ctx->is_debug ? 'Debug' : 'ReleaseFast';
-            my @cmd = ( 'zig', 'build', '--prefix', $ctx->stage_dir, "-Doptimize=$opt" );
+            my @cmd = ( $ctx->tool_bin('zig') // 'zig', 'build', '--prefix', $ctx->stage_dir, "-Doptimize=$opt" );
             push @cmd, '-Dtarget=' . zig_target_for($abi) if $ctx->is_cross;
             push @cmd, $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} );
             $ctx->run_in( $src_root, @cmd );

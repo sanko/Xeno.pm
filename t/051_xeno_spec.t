@@ -167,5 +167,35 @@ subtest 'Validation and parse error handling' => sub {
     like dies { Xeno::Spec->parse('pkg[k=a b]') },   qr[Invalid unquoted],       'unquoted space in value dies';
     like dies { Xeno::Spec->parse('pkg[k=]') },      qr[Invalid unquoted],       'empty unquoted value dies';
 };
+subtest 'Basic, scoped, component, and bracketed specs' => sub {
+    my $s = Xeno::Spec->parse('xrepo::libsdl3/wayland,opengl@^3.2[+wayland,-x11,cxxstd=20,msg="a, b"]');
+    is( $s->provider,          'xrepo',              'provider' );
+    is( $s->name,              'libsdl3',            'name' );
+    is( [ $s->components ],    [qw[wayland opengl]], 'components' );
+    is( $s->version_string,    '^3.2',               'version' );
+    is( $s->option('wayland'), true,                 '+flag is true' );
+    is( $s->option('x11'),     false,                '-flag is false' );
+    is( $s->option('cxxstd'),  '20',                 'bare kv' );
+    is( $s->option('msg'),     'a, b',               'quoted kv with comma/space' );
+    my $scoped = Xeno::Spec->parse('@myorg/my-lib@1.2.3');
+    is( $scoped->name,           '@myorg/my-lib', 'scoped package preserves slash' );
+    is( [ $scoped->components ], [],              'scoped package does not split components' );
+    my $gh = Xeno::Spec->parse('github::Kitware/CMake@^4.0');
+    is( $gh->name,           'Kitware/CMake', 'github:: owner/repo kept intact' );
+    is( [ $gh->components ], [],              'github:: does not split components' );
+    my $plus = Xeno::Spec->parse('gtk+@^3.24[+x11]');
+    is( $plus->name, 'gtk+', 'trailing + in package name preserved' );
+};
+subtest 'Overrides & round-trip' => sub {
+    my $s = Xeno::Spec->parse('zlib@>=1.2[+shared]');
+    my $o = $s->with_overrides( version => '<1.4', without => ['shared'], opts => { mode => 'debug' } );
+    is( $o->option('shared'), false,   'without overrides +shared' );
+    is( $o->option('mode'),   'debug', 'opts merged' );
+    ok( $o->matches_version('1.3.1') && !$o->matches_version('1.4.0'), 'intersected version range' );
+    my $rt = Xeno::Spec->parse( $o->to_string );
+    is( $rt->name,             'zlib',  'round-trip name' );
+    is( $rt->option('shared'), false,   'round-trip -shared' );
+    is( $rt->option('mode'),   'debug', 'round-trip mode' );
+};
 #
 done_testing;

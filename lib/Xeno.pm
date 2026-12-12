@@ -13,8 +13,10 @@ class Xeno v0.0.1 {
     use Xeno::Resolver        ();
     use Xeno::Spec            ();
     use Xeno::Store           ();
-    our @EXPORT_OK   = qw[install resolve receipt xs_args xs_args_from_meta env activate_env];
+    #
+    our @EXPORT_OK   = qw[install resolve receipt xs_args xs_args_from_meta mb_args mb_args_from_meta env activate_env];
     our %EXPORT_TAGS = ( dsl => \@EXPORT_OK );
+    #
     field $store       : param : reader = undef;
     field $target_abi  : param : reader = undef;
     field $host_abi    : param : reader = undef;
@@ -143,6 +145,7 @@ class Xeno v0.0.1 {
                 state %providers;
                 if ( !exists $providers{$p} ) {
                     my %prov_classes = (
+                        alien      => 'Xeno::Provider::Alien',
                         github     => 'Xeno::Provider::Github',
                         cargo      => 'Xeno::Provider::Cargo',
                         go         => 'Xeno::Provider::Go',
@@ -377,6 +380,34 @@ class Xeno v0.0.1 {
         }
         return () unless @lib_specs;
         return $self->xs_args( @lib_specs, %opts, abi => $xs_abi, dist_dirs => \@dist_dirs );
+    }
+
+    sub mb_args ( $first, @rest ) {
+        my ( $self, @args )      = _dispatch( $first, @rest );
+        my ( $raw_specs, $opts ) = $self->_split_specs_and_opts(@args);
+        my $xs_abi    = $opts->{abi} // $opts->{target_abi} // __PACKAGE__->perl_abi;
+        my $r         = scalar $self->resolve( @$raw_specs, %$opts, abi => $xs_abi );
+        my %proj_opts = map { exists $opts->{$_} ? ( $_ => $opts->{$_} ) : () } qw[msvc external static rpath os];
+        $proj_opts{msvc} //= ( $xs_abi->is_windows && !$xs_abi->is_mingw ) ? true : false;
+        return $r->mb_args(%proj_opts);
+    }
+
+    sub mb_args_from_meta ( $first, @rest ) {
+        my ( $self, $meta_path, %opts ) = _dispatch( $first, @rest );
+        $meta_path //= Xeno::Meta->find_meta('.') // die "No META.json or MYMETA.json found\n";
+        my $meta      = Xeno::Meta->from_file($meta_path) // die "No 'x_xeno' section found in '$meta_path'\n";
+        my $xs_abi    = $opts{abi} // $opts{target_abi} // __PACKAGE__->perl_abi;
+        my $specs     = $meta->resolve_specs( $xs_abi, host_abi => $self->host_abi );
+        my @dist_dirs = ( $meta->base_dir, ( $opts{dist_dirs} ? $opts{dist_dirs}->@* : () ) );
+        my @all_specs = ( $specs->{requires}->@*, $specs->{requires_tool}->@* );
+        return () unless @all_specs;
+        my @lib_specs = $specs->{requires}->@*;
+
+        if ( $specs->{requires_tool}->@* ) {
+            $self->resolve( $specs->{requires_tool}->@*, %opts, dist_dirs => \@dist_dirs );
+        }
+        return () unless @lib_specs;
+        return $self->mb_args( @lib_specs, %opts, abi => $xs_abi, dist_dirs => \@dist_dirs );
     }
 
     sub env ( $first, @rest ) {

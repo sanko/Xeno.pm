@@ -490,27 +490,32 @@ class Xeno::Resolver v0.0.1 {
         if ( defined $prov && $PROBE_PROVS{$prov} ) {
             my $probe   = $self->_make_probe($abi);
             my $receipt = $probe->probe( $merged_spec, kind => $kind, allow_unverified_options => true );
+            if ( !defined($receipt) && $prov eq 'alien' ) {
+                return $provider_resolver->( $merged_spec, $abi, $role ) if defined $provider_resolver;
+                my $ap = eval { $self->get_provider('alien') };
+                if ( defined($ap) && !$abi->is_cross($host_abi) && defined( $ap->cpanm_bin ) ) {
+                    return {
+                        key           => $req->{key},
+                        name          => $name,
+                        role          => $role,
+                        abi           => $abi,
+                        abi_key       => $abi->abi_key($kind),
+                        kind          => $kind,
+                        provider      => 'alien',
+                        action        => 'provider_install',
+                        spec          => $merged_spec,
+                        version       => defined($con) ? $con->raw : undef,
+                        options       => { $exp_opts->%* },
+                        requires      => [],
+                        requires_tool => [],
+                        recommends    => [],
+                        conflicts     => [],
+                        sources       => [],
+                        digest        => undef
+                    };
+                }
+            }
             die "Provider '${prov}::' could not locate compatible '$merged_spec' for ABI '$abi'\n" unless defined $receipt;
-            return {
-                key           => $req->{key},
-                name          => $name,
-                role          => $role,
-                abi           => $abi,
-                abi_key       => $receipt->abi_key,
-                kind          => $receipt->kind,
-                provider      => $receipt->provider,
-                action        => 'reuse_system',
-                receipt       => $receipt,
-                spec          => $merged_spec,
-                version       => $receipt->version,
-                options       => $receipt->options,
-                requires      => [],
-                requires_tool => [],
-                recommends    => [],
-                conflicts     => [],
-                sources       => [],
-                digest        => $receipt->digest
-            };
         }
         if ( defined $prov && $EXTERNAL_PROVS{$prov} ) {
             return $provider_resolver->( $merged_spec, $abi, $role ) if defined $provider_resolver;

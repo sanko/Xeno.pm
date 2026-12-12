@@ -1,5 +1,6 @@
 use v5.40;
 use experimental qw[class builtin];
+use lib '../../lib';
 #
 class Xeno::Recipe v0.0.1 {
     use Digest::SHA qw[sha256_hex];
@@ -499,6 +500,7 @@ class Xeno::Recipe v0.0.1 {
     }
     method options_spec ()        { +{ $options_spec->%* } }
     method available_versions ()  { $version_order->@* }
+    method declared_versions ()   { $version_order->@* }
     method declared_components () { $component_order->@* }
     method default_components ()  { $default_components->@* }
 

@@ -2,6 +2,7 @@ use v5.40;
 use Test2::V1 -ipP;
 use blib;
 use Xeno::Version;
+use Xeno::Version::Constraint;
 #
 subtest 'Xeno::Version::parse' => sub {
     my $v = Xeno::Version->parse('1.2.3');
@@ -214,6 +215,39 @@ subtest 'Xeno::Version::Constraint::select_best' => sub {
     isa_ok $best, 'Xeno::Version';
     is "$best",                             '3.4.20', 'selects highest valid release and skips prerelease/4.0.0';
     is $c->select_best( '1.0.0', '4.0.0' ), undef,    'returns undef when nothing matches';
+};
+subtest 'SemVer, non-SemVer & distro normalization' => sub {
+    my $v1 = Xeno::Version->parse('v1.2.3');
+    my $v2 = Xeno::Version->parse('1.2.4-beta.1');
+    my $v3 = Xeno::Version->parse('1.2.3+build99');
+    ok( $v1 == $v3,                                                           'build metadata ignored in comparison' );
+    ok( $v1 < $v2,                                                            '1.2.3 < 1.2.4-beta.1' );
+    ok( Xeno::Version->parse('1.2.4-beta.1') < Xeno::Version->parse('1.2.4'), 'prerelease < release' );
+    ok( Xeno::Version->parse('1.1.1k') < Xeno::Version->parse('1.1.1w'),      'OpenSSL letter suffixes compare properly' );
+    is( Xeno::Version->normalize_distro('1:1.3.1+dfsg-2ubuntu1'), '1.3.1',     'Debian/Ubuntu epoch+dfsg+rev stripped' );
+    is( Xeno::Version->normalize_distro('3.2.1-4.fc40'),          '3.2.1',     'Fedora fc40 RPM release stripped' );
+    is( Xeno::Version->normalize_distro('1.3.1-r0'),              '1.3.1',     'Alpine r0 stripped' );
+    is( Xeno::Version->normalize_distro('1.2.3-rc1'),             '1.2.3-rc1', 'Prerelease suffix preserved' );
+};
+subtest 'Constraint comparators, intersections & satisfiability' => sub {
+    my $caret = Xeno::Version::Constraint->parse('^0.2.3');
+    ok( $caret->satisfies('0.2.3') && $caret->satisfies('0.2.9') && !$caret->satisfies('0.3.0'), '0.x caret bounds' );
+    my $tilde = Xeno::Version::Constraint->parse('~1.4.2');
+    ok( $tilde->satisfies('1.4.9') && !$tilde->satisfies('1.5.0'), 'tilde patch bounds' );
+    my $wild = Xeno::Version::Constraint->parse('1.6.x');
+    ok( $wild->satisfies('1.6.44') && !$wild->satisfies('1.7.0'), 'wildcard range' );
+    my $or = Xeno::Version::Constraint->parse('>=1.0, <2.0 || ^3.0');
+    is( $or->select_best(qw[0.9 1.5 2.5 3.1.0 3.2.0-rc1])->raw, '3.1.0', 'select_best skips prerelease unless opted in' );
+    my $a   = Xeno::Version::Constraint->parse('>=1.2');
+    my $b   = Xeno::Version::Constraint->parse('^1.3');
+    my $ab  = $a->and($b);
+    my $aba = $ab->and($a);
+    ok( $ab->equals($aba),   'and() is idempotent under canonical_signature' );
+    ok( $ab->is_satisfiable, 'compatible intersection is satisfiable' );
+    my $empty = Xeno::Version::Constraint->parse('<1.3')->and('>=1.3');
+    ok( !$empty->is_satisfiable, 'contradictory intersection detected as unsatisfiable' );
+    my $ref = Xeno::Version::Constraint->parse('#main');
+    ok( $ref->is_ref && $ref->satisfies('main') && $ref->satisfies('#main'), 'git ref constraint' );
 };
 #
 done_testing;

@@ -558,7 +558,8 @@ class Xeno::Probe v0.0.1 {
         push @candidates, 'Alien::' . ucfirst($name) if $name !~ /::/ && $name =~ /\A[a-z]/;
         my $mod;
         for my $cand (@candidates) {
-            if ( eval { builtin::load_module($cand); 1 } && $cand->can('cflags') && $cand->can('libs') ) {
+            if ( ( $cand->can('cflags') && $cand->can('libs') ) ||
+                ( eval { builtin::load_module($cand); 1 } && $cand->can('cflags') && $cand->can('libs') ) ) {
                 $mod = $cand;
                 last;
             }

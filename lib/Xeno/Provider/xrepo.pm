@@ -162,6 +162,11 @@ class Xeno::Provider::xrepo v0.0.1 : isa(Xeno::Provider) {
         }
         return @hits;
     }
+    my sub as_list ($v) {
+        return () unless defined $v;
+        return $v->@* if ref($v) eq 'ARRAY';
+        return ($v);
+    }
 
     method parse_fetch_json ( $json_str, $spec, $abi ) {
         my $s     = $spec isa Xeno::Spec ? $spec : Xeno::Spec->parse($spec);
@@ -218,10 +223,5 @@ class Xeno::Provider::xrepo v0.0.1 : isa(Xeno::Provider) {
     method install ( $spec, %opts ) {
         my $abi = $opts{abi} // Xeno::ABI->host_abi;
         return $self->install_and_fetch( $spec, $abi );
-    }
-    my sub as_list ($v) {
-        return () unless defined $v;
-        return $v->@* if ref($v) eq 'ARRAY';
-        return ($v);
     }
 } 1;

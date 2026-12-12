@@ -2,9 +2,11 @@ use v5.40;
 use experimental qw[class builtin];
 class Xeno::Receipt v0.0.1 {
     use Config qw[%Config];
-    use Xeno::Util ();
+    use Xeno::Util;
+    #
     my %VALID_KINDS   = map { $_ => true } qw[library header_only binary toolchain meta];
     my %VALID_SOURCES = map { $_ => true } qw[sandbox system];
+    #
     field $schema_version : param : reader = 1;
     field $name              : param : reader;
     field $version           : param : reader = undef;
@@ -33,6 +35,7 @@ class Xeno::Receipt v0.0.1 {
     field $env               : param = {};
     field $components        : param = {};
     field $active_components : param = [];
+    #
     my sub copy_list ( $ref, $field_name ) {
         die "Receipt field '$field_name' must be an ARRAY ref\n" unless ref($ref) eq 'ARRAY';
         return [ map { ref($_) eq 'HASH' ? { $_->%* } : ref($_) eq 'ARRAY' ? [ $_->@* ] : $_ } $ref->@* ];
@@ -215,6 +218,20 @@ class Xeno::Receipt v0.0.1 {
     method xs_args (%opts) {
         my $libs_str = $self->libs_string(%opts);
         return ( INC => $self->cflags_string(%opts), LIBS => [ length($libs_str) ? ($libs_str) : () ] );
+    }
+
+    # Module::Build helper
+    method mb_args (%opts) {
+        my $msvc = $opts{msvc} // false;
+        my @defs = map {
+            if   ($msvc) { /\A[-\/]D(.+)\z/i ? "/D$1" : "/D$_" }
+            else         { /\A[-\/]D(.+)\z/i ? "-D$1" : "-D$_" }
+        } $defines->@*;
+        return (
+            include_dirs         => [ $include_dirs->@* ],
+            extra_compiler_flags => [ @defs, $cflags->@* ],
+            extra_linker_flags   => [ $self->link_flags_list(%opts) ]
+        );
     }
 
     # Runtime environment merger (non-destructive; returns a new hashref)

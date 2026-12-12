@@ -128,5 +128,29 @@ subtest 'Ecosystem adapters' => sub {
     is $mac->cmake_arch,        'arm64',                'macosx cmake_arch';
     is $mac->vcpkg_triplet,     'arm64-osx',            'macosx vcpkg_triplet';
 };
+subtest 'ABI parsing & normalization' => sub {
+    my $lin = Xeno::ABI->parse('linux-arm64-glibc-libstdc++-static');
+    is( $lin->os,                     'linux',                          'os' );
+    is( $lin->arch,                   'a64',                            'arch normalized arm64 -> a64' );
+    is( $lin->libc,                   'gnu',                            'libc normalized glibc -> gnu' );
+    is( $lin->cxx_stdlib,             'libstdcxx',                      'cxx_stdlib normalized' );
+    is( $lin->linkage,                'static',                         'linkage' );
+    is( $lin->abi_key('library'),     'linux-a64-gnu-libstdcxx-static', 'library abi_key' );
+    is( $lin->abi_key('binary'),      'linux-a64-gnu',                  'binary abi_key' );
+    is( $lin->abi_key('header_only'), 'noarch',                         'header_only abi_key' );
+    is( $lin->gnu_triple,             'aarch64-pc-linux-gnu',           'gnu_triple' );
+    is( $lin->vcpkg_triplet,          'arm64-linux-static',             'vcpkg_triplet' );
+};
+subtest 'Windows MSVC vs MinGW & cross detection' => sub {
+    my $msvc  = Xeno::ABI->parse('windows-x64-msvc-msvc-shared');
+    my $mingw = Xeno::ABI->from_target( os => 'mingw', arch => 'x86_64' );
+    ok( $msvc->is_windows  && !$msvc->is_mingw, 'MSVC is windows, not mingw' );
+    ok( $mingw->is_windows && $mingw->is_mingw, 'mingw detected properly' );
+    is( $mingw->xrepo_plat,    'mingw',             'xrepo_plat for mingw' );
+    is( $mingw->vcpkg_triplet, 'x64-mingw-dynamic', 'vcpkg_triplet for mingw' );
+    my $lin = Xeno::ABI->parse('linux-x64');
+    ok( $lin->is_cross($msvc),   'linux vs windows is cross' );
+    ok( !$msvc->is_cross($msvc), 'same ABI is not cross' );
+};
 #
 done_testing;

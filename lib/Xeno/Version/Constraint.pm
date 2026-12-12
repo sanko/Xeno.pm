@@ -130,7 +130,6 @@ class Xeno::Version::Constraint v0.0.1 {
         }
         return false;
     }
-
     my sub ver_key ($v) {
         return '' unless defined $v;
         my @c = $v->core;
@@ -228,6 +227,14 @@ class Xeno::Version::Constraint v0.0.1 {
         }
         return false;
     }
+    my sub format_branches (@brs) {
+        my @parts;
+        for my $b (@brs) {
+            my @ts = map { $_->{op} eq '*' ? '*' : ( $_->{op} eq '=' ? '' : $_->{op} ) . $_->{ver}->raw } $b->{terms}->@*;
+            push @parts, join( ', ', @ts );
+        }
+        return join( ' || ', @parts );
+    }
 
     method and ($other) {
         my $rhs = $other isa Xeno::Version::Constraint ? $other : __CLASS__->parse($other);
@@ -247,7 +254,7 @@ class Xeno::Version::Constraint v0.0.1 {
                 push @merged, $cand;
             }
         }
-        my $res = __CLASS__->new( raw => "($raw) && (" . $rhs->raw . ')', branches => \@merged );
+        my $res = __CLASS__->new( raw => format_branches(@merged), branches => \@merged );
         return $self if $res->equals($self);
         return $res;
     }

@@ -6,6 +6,17 @@ Xeno::Provider - Base class for external package providers
 
 =head1 SYNOPSIS
 
+    class Your::Provider :isa(Xeno::Provider) {
+        sub id ()                 { 'myprov' }
+        sub is_system_mutating () { false }
+        sub supports_cross ()     { true }
+        sub available ()          { defined $this->find_bin('mytool') }
+        #
+        method info ( $spec, %opts ) { ... }
+        method install ( $spec, %opts ) { ... }
+    };
+
+    # Using it directly
     use v5.40;
     use Xeno::Provider;
 

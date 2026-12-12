@@ -4,6 +4,7 @@ class Xeno::CLI v0.0.1 {
     use Getopt::Long qw[GetOptionsFromArray :config no_auto_abbrev no_ignore_case pass_through];
     use File::Basename qw[basename];
     use File::Spec;
+    use Config qw[%Config];
     use Xeno;
     use Xeno::ABI;
     use Xeno::Fetch;
@@ -210,7 +211,7 @@ class Xeno::CLI v0.0.1 {
     }
 
     method run (@argv) {
-        my ( $target_abi_str, $plat_str, $arch_str, $linkage_str, $no_system, $color, $help, $version );
+        my ( $target_abi_str, $plat_str, $arch_str, $linkage_str, $no_system, $color );
         GetOptionsFromArray(
             \@argv,
             'abi=s'      => \$target_abi_str,
@@ -218,16 +219,16 @@ class Xeno::CLI v0.0.1 {
             'arch=s'     => \$arch_str,
             'linkage=s'  => \$linkage_str,
             'no-system!' => \$no_system,
-            'color!'     => \$color,
-            'h|help'     => \$help,
-            'V|version'  => \$version
+            'color!'     => \$color
             ) or
             return 2;
-        if ($help) {
-            $self->cmd_help();
+        my $cmd = shift @argv // 'help';
+        $cmd = lc trim($cmd);
+        if ( $cmd eq 'help' || $cmd eq '--help' || $cmd eq '-h' ) {
+            $self->cmd_help(@argv);
             return 0;
         }
-        if ($version) {
+        if ( $cmd eq 'version' || $cmd eq '--version' || $cmd eq '-V' ) {
             $self->cmd_version();
             return 0;
         }
@@ -244,9 +245,9 @@ class Xeno::CLI v0.0.1 {
             = ( defined $target_abi_str || defined $plat_str || defined $arch_str || defined $linkage_str || defined $no_system ) ?
             Xeno->new( store => $xeno->store, target_abi => $target_abi, host_abi => $xeno->host_abi, no_system => $no_system // $xeno->no_system ) :
             $xeno;
-        my $cmd = shift @argv // 'help';
-        $cmd = lc trim($cmd);
         my %dispatch = (
+            doctor        => sub { $self->cmd_doctor( $session, @argv ) },
+            new           => sub { $self->cmd_new( $session, @argv ) },
             install       => sub { $self->cmd_install( $session, @argv ) },
             info          => sub { $self->cmd_info( $session, @argv ) },
             fetch         => sub { $self->cmd_fetch( $session, @argv ) },
@@ -315,6 +316,8 @@ class Xeno::CLI v0.0.1 {
             list-repo      List all remote repositories.
             rm-repo        Remove the given remote repository.
             update-repo    Update the local repositories from remote.
+            doctor         Check environment, compiler, tools, and store integrity.
+            new            Scaffold a new recipe file template.
 
         Common options:
             -p, --plat=PLAT      Set the given platform (linux, windows, macosx, mingw, android).
@@ -1130,5 +1133,199 @@ class Xeno::CLI v0.0.1 {
         return $self->cmd_rm_repo( $session, @args )     if $sub eq 'remove' || $sub eq 'rm';
         return $self->cmd_update_repo( $session, @args ) if $sub eq 'sync'   || $sub eq 'update';
         die "Unknown repo action '$sub'\n";
+    }
+
+    method cmd_doctor ( $session, @args ) {
+        my $json = false;
+        my $pre  = make_parser();
+        $pre->getoptionsfromarray( \@args, 'json' => \$json );
+        my @checks;
+        my sub add_check ( $cat, $name, $status, $detail ) {
+            push @checks, { category => $cat, name => $name, status => $status, detail => $detail };
+        }
+
+        # 1. Perl & ABI
+        my $host_abi = $session->host_abi;
+        my $perl_abi = $session->perl_abi;
+        add_check( 'Perl', 'Perl Version', 'ok', sprintf( "v%vd ($^O)", $^V ) );
+        add_check( 'ABI',  'Host ABI',     'ok', $host_abi->abi_key );
+        add_check( 'ABI',  'Perl ABI',     'ok', $perl_abi->abi_key );
+
+        # 2. Compiler Toolchain
+        if ( eval { require ExtUtils::CBuilder; 1 } ) {
+            my $cb = ExtUtils::CBuilder->new( quiet => 1 );
+            open my $old_err, '>&', \*STDERR;
+            open STDERR,      '>',  File::Spec->devnull;
+            my $has_cc  = eval { $cb->have_compiler };
+            my $has_cxx = eval { $cb->have_cplusplus };
+            open STDERR, '>&', $old_err if $old_err;
+            if ($has_cc) {
+                add_check( 'Compiler', 'C Compiler', 'ok', $Config{cc} // 'detected' );
+            }
+            else {
+                add_check( 'Compiler', 'C Compiler', 'warn', 'No working C compiler found' );
+            }
+            if ($has_cxx) {
+                add_check( 'Compiler', 'C++ Compiler', 'ok', 'detected' );
+            }
+            else {
+                add_check( 'Compiler', 'C++ Compiler', 'warn', 'No working C++ compiler found' );
+            }
+        }
+        else {
+            add_check( 'Compiler', 'ExtUtils::CBuilder', 'warn', 'ExtUtils::CBuilder missing' );
+        }
+
+        # 3. Build & Package Tools on PATH
+        for my $tool (qw[cmake ninja git cpanm xrepo xmake pkg-config pkgconf]) {
+            my $bin = Xeno::Util::find_in_env_path( $tool, \%ENV, $host_abi );
+            if ( defined $bin ) {
+                add_check( 'Tools', $tool, 'ok', $bin );
+            }
+            else {
+                my $st = ( $tool eq 'git' || $tool eq 'cmake' ) ? 'warn' : 'info';
+                add_check( 'Tools', $tool, $st, 'not found on PATH' );
+            }
+        }
+
+        # 4. Terminal & UX Engine
+        add_check( 'Terminal', 'Interactive TTY', ( $ux->is_tty ? 'ok' : 'info' ), ( $ux->is_tty ? 'yes' : 'no' ) );
+        add_check(
+            'Terminal', 'Raw Mode FFI',
+            ( $ux->supports_raw              ? 'ok'                             : 'info' ),
+            ( Xeno::Util::is_windows_os($^O) ? 'backend: ' . $ux->win32_backend : ( $ux->supports_raw ? 'posix: active' : 'none' ) )
+        );
+        add_check( 'Terminal', 'Color Output',   ( $ux->no_color   ? 'info' : 'ok' ), ( $ux->no_color   ? 'disabled'       : 'enabled' ) );
+        add_check( 'Terminal', 'Unicode Glyphs', ( $ux->ascii_mode ? 'info' : 'ok' ), ( $ux->ascii_mode ? 'ASCII fallback' : 'UTF-8' ) );
+
+        # 5. Network & SSL Connectivity
+        if ( eval { require HTTP::Tiny; 1 } ) {
+            my $has_ssl = eval { require IO::Socket::SSL; 1 } ? true : false;
+            add_check( 'Network', 'IO::Socket::SSL', ( $has_ssl ? 'ok' : 'info' ), ( $has_ssl ? 'available' : 'absent (OS fallback active)' ) );
+        }
+
+        # 6. Store Integrity
+        my $store     = $session->store;
+        my @installed = $store->list_installed;
+        my @broken    = grep { $_->{status} ne 'ok' } $store->scan_packages;
+        add_check( 'Store', 'Store Location',     'ok', $store->root_dir );
+        add_check( 'Store', 'Installed Packages', 'ok', scalar(@installed) . ' slot(s)' );
+        if (@broken) {
+            add_check( 'Store', 'Integrity', 'fail', scalar(@broken) . ' broken slot(s) found (run: xeno scan)' );
+        }
+        else {
+            add_check( 'Store', 'Integrity', 'ok', 'all slots intact' );
+        }
+        if ($json) {
+            $self->_out( json_encode( { checks => \@checks } ) );
+            return ( grep { $_->{status} eq 'fail' } @checks ) ? 1 : 0;
+        }
+        $self->_out( $ux->bold('Xeno Doctor System Report:') );
+        my $cur_cat = '';
+        for my $c (@checks) {
+            if ( $c->{category} ne $cur_cat ) {
+                $cur_cat = $c->{category};
+                $self->_out( "\n" . $ux->bold("[$cur_cat]") );
+            }
+            my $badge
+                = $c->{status} eq 'ok' ? $ux->green( $ux->sym('pass_icon') ) :
+                $c->{status} eq 'warn' ? $ux->yellow('[!] ') :
+                $c->{status} eq 'fail' ? $ux->red( $ux->sym('fail_icon') . ' ' ) :
+                $ux->gray('[-] ');
+            $self->_out( sprintf( "  %s %-22s %s", $badge, $c->{name}, $ux->dim( $c->{detail} ) ) );
+        }
+        my $has_fail = grep { $_->{status} eq 'fail' } @checks;
+        my $has_warn = grep { $_->{status} eq 'warn' } @checks;
+        $self->_out('');
+        if ($has_fail) {
+            $self->_out( $ux->red("Doctor found critical issues that require attention.") );
+            return 1;
+        }
+        if ($has_warn) {
+            $self->_out( $ux->yellow("Doctor found warnings (some optional build features may be limited).") );
+            return 0;
+        }
+        $self->_out( $ux->green("All systems operational. Environment is ready for sandboxed builds.") );
+        return 0;
+    }
+
+    method cmd_new ( $session, @args ) {
+        my ( $github, $kind, $driver, $version, $url, $sha256, $desc, $license, $out_file, $force );
+        my $parser = make_parser();
+        $parser->getoptionsfromarray(
+            \@args,
+            'github=s'  => \$github,
+            'kind=s'    => \$kind,
+            'driver=s'  => \$driver,
+            'version=s' => \$version,
+            'url=s'     => \$url,
+            'sha256=s'  => \$sha256,
+            'desc=s'    => \$desc,
+            'license=s' => \$license,
+            'out=s'     => \$out_file,
+            'force!'    => \$force
+        );
+        my $name = shift @args // die "Usage: xeno new <pkg-name> [options]\n";
+        $kind    //= 'library';
+        $driver  //= ( defined $github ? 'cmake' : 'custom' );
+        $version //= '1.0.0';
+        if ( !defined $out_file ) {
+            my $shard = Xeno::Recipe->shard_for($name);
+            my $base  = -d './recipes' ? File::Spec->catdir( 'recipes', $shard ) : '.';
+            $out_file = File::Spec->catfile( $base, "$name.pl" );
+        }
+        if ( -f $out_file && !$force ) {
+            die "Recipe file '$out_file' already exists. Pass --force to overwrite.\n";
+        }
+        my $code = "use v5.40;\nuse File::Spec ();\nuse Xeno::Recipe;\n\n";
+        $code .= "name '$name';\n";
+        $code .= "kind '$kind';\n"                                  if $kind ne 'library';
+        $code .= "description '" . ( $desc =~ s/'/\\'/gr ) . "';\n" if defined $desc;
+        $code .= "license '$license';\n"                            if defined $license;
+        $code .= "github '$github';\n"                              if defined $github;
+        $code .= "driver '$driver';\n"                              if defined $driver && $driver ne 'custom';
+        $code .= "\n";
+
+        if ( defined $url ) {
+            my $sha_val = $sha256 // '0000000000000000000000000000000000000000000000000000000000000000';
+            $code .= "version '$version' => {\n";
+            $code .= "    url              => '$url',\n";
+            $code .= "    sha256           => '$sha_val',\n";
+            $code .= "    strip_components => 1,\n";
+            $code .= "};\n\n";
+        }
+        elsif ( defined $github ) {
+            $code .= "urls(\n";
+            $code .= "    archive => 'https://github.com/$github/archive/refs/tags/v\$(version).tar.gz',\n";
+            $code .= "    github  => 'https://github.com/$github.git',\n";
+            $code .= ");\n\n";
+            $code .= "version 'archive:$version' => '0000000000000000000000000000000000000000000000000000000000000000';\n";
+            $code .= "version 'github:$version'  => 'v$version';\n\n";
+        }
+        else {
+            $code .= "version '$version' => {};\n\n";
+        }
+        if ( $driver eq 'cmake' ) {
+            $code .= "requires_tool 'cmake\@>=3.16';\n\n";
+            $code .= "build sub (\$ctx) {\n";
+            $code .= "    my \@configs = ( '-DBUILD_SHARED_LIBS=' . ( \$ctx->is_shared ? 'ON' : 'OFF' ) );\n";
+            $code .= "    \$ctx->cmake_install( \\\@configs );\n";
+            $code .= "};\n\n";
+        }
+        elsif ( $driver eq 'custom' ) {
+            $code .= "build sub (\$ctx) {\n";
+            $code .= "    # Build commands here, e.g.:\n";
+            $code .= "    # \$ctx->run('make', '-j' . \$ctx->jobs);\n";
+            $code .= "};\n\n";
+        }
+        $code .= "test sub (\$ctx) {\n";
+        $code .= "    # Verification tests here, e.g.:\n";
+        $code .= "    # my \$hdr = File::Spec->catfile( \$ctx->stage_dir, 'include', '$name.h' );\n";
+        $code .= "    # die \"Missing $name.h\\n\" unless -f \$hdr;\n";
+        $code .= "};\n";
+        Xeno::Util::ensure_parent_dir($out_file);
+        Xeno::Util::write_text( $out_file, $code );
+        $self->_out( sprintf( "Created recipe template for '%s' -> %s", $name, $out_file ) );
+        return 0;
     }
 } 1;

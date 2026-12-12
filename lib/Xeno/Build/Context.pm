@@ -164,6 +164,23 @@ class Xeno::Build::Context {
         return Xeno::Util::find_in_env_path( $bin, $env, $host_abi );
     }
 
+    method tool_bin ( $tool_name, $bin = $tool_name ) {
+        if ( my $t = $self->tool($tool_name) ) {
+            my @bdirs = $t->bin_dirs;
+            if (@bdirs) {
+                my $sep = $host_abi->is_windows ? ';' : $Config{path_sep};
+                my $hit = Xeno::Util::find_in_env_path( $bin, { %$env, PATH => join( $sep, @bdirs ) }, $host_abi );
+                return $hit if defined $hit;
+            }
+        }
+        return $self->find_tool($bin);
+    }
+
+    method run_tool ( $tool_name, @args ) {
+        my $bin = $self->tool_bin($tool_name) // $tool_name;
+        return $self->run( $bin, @args );
+    }
+
     method set_meta (%fields) {
         push @$include_dirs, ( $fields{include_dirs} // [] )->@* if ref( $fields{include_dirs} ) eq 'ARRAY';
         push @$lib_dirs,     ( $fields{lib_dirs}     // [] )->@* if ref( $fields{lib_dirs} ) eq 'ARRAY';
