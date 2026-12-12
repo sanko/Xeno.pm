@@ -62,7 +62,7 @@ C<.xeno/receipt.json>, and promote atomically into C<store/>.
     my $store = Xeno::Store->new( root_dir => '/custom/store' );
 
 Constructs a new C<Xeno::Store> instance. When C<root_dir> is omitted, defaults to C<$ENV{XENO_DATA_HOME}/store>,
-C<%LOCALAPPDATA%\xeno\store> on Windows, or C<$XDG_DATA_HOME/xeno/store> / C<~/.local/share/xeno/store> on Unix.
+C<%LOCALAPPDATA%\xeno\store> on Windows, or C<$XENO_DATA_HOME/xeno/store> / C<~/.local/share/xeno/store> on Unix.
 
 =head2 C<root_dir( )>
 

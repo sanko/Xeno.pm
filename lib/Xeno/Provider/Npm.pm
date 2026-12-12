@@ -1,0 +1,106 @@
+use v5.40;
+use experimental qw[class builtin];
+#
+class Xeno::Provider::Npm v0.0.1 : isa(Xeno::Provider) {
+    use File::Basename qw[basename];
+    use File::Path     qw[make_path];
+    use File::Spec     ();
+    use HTTP::Tiny     ();
+    use Xeno::ABI      ();
+    use Xeno::Provider ();
+    use Xeno::Receipt  ();
+    use Xeno::Spec     ();
+    use Xeno::Util     ();
+    use Xeno::Version  ();
+    method id ()             {'npm'}
+    method supports_cross () {false}
+
+    method node_pm_bin () {
+        return $self->bin_path if defined $self->bin_path;
+        return $self->find_bin('npm') // $self->find_bin('bun');
+    }
+    method available () { defined $self->node_pm_bin }
+
+    method info ( $spec, %opts ) {
+        $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
+        my $bin = $self->node_pm_bin // return undef;
+        my $pkg = $spec->name;
+        my @vers;
+        if ( basename($bin) !~ /\Abun/i ) {
+            my ( $out, $rc ) = $self->capture( $bin, 'view', $pkg, 'versions', '--json' );
+            if ( $rc == 0 && $out =~ /\S/ ) {
+                my $decoded;
+                try { $decoded = Xeno::Util::decode_json( $out, utf8 => false ) } catch ($e) {
+                    $decoded = undef
+                };
+                if ( ref($decoded) eq 'ARRAY' ) {
+                    @vers = $decoded->@*;
+                }
+                elsif ( defined $decoded && !ref($decoded) ) {
+                    @vers = ($decoded);
+                }
+            }
+        }
+        if ( !@vers ) {
+            my $res = $self->http_client->get( "https://registry.npmjs.org/$pkg", { headers => { Accept => 'application/json' } } );
+            if ( $res->{success} && defined $res->{content} ) {
+                my $data;
+                try { $data = Xeno::Util::decode_json( $res->{content}, utf8 => true ) } catch ($e) {
+                    $data = undef
+                };
+                @vers = keys( ( $data->{versions} // {} )->%* ) if ref($data) eq 'HASH';
+            }
+        }
+        return undef unless @vers;
+        my @compat;
+        for my $v (@vers) {
+            my $ok = false;
+            try { $ok = !$spec->has_version || $spec->matches_version($v) } catch ($e) {
+                $ok = false
+            };
+            push @compat, $v if $ok;
+        }
+        return undef unless @compat;
+        my ($best) = sort { Xeno::Version::compare( $b, $a ) } @compat;
+        my $abi = $opts{abi} // Xeno::ABI->host_abi;
+        return Xeno::Receipt->new(
+            name     => $pkg,
+            version  => $best,
+            kind     => 'binary',
+            source   => 'sandbox',
+            provider => $self->id,
+            abi_key  => $abi->abi_key('binary')
+        );
+    }
+
+    method install ( $spec, %opts ) {
+        $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
+        my $bin  = $self->node_pm_bin                       // die "Provider 'npm'/'bun' requires 'npm' or 'bun' on PATH\n";
+        my $abi  = $opts{abi}                               // Xeno::ABI->host_abi;
+        my $info = $self->info( $spec, %opts, abi => $abi ) // die "npm package '" . $spec->to_string . "' not found\n";
+        my $ver  = $info->version;
+        return $self->install_staged(
+            name        => $spec->name,
+            version     => $ver,
+            kind        => 'binary',
+            abi         => $abi,
+            options     => $spec->options,
+            recipe_hash => "npm:$ver",
+            builder     => sub ($work) {
+                my $stage_dir = $work->{stage};
+                make_path($stage_dir);
+                if ( basename($bin) =~ /\Abun/i ) {
+                    $self->run_cmd( $bin, 'add', '--cwd', $stage_dir, $spec->name . '@' . $ver ) or
+                        die "bun add failed for '" . $spec->to_string . "'\n";
+                }
+                else {
+                    $self->run_cmd( $bin, 'install', '--no-save', '--prefix', $stage_dir, $spec->name . '@' . $ver ) or
+                        die "npm install failed for '" . $spec->to_string . "'\n";
+                }
+                return { bin_dirs => [ File::Spec->catdir( $stage_dir, 'node_modules', '.bin' ) ] };
+            }
+        );
+    }
+    }
+    #
+    1;

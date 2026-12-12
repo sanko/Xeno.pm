@@ -54,21 +54,20 @@ END
     my %xs = $xeno->xs_args('boost@^1.80');
     like( $xs{INC},     qr/\Q@{[ $r->prefix ]}\E/, 'xs_args INC points into store prefix' );
     like( $xs{LIBS}[0], qr/boost_filesystem/,      'xs_args LIBS contains boost_filesystem' );
-
     my $info = $xeno->info('boost@^1.80');
+    use Data::Dump;
+    ddx $info;
     isa_ok( $info, 'Xeno::Receipt' );
     is( $info->version, '1.84.0', 'info() returns the resolved receipt' );
-    like( $xeno->cflags('boost@^1.80'), qr/-I.*include/, 'cflags() renders include flags' );
+    like( $xeno->cflags('boost@^1.80'), qr/-I.*include/,      'cflags() renders include flags' );
     like( $xeno->libs('boost@^1.80'),   qr/boost_filesystem/, 'libs() renders link flags' );
     ok( !defined $xeno->ffi_libs('boost@^1.80'), 'ffi_libs() is empty for a header-only package' );
     my $fi = $xeno->fetch_info('boost@^1.80');
     ok( ( ref( $fi->{includedirs} ) eq 'ARRAY' && @{ $fi->{includedirs} } ), 'fetch_info() exposes include dirs' );
-    ok( ( ref( $fi->{links} ) eq 'ARRAY' && @{ $fi->{links} } ), 'fetch_info() exposes link names' );
-
+    ok( ( ref( $fi->{links} ) eq 'ARRAY'       && @{ $fi->{links} } ),       'fetch_info() exposes link names' );
     my ( $combined, $merged, $delta ) = $xeno->env_for( ['boost@^1.80'], base_env => { PATH => '' } );
     isa_ok( $combined, 'Xeno::Receipt' );
     ok( exists $delta->{PATH}, 'env_for() reports PATH changes' );
-
     my $tested = $xeno->test( 'boost@^1.80', skip_test => 1 );
     isa_ok( $tested, 'Xeno::Receipt' );
     is( $tested->digest, $r->digest, 'test() rebuilt and returned the same artifact digest' );

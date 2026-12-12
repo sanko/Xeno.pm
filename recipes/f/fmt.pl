@@ -7,7 +7,6 @@ kind 'library';
 description 'A modern formatting library';
 homepage 'https://fmt.dev';
 license 'MIT';
-driver 'cmake';
 #
 option 'header_only' => ( type => 'bool', default => false, desc => 'Install headers only without compiling' );
 option 'shared'      => ( type => 'bool', default => true,  desc => 'Build shared library' );

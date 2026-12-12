@@ -3,24 +3,20 @@ use File::Spec ();
 use File::Path qw[make_path];
 use Config     qw[%Config];
 use Xeno::Recipe;
-#
 name 'openssl';
 github 'openssl/openssl';
 kind 'library';
 description 'A robust, commercial-grade, and full-featured toolkit for TLS and SSL';
 homepage 'https://www.openssl.org/';
 license 'Apache-2.0';
-#
 extsources 'pacman::openssl', when => sub ($ctx) { $ctx->is_mingw };
 extsources 'apt::libssl-dev', 'pacman::openssl', when => sub ($ctx) { $ctx->is_linux };
 extsources 'brew::openssl@3', when => sub ($ctx) { $ctx->is_darwin };
-#
 option 'shared'          => ( type => 'bool', default => true,  desc => 'Build shared library' );
 option 'md2'             => ( type => 'bool', default => false, desc => 'Enable MD2 support' );
 option 'multi-threading' => ( type => 'bool', default => true,  desc => 'Enable multi-threading support' );
 option 'fips'            => ( type => 'bool', default => true,  desc => 'Build the FIPS provider' );
 option 'jom'             => ( type => 'bool', default => true,  desc => 'Try using jom to compile in parallel on MSVC' );
-#
 urls(
     archive => [
         'https://github.com/openssl/openssl/releases/download/openssl-$(version)/openssl-$(version).tar.gz',
@@ -28,17 +24,14 @@ urls(
     ],
     github => 'https://github.com/openssl/openssl.git'
 );
-#
 version 'archive:3.4.0' => 'e15dda82fe2fe8139dc2ac21a36d4ca01d5313c75f99f46c4e8a27709b7294bf';
 version 'github:3.4.0'  => 'openssl-3.4.0';
-#
 on_load sub ($ctx) {
     if ( $ctx->is_plat('windows') ) {
         if ( $ctx->is_msvc ) {
-            $ctx->add_dep( 'nasm', private => true ) if $ctx->is_arch( 'x86', 'x86_64' );
-            $ctx->add_tool('nasm')                   if $ctx->is_arch( 'x86', 'x86_64' );
+            $ctx->add_tool('nasm') if $ctx->is_arch( 'x86', 'x64' );
         }
-        $ctx->add_syslinks(qw(ws2_32 user32 crypt32 advapi32 bcrypt));
+        $ctx->add_syslinks(qw[ws2_32 user32 crypt32 advapi32 bcrypt]);
     }
     else {
         if ( $ctx->is_plat( 'linux', 'bsd', 'cross' ) ) {
@@ -48,18 +41,16 @@ on_load sub ($ctx) {
         $ctx->add_syslinks('rt') if $ctx->is_plat('linux');
     }
 };
-#
-on_install sub ($ctx) {
+build sub ($ctx) {
     my $target_os = $ctx->os;
     my $arch      = $ctx->arch;
-    my $crt       = $ctx->crt // '';
     my @configs;
     my $target;
-    if ( $target_os eq 'windows' && $crt eq 'msvc' ) {
-        if ( $arch eq 'a32' || $arch eq 'x86' || $arch eq 'i386' ) {
+    if ( $target_os eq 'windows' && $ctx->is_msvc ) {
+        if ( $arch eq 'x86' ) {
             $target = 'VC-WIN32';
         }
-        elsif ( $arch eq 'a64' || $arch eq 'arm64' ) {
+        elsif ( $arch eq 'a64' ) {
             $target = 'VC-WIN64-CLANGASM-ARM';
         }
         else {
@@ -69,22 +60,14 @@ on_install sub ($ctx) {
         push @configs, 'no-makedepend' if $ctx->option('jom');
     }
     elsif ( $target_os eq 'windows' ) {
-        $target = ( $arch eq 'x64' || $arch eq 'x86_64' ) ? 'mingw64' : 'mingw';
+        $target = ( $arch eq 'x64' ) ? 'mingw64' : 'mingw';
     }
-    elsif ( $ctx->is_darwin ) {
-        $target = ( $arch eq 'a64' || $arch eq 'arm64' ) ? 'darwin64-arm64-cc' : 'darwin64-x86_64-cc';
+    elsif ( $target_os eq 'macosx' ) {
+        $target = ( $arch eq 'a64' ) ? 'darwin64-arm64-cc' : 'darwin64-x86_64-cc';
     }
     else {
-        my %arch_map = (
-            x64    => 'x86_64',
-            x86_64 => 'x86_64',
-            a32    => 'x86',
-            x86    => 'x86',
-            a64    => 'aarch64',
-            arm64  => 'aarch64',
-            arm    => 'armv4'
-        );
-        my $t_arch = $arch_map{$arch} // 'generic64';
+        my %arch_map = ( x64 => 'x86_64', x86 => 'x86', a64 => 'aarch64', a32 => 'armv4' );
+        my $t_arch   = $arch_map{$arch} // 'generic64';
         $target = "$target_os-$t_arch";
     }
     if ( $ctx->is_windows && $target =~ /\Amingw/ ) {
@@ -94,15 +77,12 @@ on_install sub ($ctx) {
             print {$wfh} "1;\n";
             close $wfh;
         }
-
-        # Create a local 'rm.bat' shim so Windows gmake can execute 'rm -f ...'
         my $shim_dir = File::Spec->catdir( $ctx->build_dir, 'bin-shim' );
         make_path($shim_dir);
         my $rm_bat = File::Spec->catfile( $shim_dir, 'rm.bat' );
         open my $rfh, '>:raw', $rm_bat or die $!;
         print {$rfh} <<'BAT';
 @echo off
-:: Simple rm shim for Windows builds (ignores -f, -rf, etc.)
 :loop
 if "%~1"=="" goto end
 if "%~1"=="-f" shift & goto loop
@@ -114,11 +94,7 @@ goto loop
 :end
 BAT
         close $rfh;
-
-        # Prepend shim dir to PATH for this build process
-        my $sep = $Config{path_sep} // ';';
-        my $cur = $ctx->env->{PATH} // $ENV{PATH} // '';
-        $ctx->set_meta( env => { PATH => "$shim_dir$sep$cur" } );
+        $ctx->prepend_env_path( PATH => $shim_dir );
     }
     ( my $prefix     = $ctx->stage_dir )                              =~ s{\\}{/}g;
     ( my $openssldir = File::Spec->catdir( $ctx->stage_dir, 'ssl' ) ) =~ s{\\}{/}g;
@@ -130,7 +106,7 @@ BAT
         'no-tests', 'no-docs'
         );
     push @configs, 'no-asm' if $ctx->is_windows && $target =~ /\Amingw/;
-    if ( $ctx->is_windows && $crt eq 'msvc' ) {
+    if ( $ctx->is_windows && $ctx->is_msvc ) {
         $ctx->run_in( $ctx->src_dir, @configs );
         my $make = ( $ctx->option('jom') && defined $ctx->find_tool('jom') ) ? 'jom' : 'nmake';
         $ctx->run_in( $ctx->src_dir, $make );
@@ -143,8 +119,7 @@ BAT
         $ctx->run_in( $ctx->src_dir, $make, 'install_sw' );
     }
 };
-#
-on_test sub ($ctx) {
+test sub ($ctx) {
     my $hdr = File::Spec->catfile( $ctx->stage_dir, 'include', 'openssl', 'ssl.h' );
     die "Missing openssl/ssl.h at '$hdr'\n" unless -f $hdr;
     $ctx->check_csnippets(

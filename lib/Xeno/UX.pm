@@ -1,7 +1,14 @@
 use v5.40;
 use experimental qw[class];
+#
 class Xeno::UX v0.0.1 {
+    use Scalar::Util ();
+    #
     field $is_windows = ( $^O eq 'MSWin32' );
+    field $ffi_backend   : param  = undef;    # undef (auto), 'win32_api', 'affix', or 'none'
+    field $win32_backend : reader = 'none';
+    field $win32_api = {};
+    field $posix_ok  = false;
     field $orig_mode_in;
     field $orig_mode_out;
     field $orig_cp;
@@ -13,10 +20,9 @@ class Xeno::UX v0.0.1 {
     field $in_alt_screen = false;
 
     # Accessibility
-    field $no_color       : reader : param = ( exists $ENV{NO_COLOR} && length( $ENV{NO_COLOR} ) > 0 ) || ( ( $ENV{TERM} // '' ) eq 'dumb' );
-    field $ascii_mode     : reader : param = ( $ENV{LANG} // '' ) !~ /utf-?8/i && ( $ENV{LC_ALL} // '' ) !~ /utf-?8/i && !$is_windows;
-    field $spinner_frames : reader : param
-        = $ascii_mode ? [ '[ - ]', '[ \\ ]', '[ | ]', '[ / ]' ] : [ '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏' ];
+    field $no_color       : reader : param = undef;
+    field $ascii_mode     : reader : param = undef;
+    field $spinner_frames : reader : param = undef;
 
     # Task Monitor State
     field $tasks                 = [];
@@ -24,54 +30,162 @@ class Xeno::UX v0.0.1 {
     field $task_max_logs : param = 4;
     field $task_spinner_idx      = 0;
     field $task_rendered_lines   = 0;
-    #
-    ADJUST {    # Windows UTF-8 code page setup (this persists for the entire process so...!)
 
-        # Crash protection...
-        $SIG{INT}  = sub { $self->cleanup_process(); exit 130; };
-        $SIG{TERM} = sub { $self->cleanup_process(); exit 143; };
-        $SIG{HUP}  = sub { $self->cleanup_process(); exit 129; };
+    method _has_native_vt () {
+        return true if !$is_windows;
+        return true if defined $ENV{WT_SESSION}   && $ENV{WT_SESSION} ne '';
+        return true if defined $ENV{ANSICON}      && $ENV{ANSICON} ne '';
+        return true if defined $ENV{ConEmuANSI}   && lc( $ENV{ConEmuANSI} ) eq 'on';
+        return true if defined $ENV{TERM_PROGRAM} && $ENV{TERM_PROGRAM} ne '';
+        return true if defined $ENV{TERM}         && $ENV{TERM} =~ /xterm|vt100|ansi|screen|tmux|alacritty|kitty|wezterm/i;
+        return false;
+    }
 
-        # Only take over uncaught, top-level exceptions. Dies handled by an
-        # enclosing eval must propagate normally or library code that probes
-        # optional modules would terminate the process.
+    method _init_win32_api () {
+        return false unless eval { require Win32::API; 1 };
+        my $get_cp     = Win32::API->new( 'kernel32', 'UINT GetConsoleOutputCP()' );
+        my $set_out_cp = Win32::API->new( 'kernel32', 'BOOL SetConsoleOutputCP(UINT wCodePageID)' );
+        my $set_in_cp  = Win32::API->new( 'kernel32', 'BOOL SetConsoleCP(UINT wCodePageID)' );
+        my $get_std    = Win32::API->new( 'kernel32', 'HANDLE GetStdHandle(DWORD nStdHandle)' );
+        my $get_mode   = Win32::API->new( 'kernel32', 'BOOL GetConsoleMode(HANDLE hConsoleHandle, LPDWORD lpMode)' );
+        my $set_mode   = Win32::API->new( 'kernel32', 'BOOL SetConsoleMode(HANDLE hConsoleHandle, DWORD dwMode)' );
+        return false unless $get_cp && $set_out_cp && $set_in_cp && $get_std && $get_mode && $set_mode;
+        $win32_api = {
+            get_output_cp  => sub () { return $get_cp->Call() },
+            set_output_cp  => sub ($cp) { return $set_out_cp->Call($cp) },
+            set_input_cp   => sub ($cp) { return $set_in_cp->Call($cp) },
+            get_std_handle => sub ($n) { return $get_std->Call($n) },
+            get_mode       => sub ($h) {
+                my $buf = pack 'L', 0;
+                my $ok  = $get_mode->Call( $h, $buf );
+                return $ok ? unpack( 'L', $buf ) : undef;
+            },
+            set_mode => sub ( $h, $m ) { return $set_mode->Call( $h, $m ) }
+        };
+        $win32_backend = 'win32_api';
+        return true;
+    }
+
+    method _init_affix () {
+        return false unless eval { require Affix; 1 };
+        my $k32 = eval { Affix::load_library('kernel32.dll') };
+        return false unless defined $k32;
+        my ( $get_cp, $set_out_cp, $set_in_cp, $get_std, $get_mode, $set_mode );
+        my $ok = eval {
+            my $handle_t = Affix::Pointer( [ Affix::Void() ] );
+            my $dword_p  = Affix::Pointer( [ Affix::UInt32() ] );
+            $get_cp     = Affix::wrap( $k32, 'GetConsoleOutputCP', [],                             Affix::UInt32() );
+            $set_out_cp = Affix::wrap( $k32, 'SetConsoleOutputCP', [ Affix::UInt32() ],            Affix::Int() );
+            $set_in_cp  = Affix::wrap( $k32, 'SetConsoleCP',       [ Affix::UInt32() ],            Affix::Int() );
+            $get_std    = Affix::wrap( $k32, 'GetStdHandle',       [ Affix::SInt32() ],            $handle_t );
+            $get_mode   = Affix::wrap( $k32, 'GetConsoleMode',     [ $handle_t, $dword_p ],        Affix::Int() );
+            $set_mode   = Affix::wrap( $k32, 'SetConsoleMode',     [ $handle_t, Affix::UInt32() ], Affix::Int() );
+            1;
+        };
+        return false unless $ok && $get_cp && $set_out_cp && $set_in_cp && $get_std && $get_mode && $set_mode;
+        $win32_api = {
+            get_output_cp  => sub () { return $get_cp->() },
+            set_output_cp  => sub ($cp) { return $set_out_cp->($cp) },
+            set_input_cp   => sub ($cp) { return $set_in_cp->($cp) },
+            get_std_handle => sub ($n) { return $get_std->($n) },
+            get_mode       => sub ($h) { my $m = 0; return $get_mode->( $h, \$m ) ? $m : undef },
+            set_mode       => sub ( $h, $m ) { return $set_mode->( $h, $m ) }
+        };
+        $win32_backend = 'affix';
+        return true;
+    }
+
+    method _init_console_backend () {
+        if ($is_windows) {
+            my $want = lc( $ffi_backend // 'auto' );
+            if ( $want eq 'none' ) {
+                $win32_backend = 'none';
+            }
+            elsif ( $want eq 'affix' ) {
+                $self->_init_affix();
+            }
+            elsif ( $want eq 'win32_api' ) {
+                $self->_init_win32_api();
+            }
+            else {
+                $self->_init_affix() || $self->_init_win32_api();
+            }
+            if ( $win32_backend ne 'none' ) {
+                state $cp_done = 0;
+                if ( !$cp_done ) {
+                    $cp_done = 1;
+                    $orig_cp = $win32_api->{get_output_cp}->();
+                    $win32_api->{set_output_cp}->(65001);
+                    $win32_api->{set_input_cp}->(65001);
+                }
+            }
+        }
+        else {
+            $posix_ok = eval { require POSIX; 1 } ? true : false;
+        }
+    }
+    ADJUST {
+        $self->_init_console_backend();
+        my $env_no_color = ( exists $ENV{NO_COLOR}    && length( $ENV{NO_COLOR} ) > 0 )    || ( ( $ENV{TERM} // '' ) eq 'dumb' );
+        my $force_color  = ( exists $ENV{FORCE_COLOR} && length( $ENV{FORCE_COLOR} ) > 0 ) || ( exists $ENV{CLICOLOR_FORCE} && $ENV{CLICOLOR_FORCE} );
+        if ( !defined $no_color ) {
+            if ($env_no_color) {
+                $no_color = true;
+            }
+            elsif ( $is_windows && $win32_backend eq 'none' && !$self->_has_native_vt() && !$force_color ) {
+
+                # Legacy cmd.exe without Win32::API/Affix cannot enable ENABLE_VIRTUAL_TERMINAL_PROCESSING
+                $no_color = true;
+            }
+            else {
+                $no_color = false;
+            }
+        }
+        if ( !defined $ascii_mode ) {
+            if ( $ENV{XENO_ASCII} ) {
+                $ascii_mode = true;
+            }
+            elsif ($is_windows) {
+                $ascii_mode = ( $win32_backend eq 'none' && !$self->_has_native_vt() ) ? true : false;
+            }
+            else {
+                $ascii_mode = ( ( $ENV{LANG} // '' ) !~ /utf-?8/i && ( $ENV{LC_ALL} // '' ) !~ /utf-?8/i ) ? true : false;
+            }
+        }
+        $spinner_frames //= $ascii_mode ? [ '[ - ]', '[ \\ ]', '[ | ]', '[ / ]' ] : [ '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏' ];
+        my $weak = $self;
+        Scalar::Util::weaken($weak);
+        $SIG{INT}     = sub { $weak->cleanup_process() if $weak; exit 130; };
+        $SIG{TERM}    = sub { $weak->cleanup_process() if $weak; exit 143; };
+        $SIG{HUP}     = sub { $weak->cleanup_process() if $weak; exit 129; };
         $SIG{__DIE__} = sub ($err) {
-            return if !defined $^S || $^S;
-            $self->cleanup_process();
+            return                   if !defined $^S || $^S;
+            $weak->cleanup_process() if $weak;
             warn $err;
             exit 1;
         };
-        #
-        binmode STDOUT, ':encoding(UTF-8)';
-        binmode STDERR, ':encoding(UTF-8)';
+        if ( !$is_windows || $win32_backend ne 'none' || $self->_has_native_vt() ) {
+            binmode STDOUT, ':encoding(UTF-8)';
+            binmode STDERR, ':encoding(UTF-8)';
+        }
         binmode STDIN;
-        #
-        return unless $is_windows;
-        state $done = 0;
-        return if $done;
-        $done = 1;
-        require Win32::API;
-        my $GetConsoleOutputCP = Win32::API->new( 'kernel32', 'UINT GetConsoleOutputCP()' );
-        my $SetConsoleOutputCP = Win32::API->new( 'kernel32', 'BOOL SetConsoleOutputCP(UINT wCodePageID)' );
-        my $SetConsoleCP       = Win32::API->new( 'kernel32', 'BOOL SetConsoleCP(UINT wCodePageID)' );
-        $orig_cp = $GetConsoleOutputCP->Call();
-        $SetConsoleOutputCP->Call(65001);
-        $SetConsoleCP->Call(65001);
+        STDOUT->autoflush(1);
+        STDERR->autoflush(1);
     }
-    method DESTROY { $self->cleanup_process }
-    #
-    method bold($s)    { $no_color ? $s : "\e[1m$s\e[0m" }
-    method dim($s)     { $no_color ? $s : "\e[2m$s\e[0m" }
-    method rev($s)     {"\e[7m$s\e[0m"}
-    method red($s)     { $no_color ? $s : "\e[31m$s\e[0m" }
-    method green($s)   { $no_color ? $s : "\e[32m$s\e[0m" }
-    method yellow($s)  { $no_color ? $s : "\e[33m$s\e[0m" }
-    method magenta($s) { $no_color ? $s : "\e[35m$s\e[0m" }
-    method cyan($s)    { $no_color ? $s : "\e[36m$s\e[0m" }
-    method gray($s)    { $no_color ? $s : "\e[90m$s\e[0m" }
-    #
-    method is_interactive() { ( -t STDIN && -t STDOUT && !$self->is_ci() ) }
-    method is_ci()          { ( exists $ENV{CI} || exists $ENV{CONTINUOUS_INTEGRATION} ) }
+    method DESTROY          { $self->cleanup_process }
+    method bold($s)         { $no_color                                                  ? $s   : "\e[1m$s\e[0m" }
+    method dim($s)          { $no_color                                                  ? $s   : "\e[2m$s\e[0m" }
+    method rev($s)          { $no_color                                                  ? $s   : "\e[7m$s\e[0m" }
+    method red($s)          { $no_color                                                  ? $s   : "\e[31m$s\e[0m" }
+    method green($s)        { $no_color                                                  ? $s   : "\e[32m$s\e[0m" }
+    method yellow($s)       { $no_color                                                  ? $s   : "\e[33m$s\e[0m" }
+    method magenta($s)      { $no_color                                                  ? $s   : "\e[35m$s\e[0m" }
+    method cyan($s)         { $no_color                                                  ? $s   : "\e[36m$s\e[0m" }
+    method gray($s)         { $no_color                                                  ? $s   : "\e[90m$s\e[0m" }
+    method is_ci()          { ( exists $ENV{CI} || exists $ENV{CONTINUOUS_INTEGRATION} ) ? true : false }
+    method is_tty()         { ( -t STDIN && -t STDOUT && !$self->is_ci() )               ? true : false }
+    method supports_raw()   { $is_windows                                                ? ( $win32_backend ne 'none' ? true : false ) : $posix_ok }
+    method is_interactive() { ( $self->is_tty() && $self->supports_raw() )               ? true                                        : false }
 
     method get_size() {
         my ( $rows, $cols ) = !$is_windows && qx[stty size 2>/dev/null] =~ /^(\d+)\s+(\d+)$/ ? ( $1, $2 ) : ( 24, 80 );
@@ -79,11 +193,11 @@ class Xeno::UX v0.0.1 {
         $cols = $ENV{COLUMNS} if defined $ENV{COLUMNS} && $ENV{COLUMNS} =~ /^\d+$/;
         return ( $rows, $cols );
     }
-    method show_cursor() { print "\e[?25h" if $self->is_interactive; }
-    method hide_cursor() { print "\e[?25l" if $self->is_interactive; }
+    method show_cursor() { print "\e[?25h" if $self->is_interactive(); }
+    method hide_cursor() { print "\e[?25l" if $self->is_interactive(); }
 
     method enter_alt_screen() {
-        return if $in_alt_screen || !$self->is_interactive;
+        return if $in_alt_screen || !$self->is_interactive();
         print "\e[?1049h\e[H";
         $in_alt_screen = 1;
     }
@@ -95,27 +209,22 @@ class Xeno::UX v0.0.1 {
     }
 
     method enable_raw() {
-        return if $raw_active || !$self->is_interactive;
+        return if $raw_active || !$self->is_interactive();
         if ($is_windows) {
-            require Win32::API;
-            my $GetStdHandle   = Win32::API->new( 'kernel32', 'HANDLE GetStdHandle(DWORD nStdHandle)' );
-            my $GetConsoleMode = Win32::API->new( 'kernel32', 'BOOL GetConsoleMode(HANDLE hConsoleHandle, LPDWORD lpMode)' );
-            my $SetConsoleMode = Win32::API->new( 'kernel32', 'BOOL SetConsoleMode(HANDLE hConsoleHandle, DWORD dwMode)' );
-            $h_in  = $GetStdHandle->Call(-10);
-            $h_out = $GetStdHandle->Call(-11);
-            my $buf_in  = pack 'L', 0;
-            my $buf_out = pack 'L', 0;
-            $GetConsoleMode->Call( $h_in,  $buf_in );
-            $GetConsoleMode->Call( $h_out, $buf_out );
-            $orig_mode_in  = unpack 'L', $buf_in;
-            $orig_mode_out = unpack 'L', $buf_out;
+            return if $win32_backend eq 'none';
+            $h_in  = $win32_api->{get_std_handle}->(-10);
+            $h_out = $win32_api->{get_std_handle}->(-11);
+            return unless defined($h_in) && defined($h_out);
+            $orig_mode_in  = $win32_api->{get_mode}->($h_in);
+            $orig_mode_out = $win32_api->{get_mode}->($h_out);
+            return unless defined($orig_mode_in) && defined($orig_mode_out);
             my $raw_in  = ( $orig_mode_in & ~( 0x0002 | 0x0004 ) ) | 0x0200;
             my $raw_out = $orig_mode_out | 0x0004;
-            $SetConsoleMode->Call( $h_in,  $raw_in );
-            $SetConsoleMode->Call( $h_out, $raw_out );
+            $win32_api->{set_mode}->( $h_in,  $raw_in );
+            $win32_api->{set_mode}->( $h_out, $raw_out );
         }
         else {
-            require POSIX;
+            return unless $posix_ok;
             $termios = POSIX::Termios->new;
             $termios->getattr( fileno STDIN );
             $orig_lflag = $termios->getlflag;
@@ -130,11 +239,9 @@ class Xeno::UX v0.0.1 {
         $self->leave_alt_screen();
         $self->show_cursor();
         if ($is_windows) {
-            require Win32::API;
-            if ( defined $orig_mode_in ) {
-                my $SetConsoleMode = Win32::API->new( 'kernel32', 'BOOL SetConsoleMode(HANDLE hConsoleHandle, DWORD dwMode)' );
-                $SetConsoleMode->Call( $h_in,  $orig_mode_in );
-                $SetConsoleMode->Call( $h_out, $orig_mode_out );
+            if ( $win32_backend ne 'none' && defined $orig_mode_in && defined $orig_mode_out ) {
+                $win32_api->{set_mode}->( $h_in,  $orig_mode_in );
+                $win32_api->{set_mode}->( $h_out, $orig_mode_out );
             }
         }
         elsif ( defined $termios && $raw_active ) {
@@ -146,12 +253,9 @@ class Xeno::UX v0.0.1 {
 
     method cleanup_process() {
         $self->restore();
-        if ( $is_windows && defined $orig_cp ) {
-            require Win32::API;
-            my $SetConsoleOutputCP = Win32::API->new( 'kernel32', 'BOOL SetConsoleOutputCP(UINT wCodePageID)' );
-            my $SetConsoleCP       = Win32::API->new( 'kernel32', 'BOOL SetConsoleCP(UINT wCodePageID)' );
-            $SetConsoleOutputCP->Call($orig_cp);
-            $SetConsoleCP->Call($orig_cp);
+        if ( $is_windows && $win32_backend ne 'none' && defined $orig_cp ) {
+            $win32_api->{set_output_cp}->($orig_cp);
+            $win32_api->{set_input_cp}->($orig_cp);
         }
     }
 
@@ -208,7 +312,7 @@ class Xeno::UX v0.0.1 {
             node_open   => $ascii_mode ? '[-] '  : '▾ ',
             node_close  => $ascii_mode ? '[+] '  : '▸ ',
             node_leaf   => $ascii_mode ? ' *  '  : ' • ',
-            pass_icon   => $ascii_mode ? '[OK]'  : '✔',
+            pass_icon   => $ascii_mode ? '[OK] ' : '✔',
             fail_icon   => $ascii_mode ? '[ERR]' : '✖',
             wait_icon   => $ascii_mode ? '[-]'   : '•',
             rule_char   => $ascii_mode ? '-'     : '─',
@@ -219,10 +323,22 @@ class Xeno::UX v0.0.1 {
     }
 
     method ask_bool( $prompt, $default = true ) {
-        return $default unless $self->is_interactive();
+        return $default unless $self->is_tty();
+        my $hint = $default ? '[Y/n]' : '[y/N]';
+
+        # Plain-text cooked line fallback when raw FFI / termios is unavailable
+        if ( !$self->supports_raw() ) {
+            printf '%s %s ', $prompt, $self->gray($hint);
+            my $line = <STDIN>;
+            return $default unless defined $line;
+            $line = trim($line);
+            return $default if $line eq '';
+            return true     if $line =~ /\A(?:y|yes|1|true)\z/i;
+            return false    if $line =~ /\A(?:n|no|0|false)\z/i;
+            return $default;
+        }
         $self->enable_raw();
         $self->hide_cursor();
-        my $hint = $default ? '[Y/n]' : '[y/N]';
         printf '%s %s ', $prompt, $self->gray($hint);
         while (1) {
             my $k = $self->read_key();
@@ -243,7 +359,16 @@ class Xeno::UX v0.0.1 {
     }
 
     method ask_string( $prompt, $default = '' ) {
-        return $default unless $self->is_interactive();
+        return $default unless $self->is_tty();
+
+        # Plain-text cooked line fallback
+        if ( !$self->supports_raw() ) {
+            print length($default) ? "$prompt [$default]: " : "$prompt: ";
+            my $line = <STDIN>;
+            return $default unless defined $line;
+            $line =~ s/\r?\n\z//;
+            return length($line) ? $line : $default;
+        }
         $self->enable_raw();
         my $buffer     = '';
         my $cursor_pos = 0;
@@ -292,7 +417,22 @@ class Xeno::UX v0.0.1 {
     }
 
     method select( $title, @options ) {
-        return $options[0] unless $self->is_interactive();
+        return undef       unless @options;
+        return $options[0] unless $self->is_tty();
+
+        # Plain-text numbered menu fallback
+        if ( !$self->supports_raw() ) {
+            say $self->bold($title);
+            for my $i ( 0 .. $#options ) {
+                printf "  %d) %s\n", $i + 1, $options[$i];
+            }
+            printf "Select [1-%d] (default 1): ", scalar(@options);
+            my $line = <STDIN>;
+            return $options[0] unless defined $line;
+            $line = trim($line);
+            return $options[ $line - 1 ] if $line =~ /\A\d+\z/ && $line >= 1 && $line <= @options;
+            return $options[0];
+        }
         $self->enable_raw();
         $self->hide_cursor();
         my $selected = 0;
@@ -327,8 +467,6 @@ class Xeno::UX v0.0.1 {
             my @res;
             for my $it (@$items) {
                 my $node = {%$it};
-
-                # Crucial: assign parent_id to leaf nodes as well!
                 $node->{depends_on} //= $parent_id if defined $parent_id;
                 $node->{children} = $it->{children} && ref( $it->{children} ) eq 'ARRAY' ? [ __SUB__->( $it->{children}, $node->{id} ) ] : [];
                 push @res, $node;
@@ -355,8 +493,6 @@ class Xeno::UX v0.0.1 {
             return @roots;
         }
         my @tree = $is_nested_input ? process_nested($input_items) : process_flat($input_items);
-
-        # Flatten tree into display order with connected branch lines
         my sub flatten_tree ( $node, $prefix = '', $is_last = 1, $is_root = 1 ) {
             my @flat;
             my $branch       = '';
@@ -376,7 +512,6 @@ class Xeno::UX v0.0.1 {
         my @entries    = map { flatten_tree( $tree[$_], '', ( $_ == $#tree ), 1 ) } 0 .. $#tree;
         my @flat_nodes = map { $_->{node} } @entries;
         my %node_map   = map { $_->{id} => $_ } @flat_nodes;
-        #
         my $is_active;
         $is_active = sub ($node) {
             return 0 unless $node->{val};
@@ -393,15 +528,38 @@ class Xeno::UX v0.0.1 {
             }
             return 0;
         }
-        return { map { $_->{id} => $is_active->($_) } @flat_nodes } unless $self->is_interactive();
-        #
+        return { map { $_->{id} => $is_active->($_) } @flat_nodes } unless $self->is_tty();
+
+        # Plain-text cooked toggle menu fallback
+        if ( !$self->supports_raw() ) {
+            while (1) {
+                say $self->bold($title);
+                for my $i ( 0 .. $#entries ) {
+                    my $entry    = $entries[$i];
+                    my $node     = $entry->{node};
+                    my $disabled = is_disabled($node);
+                    my $box      = $disabled ? '[-]'                             : ( $node->{val} ? '[x]' : '[ ]' );
+                    my $extra    = $disabled ? " (requires $node->{depends_on})" : '';
+                    printf "  %2d) %s%s %s%s\n", $i + 1, $entry->{prefix}, $box, $node->{label}, $extra;
+                }
+                print "Enter number(s) to toggle, or press Enter to confirm: ";
+                my $line = <STDIN>;
+                last unless defined $line;
+                $line = trim($line);
+                last if $line eq '';
+                for my $tok ( split /[\s,]+/, $line ) {
+                    next unless $tok =~ /\A\d+\z/ && $tok >= 1 && $tok <= @entries;
+                    my $cur = $entries[ $tok - 1 ]{node};
+                    $cur->{val} = $cur->{val} ? 0 : 1 unless is_disabled($cur);
+                }
+            }
+            return { map { $_->{id} => $is_active->($_) } @flat_nodes };
+        }
         $self->enable_raw();
         $self->hide_cursor();
         my $selected = 0;
         my $lines    = scalar @entries;
         print $self->bold($title) . ' ' . $self->gray('(SPACE toggles, ENTER confirms)') . ( "\n" x ( $lines + 1 ) );
-
-        # Ensure initial cursor starts on the first ENABLED item
         if ( is_disabled( $entries[$selected]{node} ) ) {
             for my $i ( 0 .. $#entries ) {
                 if ( !is_disabled( $entries[$i]{node} ) ) {
@@ -429,8 +587,6 @@ class Xeno::UX v0.0.1 {
             }
             my $k = $self->read_key();
             exit 1 if $k eq 'CTRL_C';
-
-            # Navigation: Skips disabled leaves at any depth level
             if ( $k eq 'UP' ) {
                 my $next = $selected;
                 for ( 1 .. $#entries ) {
@@ -483,12 +639,7 @@ class Xeno::UX v0.0.1 {
     }
 
     method show_deps( $root, $use_alt = 0 ) {
-        return 1 unless $self->is_interactive();
-        $self->enter_alt_screen() if $use_alt;
-        $self->enable_raw();
-        $self->hide_cursor();
-
-        # Summary Counts
+        return 1 unless $self->is_tty();
         my %counts = ( install => 0, upgrade => 0, installed => 0 );
         my @queue  = ($root);
         while (@queue) {
@@ -499,10 +650,32 @@ class Xeno::UX v0.0.1 {
         }
         my $summary = sprintf '%s (%d to install, %d to upgrade, %d cached/system)', $self->bold( "Plan for " . $self->cyan( $root->{name} ) ),
             $counts{install}, $counts{upgrade}, $counts{installed};
+
+        # Plain-text fallback when raw FFI / termios is unavailable
+        if ( !$self->supports_raw() ) {
+            say $summary;
+            for my $entry ( $self->_flatten_deps($root) ) {
+                my $n  = $entry->{node};
+                my $st = lc( $n->{status} // 'install' );
+                my $badge
+                    = $st eq 'install' ? '[INSTALL]' :
+                    $st eq 'upgrade'   ? '[UPGRADE]' :
+                    $st eq 'installed' ? '[CACHED]' :
+                    $st eq 'system'    ? '[SYSTEM]' :
+                    "[$st]";
+                printf "  %-32s %-12s %-8s %-14s %s\n", $entry->{prefix} . $n->{name}, ( $n->{version} // 'latest' ), ( $n->{type} // 'local' ),
+                    ( $n->{source} // 'default' ), $badge;
+            }
+            return $self->ask_bool( 'Continue?', true ) ? 1 : 0;
+        }
+        $self->enter_alt_screen() if $use_alt;
+        $self->enable_raw();
+        $self->hide_cursor();
         my $selected       = 0;
         my $scroll_offset  = 0;
         my $rendered_lines = 0;
         my $show_details   = 1;
+
         while (1) {
             my @flat = $self->_flatten_deps($root);
             $selected = $#flat if $selected > $#flat;
@@ -530,12 +703,10 @@ class Xeno::UX v0.0.1 {
                 print "\e[H";
             }
             my $lines_drawn = 0;
-            #
             say "\r\e[2K$summary";
             say "\r\e[2K" . $self->gray( sprintf '  %-30s %-12s %-8s %-16s %s', qw[PACKAGE VERSION TYPE SOURCE STATUS] );
             say "\r\e[2K" . $self->gray( $self->sym('rule_char') x 80 );
             $lines_drawn += 3;
-            #
             my $end_idx = ( $scroll_offset + $max_window - 1 ) < $#flat ? ( $scroll_offset + $max_window - 1 ) : $#flat;
             for my $i ( $scroll_offset .. $end_idx ) {
                 my $entry  = $flat[$i];
@@ -559,8 +730,6 @@ class Xeno::UX v0.0.1 {
                 printf " %-12s %s %-16s %s\n", $n->{version} // 'latest', $type_str, $n->{source} // 'default', $badge;
                 $lines_drawn++;
             }
-
-            # Scroll indicator
             my $above      = $scroll_offset;
             my $below      = $#flat - $end_idx;
             my $scroll_msg = '';
@@ -569,7 +738,6 @@ class Xeno::UX v0.0.1 {
             say "\r\e[2K" . $self->dim( '  ' . $scroll_msg );
             $lines_drawn++;
 
-            # Details
             if ( $show_details && @flat ) {
                 my $cur        = $flat[$selected]->{node};
                 my @prereqs    = map { $_->{name} } @{ $cur->{deps} // [] };
@@ -581,13 +749,9 @@ class Xeno::UX v0.0.1 {
                 printf "\r\e[2K    %s %s\n", $self->gray('Prereqs:'), $prereq_str;
                 $lines_drawn += 4;
             }
-
-            # Footer
             say "\r\e[2K" . $self->gray( $self->sym('rule_char') x 80 );
             say "\r\e[2K " . $self->gray('[↑/↓] Navigate  [SPACE] Toggle  [c/ENTER] Continue  [d] Details  [q] Abort');
             $lines_drawn += 2;
-
-            # Clear contraction diff (eliminates ghost lines on branch collapse & 'd' toggle)
             if ( $rendered_lines > $lines_drawn ) {
                 my $diff = $rendered_lines - $lines_drawn;
                 say "\r\e[2K" for 1 .. $diff;
@@ -661,7 +825,7 @@ class Xeno::UX v0.0.1 {
 
     method task_log($msg) {
         if ( !$self->is_interactive() ) {
-            say '    » ' . $msg;
+            say '    ' . ( $ascii_mode ? '>> ' : '» ' ) . $msg;
             return;
         }
         push @$task_logs, $msg;
@@ -709,4 +873,6 @@ class Xeno::UX v0.0.1 {
     method task_finish() {
         print "\n" if $self->is_interactive();
     }
-} 1;
+};
+#
+1;

@@ -222,8 +222,6 @@ class Xeno::Probe v0.0.1 {
                             last;
                         }
                     }
-
-                    # Also match versioned .so.X or .X.dylib if unversioned symlink is absent
                     if ( !$found_shared && !$target_abi->is_windows && opendir( my $dh, $d ) ) {
                         my $pat = $target_abi->is_apple ? qr/\Alib\Q$name\E\..*\.dylib\z/ : qr/\Alib\Q$name\E\.so\.\d/;
                         my ($ver_hit) = sort grep { /$pat/ && -e File::Spec->catfile( $d, $_ ) } readdir($dh);
@@ -261,8 +259,6 @@ class Xeno::Probe v0.0.1 {
     method parse_pc_file ( $pc_path, %opts ) {
         die "pkg-config file '$pc_path' does not exist\n" unless defined $pc_path && -f $pc_path;
         my $raw = Xeno::Util::read_text($pc_path);
-
-        # Join backslash-escaped line continuations
         $raw =~ s/\\\r?\n//g;
         my $sysroot = $opts{sysroot} // $target_abi->sysroot;
         my %vars    = ( pcfiledir => dirname($pc_path) );
@@ -281,11 +277,9 @@ class Xeno::Probe v0.0.1 {
             /ger;
         };
         for my $line ( split /\r?\n/, $raw ) {
-            $line =~ s/\A\s+//;
+            $line                        =~ s/\A\s+//;
             next if $line eq '' || $line =~ /\A#/;
-
-            # Strip trailing comments after whitespace (e.g., "foo # comment")
-            $line =~ s/\s+#.*\z//;
+            $line                        =~ s/\s+#.*\z//;
             if ( $line =~ /\A([A-Za-z0-9_]+)\s*=\s*(.*)\z/ ) {
                 my ( $k, $v ) = ( $1, trim($2) );
                 $vars{$k} = $expand->($v);
@@ -348,8 +342,6 @@ class Xeno::Probe v0.0.1 {
         my $parse_reqs = sub ($str) {
             return [] unless defined $str && $str =~ /\S/;
             my @reqs;
-
-            # Normalize commas to spaces, then group "<pkg> [<op> <ver>]"
             my @parts = grep { $_ ne '' } split /[\s,]+/, $str;
             for ( my $i = 0; $i < @parts; $i++ ) {
                 my $pkg = $parts[$i];
@@ -449,10 +441,19 @@ class Xeno::Probe v0.0.1 {
 
     method probe_cmake ( $name, %opts ) {
         return undef unless can_probe_target( $target_abi, $host_abi );
+        my $lname    = lc($name);
+        my $gnu_arch = ( split /-/, $target_abi->gnu_triple )[0];
+        my @lib_subs = ( 'lib', 'lib64', 'share' );
+        push @lib_subs, File::Spec->catdir( 'lib', "$gnu_arch-linux-" . $target_abi->libc ) if $target_abi->os eq 'linux';
         my ( $found_cfg, $found_ver_file, $prefix_dir );
         for my $base ( $self->_cmake_search_dirs ) {
             next unless -d $base;
-            for my $cand_dir ( $base, File::Spec->catdir( $base, $name ), File::Spec->catdir( $base, lc($name) ) ) {
+            my @cands = ( $base, File::Spec->catdir( $base, $name ), File::Spec->catdir( $base, $lname ), File::Spec->catdir( $base, 'cmake' ) );
+            for my $ls (@lib_subs) {
+                push @cands, File::Spec->catdir( $base, $ls, 'cmake', $name ), File::Spec->catdir( $base, $ls, 'cmake', $lname ),
+                    File::Spec->catdir( $base, $ls, $name, 'cmake' ), File::Spec->catdir( $base, $ls, $lname, 'cmake' );
+            }
+            for my $cand_dir ( Xeno::Util::dedup_first(@cands) ) {
                 next unless -d $cand_dir;
                 opendir( my $dh, $cand_dir ) or next;
                 my @files = sort readdir($dh);
@@ -467,46 +468,117 @@ class Xeno::Probe v0.0.1 {
                 }
                 if ( defined $found_cfg ) {
                     $prefix_dir = dirname($cand_dir);
-                    $prefix_dir = dirname($prefix_dir) if basename($prefix_dir) =~ /\A(?:cmake|lib|share)\z/i;
+                    $prefix_dir = dirname($prefix_dir) if basename($prefix_dir) =~ /\A(?:cmake|lib|lib64|share)\z/i;
+                    $prefix_dir = dirname($prefix_dir) if basename($prefix_dir) =~ /\A(?:cmake|lib|lib64|share)\z/i;
                     last;
                 }
             }
             last if defined $found_cfg;
         }
-        return undef unless defined $found_cfg;
-        my $ver;
-        if ( defined $found_ver_file && -f $found_ver_file ) {
-            my $txt = eval { Xeno::Util::read_text($found_ver_file) } // '';
-            $ver = $1 if $txt =~ /set\s*\(\s*PACKAGE_VERSION\s+"?([^"\s\)]+)"?\s*\)/i;
+        if ( defined $found_cfg ) {
+            my $ver;
+            if ( defined $found_ver_file && -f $found_ver_file ) {
+                my $txt = eval { Xeno::Util::read_text($found_ver_file) } // '';
+                $ver = $1 if $txt =~ /set\s*\(\s*PACKAGE_VERSION\s+"?([^"\s\)]+)"?\s*\)/i;
+            }
+            my @inc   = grep { -d $_ } ( ( defined $prefix_dir ? File::Spec->catdir( $prefix_dir, 'include' ) : () ), $self->_include_search_dirs );
+            my @ldirs = grep { -d $_ } ( ( defined $prefix_dir ? File::Spec->catdir( $prefix_dir, 'lib' )     : () ), $self->_lib_search_dirs );
+            return Xeno::Receipt->new(
+                name              => $opts{receipt_name} // $name,
+                version           => $ver,
+                kind              => 'library',
+                source            => 'system',
+                provider          => 'cmake',
+                abi_key           => $target_abi->abi_key('library'),
+                prefix            => $prefix_dir,
+                include_dirs      => [ Xeno::Util::dedup_first(@inc) ],
+                lib_dirs          => [ Xeno::Util::dedup_first(@ldirs) ],
+                cmake_prefix_dirs => [ dirname($found_cfg) ]
+            );
         }
-        my @inc   = grep { -d $_ } ( ( defined $prefix_dir ? File::Spec->catdir( $prefix_dir, 'include' ) : () ), $self->_include_search_dirs );
-        my @ldirs = grep { -d $_ } ( ( defined $prefix_dir ? File::Spec->catdir( $prefix_dir, 'lib' )     : () ), $self->_lib_search_dirs );
-        return Xeno::Receipt->new(
-            name              => $opts{receipt_name} // $name,
-            version           => $ver,
-            kind              => 'library',
-            source            => 'system',
-            provider          => 'cmake',
-            abi_key           => $target_abi->abi_key('library'),
-            prefix            => $prefix_dir,
-            include_dirs      => [ Xeno::Util::dedup_first(@inc) ],
-            lib_dirs          => [ Xeno::Util::dedup_first(@ldirs) ],
-            cmake_prefix_dirs => [ dirname($found_cfg) ]
-        );
+
+        # Optional cmake --find-package CLI probe when unpinned and on host
+        if ( !defined($cmake_dirs) &&
+            !defined( $target_abi->sysroot )  &&
+            !$target_abi->is_cross($host_abi) &&
+            ( $opts{use_cmake_cli} // true )  &&
+            !$opts{has_version} ) {
+            if ( my $cmake = Xeno::Util::find_in_env_path( 'cmake', \%ENV, $host_abi ) ) {
+                my $cid  = $target_abi->is_apple ? 'Clang' : 'GNU';
+                my $lang = $opts{language} // 'CXX';
+                my sub cap (@cmd) {
+                    open my $old_err, '>&', \*STDERR;
+                    open STDERR,      '>',  File::Spec->devnull;
+                    my $ok = open my $fh, '-|', @cmd;
+                    open STDERR, '>&', $old_err if $old_err;
+                    close $old_err if $old_err;
+                    return ( '', -1 ) unless $ok;
+                    local $/;
+                    my $out = <$fh> // '';
+                    close $fh;
+                    return ( $out, $? >> 8 );
+                }
+                my ( $cout, $crc ) = cap( $cmake, '--find-package', "-DNAME=$name", "-DCOMPILER_ID=$cid", "-DLANGUAGE=$lang", '-DMODE=COMPILE' );
+                my ( $lout, $lrc ) = cap( $cmake, '--find-package', "-DNAME=$name", "-DCOMPILER_ID=$cid", "-DLANGUAGE=$lang", '-DMODE=LINK' );
+                if ( $crc == 0 && $lrc == 0 ) {
+                    my ( @inc, @def, @cflags, @ldirs, @libs, @ldflags );
+                    for my $tok ( split_shell_words("$cout $lout") ) {
+                        if    ( $tok =~ /\A-I(.+)\z/ ) { push @inc,    File::Spec->canonpath($1) }
+                        elsif ( $tok =~ /\A-D(.+)\z/ ) { push @def,    $1 }
+                        elsif ( $tok =~ /\A-L(.+)\z/ ) { push @ldirs,  File::Spec->canonpath($1) }
+                        elsif ( $tok =~ /\A-l(.+)\z/ ) { push @libs,   $1 }
+                        elsif ( $tok =~ /\A-/ )        { push @cflags, $tok }
+                        elsif ( $tok =~ /\.(?:so(?:\..*)?|dylib|dll|a|lib)\z/i && -f $tok ) {
+                            push @ldirs,   dirname($tok);
+                            push @ldflags, $tok;
+                        }
+                    }
+                    return Xeno::Receipt->new(
+                        name         => $opts{receipt_name} // $name,
+                        kind         => ( @libs || @ldflags ) ? 'library' : 'header_only',
+                        source       => 'system',
+                        provider     => 'cmake',
+                        abi_key      => $target_abi->abi_key('library'),
+                        include_dirs => [ Xeno::Util::dedup_first(@inc) ],
+                        defines      => [ Xeno::Util::dedup_first(@def) ],
+                        cflags       => [ Xeno::Util::dedup_first(@cflags) ],
+                        lib_dirs     => [ Xeno::Util::dedup_first(@ldirs) ],
+                        libs         => [ Xeno::Util::dedup_last(@libs) ],
+                        ldflags      => [ Xeno::Util::dedup_first(@ldflags) ]
+                    );
+                }
+            }
+        }
+        return undef;
     }
 
     method probe_alien ( $name, %opts ) {
-
-        # Alien::* only reflects host Perl's compiled environment
         return undef if $target_abi->is_cross($host_abi) || ( defined $target_abi->sysroot && $target_abi->sysroot ne '' );
-        my $mod    = $name =~ /\AAlien::/ ? $name : "Alien::$name";
-        my $loaded = eval "require $mod; 1";
-        return undef unless $loaded;
-        my $ver = eval { $mod->version };
-        my @cf  = $mod->can('cflags')       ? split_shell_words( eval { $mod->cflags } ) : ();
-        my @lf  = $mod->can('libs')         ? split_shell_words( eval { $mod->libs } )   : ();
-        my @dyn = $mod->can('dynamic_libs') ? eval                              { $mod->dynamic_libs } : ();
-        my @bin = $mod->can('bin_dir')      ? grep { defined && $_ ne '' } eval { $mod->bin_dir }      : ();
+        my @candidates = $name =~ /\AAlien::/ ? ($name) : ("Alien::$name");
+        push @candidates, 'Alien::' . ucfirst($name) if $name !~ /::/ && $name =~ /\A[a-z]/;
+        my $mod;
+        for my $cand (@candidates) {
+            if ( eval { builtin::load_module($cand); 1 } && $cand->can('cflags') && $cand->can('libs') ) {
+                $mod = $cand;
+                last;
+            }
+        }
+        return undef unless defined $mod;
+        my $inv = $mod;
+        my $ver = eval { $inv->version };
+        if ( !defined $ver && $mod->can('new') ) {
+            my $obj = eval { $mod->new };
+            if ( defined $obj ) {
+                $inv = $obj;
+                $ver = eval { $inv->version };
+            }
+        }
+        my $cf_raw = ( $opts{static} && $inv->can('cflags_static') ) ? eval { $inv->cflags_static } : eval { $inv->cflags };
+        my $lf_raw = ( $opts{static} && $inv->can('libs_static') )   ? eval { $inv->libs_static }   : eval { $inv->libs };
+        my @cf     = split_shell_words($cf_raw);
+        my @lf     = split_shell_words($lf_raw);
+        my @dyn    = $inv->can('dynamic_libs') ? eval                              { $inv->dynamic_libs } : ();
+        my @bin    = $inv->can('bin_dir')      ? grep { defined && $_ ne '' } eval { $inv->bin_dir }      : ();
         my ( @inc, @defs, @other_cf );
 
         for my $tok (@cf) {
@@ -631,22 +703,16 @@ class Xeno::Probe v0.0.1 {
 
     method _receipt_satisfies ( $receipt, $spec, %opts ) {
         return false unless defined $receipt;
-
-        # Version constraint check (normalizing OS distro revisions first)
         if ( $spec->has_version ) {
             return false unless defined $receipt->version && $receipt->version ne '';
             my $norm = Xeno::Version->normalize_distro( $receipt->version ) // $receipt->version;
             my $ok   = eval { $spec->matches_version($norm) };
             return false unless $ok;
         }
-
-        # Static linkage verification
         my $want_static = $target_abi->is_static || ( defined $spec->option('shared') && !$spec->option('shared') );
         if ( $want_static && $receipt->kind eq 'library' && !( $receipt->static_libs ) ) {
             return false;
         }
-
-        # Unverifiable explicit build options guardrail (for unqualified system reuse)
         if ( !$opts{allow_unverified_options} && $spec->has_options ) {
             my $sopts = $spec->options;
             for my $k ( keys %$sopts ) {
@@ -666,6 +732,7 @@ class Xeno::Probe v0.0.1 {
         my %probe_opts = (
             receipt_name => $name,
             static       => $target_abi->is_static || ( defined $spec->option('shared') && !$spec->option('shared') ),
+            has_version  => $spec->has_version,
             includes     => $opts{includes},
             links        => $opts{links}
         );

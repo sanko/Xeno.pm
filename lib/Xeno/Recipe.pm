@@ -30,8 +30,8 @@ class Xeno::Recipe v0.0.1 {
     field $version_order      : param = [];
     field $url_aliases        : param = {};
     field $url_alias_order    : param = [];
-    field $prereqs_spec       : param = [];
-    field $extsources_spec    : param = [];
+    field $prereqs_spec       : param : reader = [];
+    field $extsources_spec    : param : reader = [];
     field $patches_spec       : param = [];
     field $components_spec    : param = {};
     field $component_order    : param = [];
@@ -119,8 +119,6 @@ class Xeno::Recipe v0.0.1 {
         return true if $u =~ m{\Agit(?:[+][a-z0-9_-]+)?://}i || $u =~ m{\.git\z}i || $u =~ m{\Agit@[^:]+:}i;
         return false;
     }
-
-    # Stable content digest for a directory of patch files.
     my sub _patch_dir_digest ($dir) {
         my @entries;
         File::Find::find(
@@ -129,21 +127,16 @@ class Xeno::Recipe v0.0.1 {
                     return unless -f $File::Find::name;
                     my $rel = File::Spec->abs2rel( $File::Find::name, $dir );
                     $rel =~ s{\\}{/}g;
-                    push @entries, $rel . "\0" . sha256_hex( Xeno::Util::read_bytes( $File::Find::name ) );
+                    push @entries, $rel . "\0" . sha256_hex( Xeno::Util::read_bytes($File::Find::name) );
                 }
             },
             $dir
         );
         return sha256_hex( join( "\n", sort @entries ) );
     }
-
-    # Flatten xmake-style patch arguments into a list of spec hashrefs.
-    # Accepts flat (path, sha256, path2, sha2562, ...) lists, arrayrefs and
-    # hashref specs, so both Exotic and xmake recipe idioms work.
     my sub _looks_like_url ($s) {
         return defined($s) && !ref($s) && $s =~ m{\A(?:https?|ftp|file)://}i;
     }
-
     my sub _patch_specs_from (@list) {
         my @out;
         my $i = 0;
@@ -170,7 +163,6 @@ class Xeno::Recipe v0.0.1 {
         }
         return @out;
     }
-
     my sub _finalize_patch_meta ($p) {
         return if defined $p->{sha256};
         if ( defined $p->{path} ) {
@@ -203,7 +195,7 @@ class Xeno::Recipe v0.0.1 {
                 $base ne '' ? File::Spec->catdir( $base, 'xeno', 'cache', 'repos', 'default' ) :
                 File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'repos', 'default' );
         }
-        my $xdg = $ENV{XDG_CACHE_HOME};
+        my $xdg = $ENV{XENO_CACHE_HOME};
         return
             defined($xdg) &&
             $xdg ne '' ? File::Spec->catdir( $xdg, 'xeno', 'repos', 'default' ) :
@@ -288,13 +280,13 @@ class Xeno::Recipe v0.0.1 {
         {
             no strict 'refs';
             no warnings 'redefine';
-            *{"${pkg}::name"}        = sub ( $v = undef ) { $CURRENT_DEF->{name}        = $v if defined $v; $CURRENT_DEF->{name} };
-            *{"${pkg}::description"} = sub ( $v = undef ) { $CURRENT_DEF->{description} = $v if defined $v; $CURRENT_DEF->{description} };
-            *{"${pkg}::homepage"}    = sub ( $v = undef ) { $CURRENT_DEF->{homepage}    = $v if defined $v; $CURRENT_DEF->{homepage} };
-            *{"${pkg}::license"}     = sub ( $v = undef ) { $CURRENT_DEF->{license}     = $v if defined $v; $CURRENT_DEF->{license} };
-            *{"${pkg}::kind"}        = sub ( $v = undef ) { $CURRENT_DEF->{kind}        = $v if defined $v; $CURRENT_DEF->{kind} };
-            *{"${pkg}::github"}      = sub ( $v = undef ) { $CURRENT_DEF->{github}      = $v if defined $v; $CURRENT_DEF->{github} };
-            *{"${pkg}::git_url"}     = sub ( $v = undef ) { $CURRENT_DEF->{git_url}     = $v if defined $v; $CURRENT_DEF->{git_url} };
+            *{"${pkg}::name"}           = sub ( $v = undef ) { $CURRENT_DEF->{name}        = $v if defined $v; $CURRENT_DEF->{name} };
+            *{"${pkg}::description"}    = sub ( $v = undef ) { $CURRENT_DEF->{description} = $v if defined $v; $CURRENT_DEF->{description} };
+            *{"${pkg}::homepage"}       = sub ( $v = undef ) { $CURRENT_DEF->{homepage}    = $v if defined $v; $CURRENT_DEF->{homepage} };
+            *{"${pkg}::license"}        = sub ( $v = undef ) { $CURRENT_DEF->{license}     = $v if defined $v; $CURRENT_DEF->{license} };
+            *{"${pkg}::kind"}           = sub ( $v = undef ) { $CURRENT_DEF->{kind}        = $v if defined $v; $CURRENT_DEF->{kind} };
+            *{"${pkg}::github"}         = sub ( $v = undef ) { $CURRENT_DEF->{github}      = $v if defined $v; $CURRENT_DEF->{github} };
+            *{"${pkg}::git_url"}        = sub ( $v = undef ) { $CURRENT_DEF->{git_url}     = $v if defined $v; $CURRENT_DEF->{git_url} };
             *{"${pkg}::github_release"} = sub ( $fn, %o ) { return { github_release => $fn, %o } };
             *{"${pkg}::github_archive"} = sub (%o) { return { github_archive => ( $o{tag} // '$(version)' ), strip_components => 1, %o } };
             *{"${pkg}::driver"}         = sub ( $d = undef, @args ) {
@@ -307,24 +299,24 @@ class Xeno::Recipe v0.0.1 {
                 if ( ref( $args[-1] ) eq 'HASH' && defined $args[-1]{alias} ) {
                     my $meta = pop @args;
                     my $al   = $meta->{alias};
-                    push @{ $CURRENT_DEF->{url_alias_order} }, $al unless exists $CURRENT_DEF->{url_aliases}{$al};
+                    push @{ $CURRENT_DEF->{url_alias_order} },  $al unless exists $CURRENT_DEF->{url_aliases}{$al};
                     push @{ $CURRENT_DEF->{url_aliases}{$al} }, @args;
                     return;
                 }
                 if ( @args >= 2 &&
-                    !ref( $args[0] ) &&
+                    !ref( $args[0] )   &&
                     $args[0] !~ m{://} &&
                     ( ref( $args[1] ) eq 'ARRAY' || ( defined( $args[1] ) && $args[1] =~ m{://|git@} ) ) ) {
                     die "Aliased urls(...) expects key => value pairs\n" unless @args % 2 == 0;
                     for ( my $i = 0; $i < @args; $i += 2 ) {
                         my ( $al, $val ) = ( $args[$i], $args[ $i + 1 ] );
                         my @list = ref($val) eq 'ARRAY' ? @$val : ($val);
-                        push @{ $CURRENT_DEF->{url_alias_order} }, $al unless exists $CURRENT_DEF->{url_aliases}{$al};
+                        push @{ $CURRENT_DEF->{url_alias_order} },  $al unless exists $CURRENT_DEF->{url_aliases}{$al};
                         push @{ $CURRENT_DEF->{url_aliases}{$al} }, @list;
                     }
                 }
                 else {
-                    push @{ $CURRENT_DEF->{url_alias_order} }, 'default' unless exists $CURRENT_DEF->{url_aliases}{default};
+                    push @{ $CURRENT_DEF->{url_alias_order} },      'default' unless exists $CURRENT_DEF->{url_aliases}{default};
                     push @{ $CURRENT_DEF->{url_aliases}{default} }, @args;
                 }
             };
@@ -387,12 +379,7 @@ class Xeno::Recipe v0.0.1 {
                         $ov{version} = $opts{version}                if defined $opts{version};
                         my $parsed = $s isa Xeno::Spec ? ( %ov ? $s->with_overrides(%ov) : $s ) : Xeno::Spec->parse( $s, %ov );
                         push @{ $CURRENT_DEF->{prereqs} },
-                            {
-                            type    => $ptype,
-                            spec    => $parsed,
-                            when    => $opts{when},
-                            private => ( $opts{private} ? true : false )
-                            };
+                            { type => $ptype, spec => $parsed, when => $opts{when}, private => ( $opts{private} ? true : false ) };
                     }
                 };
             }
@@ -411,11 +398,9 @@ class Xeno::Recipe v0.0.1 {
             my $patch_cb = sub ( $ver_pat, @args ) {
                 die "Patch version pattern must be non-empty\n" unless defined $ver_pat && $ver_pat =~ /\S/;
                 my %opts;
-                # Trailing hashref options: reverse => 1, strip => 0, when => ...
                 if ( @args && ref( $args[-1] ) eq 'HASH' && !grep { exists $args[-1]{$_} } qw[path url content] ) {
                     %opts = %{ pop @args };
                 }
-                # Trailing key/value options (legacy Exotic/Perl style).
                 my %known = map { $_ => 1 } qw[strip when reverse sha256 format archive subdir];
                 while ( @args >= 2 && defined $args[-2] && !ref( $args[-2] ) && $known{ $args[-2] } ) {
                     my $value = pop @args;
@@ -438,9 +423,9 @@ class Xeno::Recipe v0.0.1 {
                     push @{ $CURRENT_DEF->{patches} }, { ver_pattern => $ver_pat, constraint => $constraint, spec => $p };
                 }
             };
-            *{"${pkg}::patch"}              = $patch_cb;
-            *{"${pkg}::patches"}            = $patch_cb;
-            *{"${pkg}::component"}          = sub ( $cname, %spec ) {
+            *{"${pkg}::patch"}     = $patch_cb;
+            *{"${pkg}::patches"}   = $patch_cb;
+            *{"${pkg}::component"} = sub ( $cname, %spec ) {
                 die "Component name must match [A-Za-z0-9._+-]+\n" unless defined $cname && $cname =~ /\A[A-Za-z0-9._+-]+\z/;
                 push @{ $CURRENT_DEF->{component_order} }, $cname unless exists $CURRENT_DEF->{components}{$cname};
                 $CURRENT_DEF->{components}{$cname} = {
@@ -512,12 +497,15 @@ class Xeno::Recipe v0.0.1 {
             test_hook          => $def->{test_hook}
         );
     }
-    method options_spec ()       { +{ $options_spec->%* } }
-    method available_versions () { $version_order->@* }
+    method options_spec ()        { +{ $options_spec->%* } }
+    method available_versions ()  { $version_order->@* }
     method declared_components () { $component_order->@* }
     method default_components ()  { $default_components->@* }
-    method components_spec ()     { +{ map { $_ => +{ $components_spec->{$_}->%* } } $component_order->@* } }
-    method has_components ()      { scalar( $component_order->@* ) > 0 }
+
+    method components_spec () {
+        +{ map { $_ => +{ $components_spec->{$_}->%* } } $component_order->@* };
+    }
+    method has_components () { scalar( $component_order->@* ) > 0 }
 
     method urls () {
         my @all;
@@ -546,7 +534,9 @@ class Xeno::Recipe v0.0.1 {
         }
         my $c = $constraint isa Xeno::Version::Constraint ? $constraint : Xeno::Version::Constraint->parse($constraint);
         return ( '#' . $c->git_ref ) if $c->is_ref;
-        my @matched = map {"$_"} grep { eval { $c->satisfies($_) } } @avail;
+        my @matched = map {"$_"} grep {
+            eval { $c->satisfies($_) }
+        } @avail;
         return sort {
             ( eval { Xeno::Version::compare( $b, $a ) } // 0 )
         } @matched;
@@ -566,11 +556,8 @@ class Xeno::Recipe v0.0.1 {
             my $t = $meta->{type};
             my $d = $meta->{default};
             if ( ref($d) eq 'CODE' ) {
-                $tmp_ctx //= Xeno::Recipe::Context->new(
-                    recipe   => $self,
-                    abi      => $abi      // Xeno::ABI->host_abi,
-                    host_abi => $host_abi // Xeno::ABI->host_abi
-                );
+                $tmp_ctx //= Xeno::Recipe::Context->new( recipe => $self, abi => $abi // Xeno::ABI->host_abi,
+                    host_abi => $host_abi // Xeno::ABI->host_abi );
                 $d = $d->($tmp_ctx);
             }
             $coerced{$k} = !defined($d) ? undef : $t eq 'bool' ? coerce_bool( $d, $k ) : $t eq 'tristate' ? coerce_tristate( $d, $k ) : $d;
@@ -610,7 +597,8 @@ class Xeno::Recipe v0.0.1 {
             my $res = $entry->($ctx);
             return () unless defined $res;
             return
-                ref($res) eq 'ARRAY' ? map { $self->_expand_source_entry( $_, $ver, $ctx, $alias ) } @$res :
+                ref($res) eq 'ARRAY' ?
+                map { $self->_expand_source_entry( $_, $ver, $ctx, $alias ) } @$res :
                 $self->_expand_source_entry( $res, $ver, $ctx, $alias );
         }
         if ( !ref($entry) && defined($entry) && $entry =~ /\S/ ) {
@@ -682,13 +670,8 @@ class Xeno::Recipe v0.0.1 {
         my $abi      = $target_abi     // Xeno::ABI->host_abi;
         my $host_abi = $opts{host_abi} // Xeno::ABI->host_abi;
         my ( $coerced, $explicit ) = $self->coerce_options( $opts{options} // {}, $abi, $host_abi );
-        my $ctx = Xeno::Recipe::Context->new(
-            recipe           => $self,
-            abi              => $abi,
-            host_abi         => $host_abi,
-            options          => $coerced,
-            explicit_options => $explicit
-        );
+        my $ctx
+            = Xeno::Recipe::Context->new( recipe => $self, abi => $abi, host_abi => $host_abi, options => $coerced, explicit_options => $explicit );
         my @out;
         for my $entry ( $extsources_spec->@* ) {
             next unless eval_when( $entry->{when}, $ctx );
@@ -767,8 +750,9 @@ class Xeno::Recipe v0.0.1 {
             explicit_options => $explicit
         );
         $_->($ctx) for $on_load_hooks->@*;
-        my $sources      = $self->resolve_sources( $ver, $ctx );
+        my $sources = $self->resolve_sources( $ver, $ctx );
         $ctx->set_source( $sources->[0] ) if $sources->@*;
+
         for my $pr ( $prereqs_spec->@* ) {
             next unless eval_when( $pr->{when}, $ctx );
             my $t = $pr->{type};
@@ -777,21 +761,19 @@ class Xeno::Recipe v0.0.1 {
             elsif ( $t eq 'recommends' )    { $ctx->add_recommends( $pr->{spec} ) }
             elsif ( $t eq 'conflicts' )     { $ctx->add_conflicts( $pr->{spec} ) }
         }
-        my $patches      = $self->resolve_patches( $ver, $ctx );
-        my $eff_hash     = $recipe_hash // '';
+        my $patches  = $self->resolve_patches( $ver, $ctx );
+        my $eff_hash = $recipe_hash // '';
         if ( $patches->@* ) {
             my @ids = map {
-                join(
-                    ':',
-                    defined $_->{sha256} ? $_->{sha256} : defined $_->{url} ? "url:$_->{url}" :
-                        defined $_->{path} ? "path:$_->{path}" : '',
+                join( ':',
+                    defined $_->{sha256} ? $_->{sha256} : defined $_->{url} ? "url:$_->{url}" : defined $_->{path} ? "path:$_->{path}" : '',
                     ( $_->{reverse} ? 'reverse' : 'forward' ),
-                    ( $_->{strip} // 1 ),
-                    ( $_->{subdir} // '' )
-                )
+                    ( $_->{strip}  // 1 ),
+                    ( $_->{subdir} // '' ) )
             } $patches->@*;
             $eff_hash = sha256_hex( join( "\n", $eff_hash, @ids ) );
         }
+        my $eff_driver   = ( $sources->@* && ref( $sources->[0] ) eq 'HASH' && defined $sources->[0]{driver} ) ? $sources->[0]{driver} : $driver;
         my $cmake_args   = $self->_eval_meta_list( $cmake_args_spec, $ctx );
         my $syslinks     = $self->_eval_meta_list( $syslinks_spec,   $ctx );
         my $frameworks   = $self->_eval_meta_list( $frameworks_spec, $ctx );
@@ -804,7 +786,7 @@ class Xeno::Recipe v0.0.1 {
             context            => $ctx,
             version            => $ver,
             recipe_hash        => $eff_hash,
-            driver             => $driver,
+            driver             => $eff_driver,
             driver_args        => $eff_drv_args,
             sources            => $sources,
             patches            => $patches,

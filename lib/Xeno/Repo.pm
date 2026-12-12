@@ -3,24 +3,24 @@ use experimental qw[class builtin];
 #
 class Xeno::Repo v0.0.1 {
     use File::Basename qw[basename];
-    use File::Path     qw[make_path remove_tree];
-    use File::Spec     ();
-    use HTTP::Tiny     ();
-    use Xeno::Recipe   ();
-    use Xeno::Util     ();
-    use Xeno::Version  ();
+    use File::Path    qw[make_path remove_tree];
+    use File::Spec    ();
+    use HTTP::Tiny    ();
+    use Xeno::Recipe  ();
+    use Xeno::Util    ();
+    use Xeno::Version ();
     #
-    my $DEFAULT_REPO_URL = 'https://github.com/sanko/xeno-recipes.git';
-    my $DEFAULT_RAW_URL  = 'https://raw.githubusercontent.com/sanko/xeno-recipes/main/recipes';
+    my $DEFAULT_REPO_URL = 'https://github.com/sanko/xenofiles.git';
+    my $DEFAULT_RAW_URL  = 'https://raw.githubusercontent.com/sanko/xenofiles/main/recipes';
     #
-    field $cache_dir         : param : reader = undef;
-    field $local_dirs        : param = undef;
-    field $repos             : param = undef;
-    field $use_default_paths : param = true;
-    field $auto_sync         : param = false;
-    field $offline           : param : reader = undef;
-    field $http_client       : param = undef;
-    field $git_bin           : param = undef;
+    field $cache_dir          : param : reader = undef;
+    field $local_dirs         : param = undef;
+    field $repos              : param = undef;
+    field $use_default_paths  : param = true;
+    field $auto_sync          : param = false;
+    field $offline            : param : reader = undef;
+    field $http_client        : param = undef;
+    field $git_bin            : param = undef;
     field $allow_raw_fallback : param = false;
     #
     my sub default_cache_dir () {
@@ -28,14 +28,15 @@ class Xeno::Repo v0.0.1 {
         if ( Xeno::Util::is_windows_os($^O) ) {
             my $base = $ENV{LOCALAPPDATA} // $ENV{USERPROFILE};
             return
-                defined($base) && $base ne '' ? File::Spec->catdir( $base, 'xeno', 'cache' ) :
-                File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'cache' );
+                defined($base) &&
+                $base ne '' ? File::Spec->catdir( $base, 'xeno', 'cache' ) : File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'cache' );
         }
-        my $xdg = $ENV{XDG_CACHE_HOME};
+        my $xdg = $ENV{XENO_CACHE_HOME};
         return
-            defined($xdg) && $xdg ne '' ? File::Spec->catdir( $xdg, 'xeno' ) :
-            ( defined( $ENV{HOME} ) && $ENV{HOME} ne '' ? File::Spec->catdir( $ENV{HOME}, '.cache', 'xeno' ) :
-                File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'cache' ) );
+            defined($xdg) &&
+            $xdg ne '' ? File::Spec->catdir( $xdg, 'xeno' ) :
+            ( defined( $ENV{HOME} ) &&
+                $ENV{HOME} ne '' ? File::Spec->catdir( $ENV{HOME}, '.cache', 'xeno' ) : File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'cache' ) );
     }
     my sub safe_repo_name ($name) {
         die "Repository name must be non-empty\n" unless defined $name && $name =~ /\S/;
@@ -90,7 +91,7 @@ class Xeno::Repo v0.0.1 {
                     url     => $ENV{XENO_REPO_URL}    // $DEFAULT_REPO_URL,
                     branch  => $ENV{XENO_REPO_BRANCH} // 'main',
                     rev     => $ENV{XENO_REPO_REV},
-                    raw_url => $ENV{XENO_RAW_URL}     // $DEFAULT_RAW_URL
+                    raw_url => $ENV{XENO_RAW_URL} // $DEFAULT_RAW_URL
                 }
             ];
         }
@@ -158,14 +159,14 @@ class Xeno::Repo v0.0.1 {
 
     method sync_repo ( $repo, %opts ) {
         my $entry = ref($repo) eq 'HASH' ? $repo : ( grep { $_->{name} eq $repo } $repos->@* )[0] // die "Unknown repository '$repo'\n";
-        return undef unless defined $entry->{url};
+        return undef                                                            unless defined $entry->{url};
         die "Cannot sync repository '$entry->{name}': 'git' is not available\n" unless defined $git_bin && $git_bin ne '';
         my $dir = $self->repo_dir( $entry->{name} );
         if ( !-d File::Spec->catdir( $dir, '.git' ) ) {
             return undef if $offline || $opts{offline};
             make_path( File::Spec->catdir( $cache_dir, 'repos' ) );
             my @clone = ( $git_bin, 'clone', '--quiet', '--depth=1' );
-            push @clone, '--branch', $entry->{branch} if defined $entry->{branch} && !defined $entry->{rev};
+            push @clone, '--branch',    $entry->{branch} if defined $entry->{branch} && !defined $entry->{rev};
             push @clone, $entry->{url}, $dir;
             run_quiet(@clone) or die "git clone failed for repository '$entry->{name}' ($entry->{url})\n";
         }
@@ -196,7 +197,9 @@ class Xeno::Repo v0.0.1 {
             my $dir = $self->repo_dir( $entry->{name} );
             if ( !-d File::Spec->catdir( $dir, '.git' ) ) {
                 if ( ( $opts{auto_sync} // $auto_sync ) && !$offline && defined($git_bin) && defined( $entry->{url} ) ) {
-                    try { $self->sync_repo($entry) } catch ($e) { warn $e }
+                    try { $self->sync_repo($entry) } catch ($e) {
+                        warn $e
+                    }
                 }
             }
             next unless -d $dir;
@@ -305,7 +308,6 @@ class Xeno::Repo v0.0.1 {
         $scan_dir->($_) for $self->_repo_recipe_roots(%opts);
         return sort keys %seen;
     }
-
     my sub compile_search_re ($pattern) {
         return $pattern if ref($pattern) eq 'Regexp';
         my $s = $pattern // '';
@@ -333,12 +335,14 @@ class Xeno::Repo v0.0.1 {
         for my $name (@names) {
             my $rec;
             my $ok = true;
-            try { $rec = $self->load($name) } catch ($e) { $ok = false };
+            try { $rec = $self->load($name) } catch ($e) {
+                $ok = false
+            };
             if ( $ok && defined $rec ) {
                 my @vers = $rec->available_versions;
                 my $latest;
                 if (@vers) {
-                    my @parsed = map { Xeno::Version->parse($_) } @vers;
+                    my @parsed = map  { Xeno::Version->parse($_) } @vers;
                     my @stable = grep { !$_->is_prerelease } @parsed;
                     my @pool   = @stable ? @stable : @parsed;
                     $latest = ( sort { Xeno::Version::compare( $b, $a ) } @pool )[0]->raw;

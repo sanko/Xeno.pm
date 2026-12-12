@@ -29,7 +29,7 @@ class Xeno::Fetch v0.0.1 {
                 $base ne '' ? File::Spec->catdir( $base, 'xeno', 'cache', 'downloads' ) :
                 File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'downloads' );
         }
-        my $xdg = $ENV{XDG_CACHE_HOME};
+        my $xdg = $ENV{XENO_CACHE_HOME};
         return
             defined($xdg) &&
             $xdg ne '' ? File::Spec->catdir( $xdg, 'xeno', 'downloads' ) :

@@ -61,8 +61,6 @@ class Xeno::Lockfile {
             unless ref($plan) eq 'HASH' && ref( $plan->{nodes} ) eq 'HASH' && ref( $plan->{order} ) eq 'ARRAY';
         my $target_abi_key = defined $plan->{target_abi} ? $plan->{target_abi}->abi_key : undef;
         my @reqs           = map { { spec => "$_", abi_key => $target_abi_key } } ( $plan->{requests} // [] )->@*;
-
-        # Map internal resolver node keys to readable lockfile entry keys
         my %node_to_ekey;
         for my $nk ( $plan->{order}->@* ) {
             my $n = $plan->{nodes}{$nk};
@@ -75,7 +73,8 @@ class Xeno::Lockfile {
             my $r         = $n->{receipt};
             my $digest    = $n->{digest}      // ( defined($r) ? $r->digest      : undef );
             my $rhash     = $n->{recipe_hash} // ( defined($r) ? $r->recipe_hash : undef );
-            my $commit    = defined($r) ? $r->commit : undef;
+            my $commit    = defined($r)                                       ? $r->commit  : undef;
+            my $ver       = ( $n->{action} eq 'reuse_system' && defined($r) ) ? $r->version : $n->{version};
             my $sources   = $n->{sources} // [];
             my $opts      = $n->{options} // ( defined($r) ? $r->options : {} );
             my @dep_ekeys = map { $node_to_ekey{ $_->{key} } // () } ( $n->{edges} // [] )->@*;
@@ -85,7 +84,7 @@ class Xeno::Lockfile {
                 role         => $n->{role},
                 abi_key      => $n->{abi_key},
                 kind         => $n->{kind},
-                version      => $n->{version},
+                version      => $ver,
                 provider     => $n->{provider},
                 action       => $n->{action},
                 digest       => $digest,
@@ -103,8 +102,6 @@ class Xeno::Lockfile {
     method merge ( $other, %opts ) {
         die "merge() expects a Xeno::Lockfile instance\n" unless $other isa Xeno::Lockfile;
         my $overwrite = $opts{overwrite} // false;
-
-        # Deduplicate requests by (spec, abi_key)
         my %seen_req;
         my @merged_reqs;
         for my $r ( $requests->@*, $other->requests ) {
@@ -174,29 +171,23 @@ class Xeno::Lockfile {
     }
 
     method to_plan ( $resolver, %opts ) {
-        my $strict     = exists $opts{strict} ? $opts{strict} : true;
-        my $target_abi = $opts{target_abi} // $resolver->target_abi;
-        my $host_abi   = $opts{host_abi}   // $resolver->host_abi;
-        my $store      = $resolver->store;
-        my $warnings   = $self->verify( $resolver, strict => $strict );
-
-        # Select root requests matching target ABI (or all lockfile roots if unfiltered)
+        my $strict        = exists $opts{strict} ? $opts{strict} : true;
+        my $target_abi    = $opts{target_abi} // $resolver->target_abi;
+        my $host_abi      = $opts{host_abi}   // $resolver->host_abi;
+        my $store         = $resolver->store;
+        my $warnings      = $self->verify( $resolver, strict => $strict );
         my $target_lib_ak = $target_abi->abi_key('library');
         my @matching_reqs = grep { ref($_) eq 'HASH' ? ( !defined( $_->{abi_key} ) || $_->{abi_key} eq $target_lib_ak ) : true } $requests->@*;
         my @root_specs    = map {
             my $s = ref($_) eq 'HASH' ? $_->{spec} : $_;
             $s isa Xeno::Spec ? $s : Xeno::Spec->parse($s);
         } @matching_reqs;
-
-        # Filter entries relevant to this (target_abi, host_abi) pair
         my %active_entries;
         for my $ek ( keys $entries->%* ) {
             my $e = $entries->{$ek};
             next unless $self->_entry_matches_target( $e, $target_abi, $host_abi );
             $active_entries{$ek} = $e;
         }
-
-        # Topological sort over locked dependency edges (dependencies before dependents)
         my ( %seen, @order );
         my $visit;
         $visit = sub ($ek) {
@@ -208,8 +199,6 @@ class Xeno::Lockfile {
             push @order, $ek;
         };
         $visit->($_) for sort keys %active_entries;
-
-        # Materialize plan nodes compatible with Xeno::Build->build_plan
         my %nodes;
         for my $ek (@order) {
             my $e    = $active_entries{$ek};
@@ -237,7 +226,7 @@ class Xeno::Lockfile {
                     } ( $e->{dependencies} // [] )->@*
                 ],
                 spec => Xeno::Spec->new(
-                    provider => ( $prov eq 'recipe' ? undef : $prov ),
+                    provider => ( ( $prov eq 'recipe' || $prov eq 'dist' ) ? undef : $prov ),
                     name     => $e->{name},
                     version  => $e->{version},
                     options  => $e->{options} // {}
@@ -246,7 +235,7 @@ class Xeno::Lockfile {
             if ( ( $e->{action} // '' ) eq 'reuse_system' ) {
                 my $probe   = $resolver->_make_probe($abi);
                 my $receipt = $probe->probe( $node->{spec}, kind => $node->{kind}, allow_unverified_options => true );
-                die "Locked system package '$e->{name}\@$e->{version}' is not available on this host\n" unless defined $receipt;
+                die "Locked system package '$e->{name}\@" . ( $e->{version} // '?' ) . "' is not available on this host\n" unless defined $receipt;
                 $node->{action}  = 'reuse_system';
                 $node->{receipt} = $receipt;
             }
@@ -274,8 +263,6 @@ class Xeno::Lockfile {
             }
             $nodes{$ek} = $node;
         }
-
-        # Identify root node keys matching @root_specs
         my @root_keys;
         for my $rs (@root_specs) {
             my $rk;
@@ -329,3 +316,4 @@ class Xeno::Lockfile {
         return $class->from_json( Xeno::Util::read_bytes($path) );
     }
 }
+1;

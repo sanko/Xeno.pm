@@ -91,6 +91,6 @@ class Xeno::Version v0.0.1 {
         }
         return 0;
     }
-    }
-    #
-    1
+};
+#
+1

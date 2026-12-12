@@ -5,15 +5,15 @@ class Xeno::Provider v0.0.1 {
     use File::Spec ();
     use Xeno::Util ();
     #
-    field $cmd_runner  : param = undef;
+    field $cmd_runner  : param : reader = undef;
     field $bin_path    : param : reader = undef;
     field $store       : param : reader = undef;
     field $fetch       : param : reader = undef;
     field $http_client : param : reader = undef;
     ADJUST {
-        $store //= do { require Xeno::Store; Xeno::Store->new };
-        $fetch //= do { require Xeno::Fetch; Xeno::Fetch->new };
-        $http_client //= do { require HTTP::Tiny; HTTP::Tiny->new( verify_SSL => 1, timeout => 20 ) };
+        $store       //= do { require Xeno::Store; Xeno::Store->new };
+        $fetch       //= do { require Xeno::Fetch; Xeno::Fetch->new };
+        $http_client //= do { require HTTP::Tiny;  HTTP::Tiny->new( verify_SSL => 1, timeout => 20 ) };
     }
     #
     my sub norm_os_name ($raw) {
@@ -23,13 +23,13 @@ class Xeno::Provider v0.0.1 {
         return $o;
     }
     #
-    method id ()                    { die "Provider subclass must implement id()\n" }
-    method is_system_mutating ()    {false}
-    method supports_cross ()        {false}
-    method available ()             {false}
-    method search ( $query, %opts ) { () }
-    method info    ( $spec, %opts ) {undef}
-    method install ( $spec, %opts ) { die $self->id . " does not implement install()\n" }
+    method id ()                 { die "Provider subclass must implement id()\n" }
+    method is_system_mutating () {false}
+    method supports_cross ()     {false}
+    method available ()          {false}
+    method search  ( $query, %opts ) { () }
+    method info    ( $spec, %opts )  {undef}
+    method install ( $spec, %opts )  { die $self->id . " does not implement install()\n" }
     #
     method find_bin ($bin) {
         return $bin_path if defined $bin_path && $bin_path ne '';
@@ -59,6 +59,7 @@ class Xeno::Provider v0.0.1 {
     }
     #
     method supported_oses () { () }
+
     method supports_os ( $target_os = undef ) {
         my @allowed = $self->supported_oses;
         return true unless @allowed;
@@ -67,7 +68,6 @@ class Xeno::Provider v0.0.1 {
     }
 
     # --- Shared helpers for concrete providers -----------------------------
-
     method trim_text ($s) {
         return undef unless defined $s;
         $s =~ s/\A\s+|\s+\z//gr;
@@ -95,14 +95,7 @@ class Xeno::Provider v0.0.1 {
 
     method system_receipt ( $name, $version, %fields ) {
         require Xeno::Receipt;
-        my %args = (
-            %fields,
-            name     => $name,
-            version  => $version,
-            kind     => ( $fields{kind} // 'library' ),
-            source   => 'system',
-            provider => $self->id
-        );
+        my %args = ( %fields, name => $name, version => $version, kind => ( $fields{kind} // 'library' ), source => 'system', provider => $self->id );
         return Xeno::Receipt->new(%args);
     }
 
@@ -112,16 +105,15 @@ class Xeno::Provider v0.0.1 {
     method install_staged (%args) {
         require Xeno::ABI;
         require Xeno::Receipt;
-        my $name    = $args{name}    // die "install_staged requires 'name'\n";
-        my $version = $args{version} // '0.0.0';
-        my $kind    = $args{kind}    // 'library';
-        my $abi     = $args{abi}     // Xeno::ABI->host_abi;
-        my $provider = $args{provider} // $self->id;
-        my $options  = $args{options}  // {};
+        my $name        = $args{name}        // die "install_staged requires 'name'\n";
+        my $version     = $args{version}     // '0.0.0';
+        my $kind        = $args{kind}        // 'library';
+        my $abi         = $args{abi}         // Xeno::ABI->host_abi;
+        my $provider    = $args{provider}    // $self->id;
+        my $options     = $args{options}     // {};
         my $recipe_hash = $args{recipe_hash} // "provider:$provider";
-        my $builder     = $args{builder} // die "install_staged requires a 'builder' callback\n";
-
-        my $digest = $self->store->compute_digest(
+        my $builder     = $args{builder}     // die "install_staged requires a 'builder' callback\n";
+        my $digest      = $self->store->compute_digest(
             name        => $name,
             version     => $version,
             kind        => $kind,
@@ -129,6 +121,7 @@ class Xeno::Provider v0.0.1 {
             abi         => $abi,
             options     => $options
         );
+
         if ( my $existing = $self->store->find_by_digest($digest) ) {
             return $existing;
         }

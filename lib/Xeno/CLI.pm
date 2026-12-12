@@ -1,19 +1,19 @@
 use v5.40;
 use experimental qw[class builtin];
-
-class Xeno::CLI {
-    use Getopt::Long qw[GetOptionsFromArray :config no_auto_abbrev no_ignore_case bundling pass_through];
-    use File::Basename ();
+class Xeno::CLI v0.0.1 {
+    use Getopt::Long qw[GetOptionsFromArray :config no_auto_abbrev no_ignore_case pass_through];
+    use File::Basename qw[basename];
     use File::Spec;
     use Xeno;
     use Xeno::ABI;
     use Xeno::Fetch;
     use Xeno::Lockfile;
+    use Xeno::Meta;
     use Xeno::Recipe;
     use Xeno::Repo;
     use Xeno::Spec;
     use Xeno::Store;
-    use Xeno::Util;
+    use Xeno::Util qw[values_equal];
     use Xeno::UX;
     #
     field $stdout : param : reader = \*STDOUT;
@@ -25,31 +25,192 @@ class Xeno::CLI {
         $xeno //= Xeno->default;
         $ux   //= Xeno::UX->new;
     }
-    #
     method _out (@msg) { print {$stdout} @msg, "\n"; }
     method _err (@msg) { print {$stderr} @msg, "\n"; }
-
-    method _format_bytes ($bytes) {
-        return '0 B' unless defined $bytes && $bytes > 0;
-        my @units = qw[B KB MB GB TB];
-        my $idx   = 0;
-        my $sz    = $bytes;
-        while ( $sz >= 1024 && $idx < $#units ) {
-            $sz /= 1024;
-            $idx++;
+    my sub make_parser () {
+        return Getopt::Long::Parser->new( config => [qw(no_auto_abbrev no_ignore_case pass_through)] );
+    }
+    my sub json_encode ($data) {
+        return Xeno::Util::encode_json( $data, pretty => true, utf8 => true );
+    }
+    my sub default_shell_type () {
+        if ( defined $ENV{SHELL} && $ENV{SHELL} ne '' ) {
+            return 'fish' if $ENV{SHELL} =~ /fish(?:\.exe)?\z/i;
+            return 'sh';
         }
-        return sprintf( $idx == 0 ? '%d %s' : '%.2f %s', $sz, $units[$idx] );
+        return Xeno::Util::is_windows_os($^O) ? 'pwsh' : 'sh';
+    }
+    my sub format_env_line ( $shell, $key, $val ) {
+        my $v = $val // '';
+        if ( $shell eq 'sh' || $shell eq 'bash' || $shell eq 'zsh' ) {
+            ( my $esc = $v ) =~ s/'/'\\''/g;
+            return "export $key='$esc';";
+        }
+        if ( $shell eq 'fish' ) {
+            ( my $esc = $v ) =~ s/([\\'])/\\$1/g;
+            return "set -gx $key '$esc';";
+        }
+        if ( $shell eq 'pwsh' || $shell eq 'powershell' ) {
+            ( my $esc = $v ) =~ s/'/''/g;
+            return "\$env:$key = '$esc'";
+        }
+        if ( $shell eq 'cmd' ) {
+            return qq{set "$key=$v"};
+        }
+        die "Unsupported shell '$shell'\n";
+    }
+    my sub parse_spec_opts ($args_ref) {
+        my (
+            $target, $plat,   $arch,    $sysroot, $ver, $mode, $kind,    $force, $skip_test,
+            $json,   $cflags, $ldflags, $libs,    $ffi, $bin,  $verbose, $yes,   $help
+        );
+        my ( @with, @without, @raw_opts, @configs );
+        my $parser = make_parser();
+        my $ok     = $parser->getoptionsfromarray(
+            $args_ref,
+            'target|t=s'   => \$target,
+            'plat|p=s'     => \$plat,
+            'arch|a=s'     => \$arch,
+            'mode|m=s'     => \$mode,
+            'kind|k=s'     => \$kind,
+            'configs|f=s@' => \@configs,
+            'sysroot=s'    => \$sysroot,
+            'version|v=s'  => \$ver,
+            'with=s@'      => \@with,
+            'without=s@'   => \@without,
+            'opt|o=s@'     => \@raw_opts,
+            'force'        => \$force,
+            'skip-test'    => \$skip_test,
+            'json'         => \$json,
+            'cflags'       => \$cflags,
+            'ldflags'      => \$ldflags,
+            'libs'         => \$libs,
+            'ffi'          => \$ffi,
+            'bin'          => \$bin,
+            'verbose'      => \$verbose,
+            'y|yes'        => \$yes,
+            'help|h'       => \$help
+        );
+        die "Invalid command-line options\n" unless $ok;
+        my $linkage;
+        if ( defined $kind ) {
+            my $lk = lc($kind);
+            if ( $lk eq 'shared' ) {
+                push @with, 'shared';
+                $linkage = 'shared';
+            }
+            elsif ( $lk eq 'static' ) {
+                push @without, 'shared';
+                $linkage = 'static';
+            }
+        }
+        for my $cfg_str (@configs) {
+            push @raw_opts, split( /,/, $cfg_str );
+        }
+        my %kv_opts;
+        $kv_opts{build_type} = ucfirst( lc($mode) ) if defined $mode;
+        for my $tok (@raw_opts) {
+            if ( $tok =~ /\A\+(.+)\z/ ) {
+                push @with, $1;
+                $linkage = 'shared' if $1 eq 'shared';
+            }
+            elsif ( $tok =~ /\A-(.+)\z/ ) {
+                push @without, $1;
+                $linkage = 'static' if $1 eq 'shared';
+            }
+            elsif ( $tok =~ /\A([^=]+)=(.*)\z/s ) {
+                my ( $k, $v ) = ( trim($1), $2 );
+                $kv_opts{$k} = $v;
+                if ( $k eq 'shared' ) {
+                    $linkage = ( $v =~ /\A(?:0|false|no|off)\z/i ) ? 'static' : 'shared';
+                }
+            }
+            else {
+                die "Invalid option value '$tok' (expected +feat, -feat, or key=val)\n";
+            }
+        }
+        my %spec_opts;
+        $spec_opts{target}    = $target   if defined $target;
+        $spec_opts{plat}      = $plat     if defined $plat;
+        $spec_opts{arch}      = $arch     if defined $arch;
+        $spec_opts{linkage}   = $linkage  if defined $linkage;
+        $spec_opts{sysroot}   = $sysroot  if defined $sysroot;
+        $spec_opts{version}   = $ver      if defined $ver;
+        $spec_opts{with}      = \@with    if @with;
+        $spec_opts{without}   = \@without if @without;
+        $spec_opts{opts}      = \%kv_opts if %kv_opts;
+        $spec_opts{force}     = true      if $force;
+        $spec_opts{skip_test} = true      if $skip_test;
+        return (
+            spec_opts => \%spec_opts,
+            flags     => {
+                json      => $json      // false,
+                cflags    => $cflags    // false,
+                ldflags   => $ldflags   // false,
+                libs      => $libs      // false,
+                ffi       => $ffi       // false,
+                bin       => $bin       // false,
+                verbose   => $verbose   // false,
+                force     => $force     // false,
+                skip_test => $skip_test // false,
+                yes       => $yes       // false,
+                help      => $help      // false
+            }
+        );
+    }
+    my sub apply_spec_overrides ( $raw_specs, $spec_opts ) {
+        my %ov = map { exists $spec_opts->{$_} ? ( $_ => $spec_opts->{$_} ) : () } qw[with without opts version provider components];
+        return map {
+            my $sp = $_ isa Xeno::Spec ? $_ : Xeno::Spec->parse($_);
+            %ov ? $sp->with_overrides(%ov) : $sp;
+        } @$raw_specs;
+    }
+
+    method _session_for ( $base_session, $spec_opts ) {
+        my $target_abi = $base_session->target_abi;
+        if ( defined $spec_opts->{target} ) {
+            $target_abi = Xeno::ABI->parse( $spec_opts->{target} );
+        }
+        if ( defined $spec_opts->{plat} || defined $spec_opts->{arch} || defined $spec_opts->{linkage} || defined $spec_opts->{sysroot} ) {
+            $target_abi = Xeno::ABI->from_target(
+                base    => $target_abi,
+                plat    => $spec_opts->{plat},
+                arch    => $spec_opts->{arch},
+                linkage => $spec_opts->{linkage},
+                sysroot => $spec_opts->{sysroot}
+            );
+        }
+        return Xeno->new(
+            store      => $base_session->store,
+            target_abi => $target_abi,
+            host_abi   => $base_session->host_abi,
+            no_system  => $base_session->no_system
+        );
+    }
+
+    method _print_receipt_flags ( $receipt, $flags ) {
+        my @parts;
+        push @parts, $receipt->cflags_string if $flags->{cflags};
+        push @parts, $receipt->ldflags_string( os => ( defined( $receipt->abi_key ) && $receipt->abi_key =~ /windows/ ) ? 'windows' : undef )
+            if $flags->{ldflags};
+        push @parts, $receipt->libs_string if $flags->{libs};
+        if (@parts) {
+            $self->_out( join( ' ', grep { defined && $_ ne '' } @parts ) );
+            return true;
+        }
+        if ( $flags->{ffi} ) {
+            $self->_out($_) for $receipt->ffi_libs;
+            return true;
+        }
+        if ( $flags->{bin} ) {
+            $self->_out($_) for $receipt->bin_dirs;
+            return true;
+        }
+        return false;
     }
 
     method run (@argv) {
-        my $target_abi_str;
-        my $plat_str;
-        my $arch_str;
-        my $linkage_str;
-        my $no_system;
-        my $color;
-        my $help;
-        my $version;
+        my ( $target_abi_str, $plat_str, $arch_str, $linkage_str, $no_system, $color, $help, $version );
         GetOptionsFromArray(
             \@argv,
             'abi=s'      => \$target_abi_str,
@@ -62,7 +223,6 @@ class Xeno::CLI {
             'V|version'  => \$version
             ) or
             return 2;
-
         if ($help) {
             $self->cmd_help();
             return 0;
@@ -71,8 +231,6 @@ class Xeno::CLI {
             $self->cmd_version();
             return 0;
         }
-
-        # Apply global CLI environment/ABI overrides
         $ENV{NO_COLOR}    = 1 if defined $color && !$color;
         $ENV{FORCE_COLOR} = 1 if defined $color && $color;
         my $target_abi = $xeno->target_abi;
@@ -82,8 +240,6 @@ class Xeno::CLI {
         if ( defined $plat_str || defined $arch_str || defined $linkage_str ) {
             $target_abi = Xeno::ABI->from_target( base => $target_abi, plat => $plat_str, arch => $arch_str, linkage => $linkage_str );
         }
-
-        # Configure instance session if overrides were requested
         my $session
             = ( defined $target_abi_str || defined $plat_str || defined $arch_str || defined $linkage_str || defined $no_system ) ?
             Xeno->new( store => $xeno->store, target_abi => $target_abi, host_abi => $xeno->host_abi, no_system => $no_system // $xeno->no_system ) :
@@ -93,6 +249,7 @@ class Xeno::CLI {
         my %dispatch = (
             install       => sub { $self->cmd_install( $session, @argv ) },
             info          => sub { $self->cmd_info( $session, @argv ) },
+            fetch         => sub { $self->cmd_fetch( $session, @argv ) },
             exec          => sub { $self->cmd_exec( $session, @argv ) },
             run           => sub { $self->cmd_exec( $session, @argv ) },
             env           => sub { $self->cmd_env( $session, @argv ) },
@@ -124,105 +281,119 @@ class Xeno::CLI {
         };
         return eval { $handler->() } // do {
             my $err = $@ || "Command '$cmd' failed\n";
-            $self->_err($err);
+            chomp $err;
+            $self->_err("Error: $err");
             return 1;
         };
     }
 
     method cmd_help (@) {
         $self->_out(<<~'END_HELP');
-        Usage: xeno <command> [options] [arguments]
+        Usage: xeno [action] [options] [packages...]
 
-        Commands:
-          install     Resolve and build/install packages into the sandbox store
-          info        Inspect flags, directories, and metadata for a package
-          exec        Execute a command within a package's runtime environment
-          env         Output shell export commands or JSON for a package environment
-          lock        Resolve dependencies and generate or update xeno.lock
-          remove      Unpin packages from roots (with optional --gc)
-          gc          Mark-and-sweep prune unreferenced store slots and workdirs
-          list        List packages installed in the store
-          scan        Verify installed store slots for missing or broken paths
-          search      Search recipe repositories for packages
-          download    Download a package's declared source archive or git tree
-          export      Export an installed package slot to a tarball or directory
-          import      Import a package slot bundle into the store
-          clean       Remove cached downloads/repos or leftover work directories
-          test        Force a rebuild and run a recipe's test verification hook
-          repo        Manage recipe repositories (list/add/remove/sync)
-          providers   List registered providers for the active platform
-          update      Fast-forward pull all configured recipe repositories
-          help        Show this help summary
-          version     Display Xeno version
+        Actions:
+            clean          Clear all package caches and remove unreferenced packages.
+            download       Only download the given package source archive files.
+            env            Set environment and execute command, or print environment.
+            exec           Execute command with package environment.
+            export         Export the given packages to an archive or directory.
+            fetch          Fetch library information of the given installed packages.
+            gc             Mark-and-sweep prune unreferenced store slots and workdirs.
+            import         Import the given packages from an archive or directory.
+            info           Show information of the given packages.
+            install        Install the given packages.
+            list           List packages installed in the store.
+            lock           Generate or update xeno.lock.
+            providers      List available package providers.
+            remove, rm     Remove the given packages.
+            repo           Manage remote recipe repositories.
+            scan           Scan the given or all installed packages.
+            search         Search the given packages.
+            test           Test verification for given packages.
+            update         Update the local repositories from remote.
+            add-repo       Add the given remote repository url.
+            list-repo      List all remote repositories.
+            rm-repo        Remove the given remote repository.
+            update-repo    Update the local repositories from remote.
 
-        Global Options:
-          --abi <key>      Target ABI key (e.g. linux-a64-gnu-libstdcxx-shared)
-          --plat <os>      Target OS platform override (e.g. linux, macosx, windows)
-          --arch <arch>    Target architecture override (e.g. x64, a64, r64)
-          --linkage <kind> Target linkage override (shared or static)
-          --no-system      Disable read-only host system probes for unqualified specs
-          --no-color       Disable ANSI color escape sequences
-          -h, --help       Show help summary
-          -V, --version    Display Xeno version
+        Common options:
+            -p, --plat=PLAT      Set the given platform (linux, windows, macosx, mingw, android).
+            -a, --arch=ARCH      Set the given architecture (x64, arm64, x86).
+            -m, --mode=MODE      Set the build mode (release, debug).
+            -k, --kind=KIND      Enable static/shared library (static, shared).
+            -f, --configs=CFGS   Set extra package configs (e.g. -f "shared=true").
+            -t, --target=TRIPLE  Set target triple (e.g. linux-a64, windows-x64).
+            -v, --version=EXPR   Set version constraint expression.
+            -o, --opt=TOKEN      Set option token (+feat, -feat, key=val).
+                --force          Force to reinstall/rebuild packages.
+                --skip-test      Skip running package verification tests.
+                --json           Output as json format.
+            -h, --help           Print this help message and exit.
         END_HELP
     }
     method cmd_version () { $self->_out( 'Xeno v' . ( Xeno->VERSION // '0.0.1' ) ) }
 
-    method cmd_install ( $session, @args ) {
-        my $ver;
-        my @with;
-        my @without;
-        my %opts;
-        my $locked;
-        my $lockfile;
-        my $dry_run;
-        my $pin = true;
-        my $yes;
-        my $menu;
-        GetOptionsFromArray(
-            \@args,
-            'v|version=s' => \$ver,
-            'with=s@'     => \@with,
-            'without=s@'  => \@without,
-            'o|opt=s%'    => \%opts,
-            'locked!'     => \$locked,
-            'lockfile=s'  => \$lockfile,
-            'dry-run!'    => \$dry_run,
-            'pin!'        => \$pin,
-            'y|yes!'      => \$yes,
-            'menu!'       => \$menu
-            ) or
-            return 2;
-        #
-        my @specs = @args;
-        if ( !@specs ) {
+    method cmd_fetch ( $session, @args ) {
+        my $external = false;
+        my $pre      = make_parser();
+        $pre->getoptionsfromarray( \@args, 'external|e' => \$external );
+        my %parsed = parse_spec_opts( \@args );
+        my ( $spec_opts, $flags ) = @parsed{qw(spec_opts flags)};
+        die "Usage: xeno fetch [options] <spec>\n" unless @args;
+        my $spec    = shift @args;
+        my $eff_ses = $self->_session_for( $session, $spec_opts );
+        my $r       = $eff_ses->resolve( $spec, $spec_opts->%* );
 
-            # Try reading x_xeno from META.json if in a distribution directory
+        if ( $flags->{json} ) {
+            $self->_out( json_encode( $eff_ses->fetch_info( $spec, $spec_opts->%* ) ) );
+            return 0;
+        }
+        my @parts;
+        push @parts, $r->cflags_string( external => $external )                     if $flags->{cflags};
+        push @parts, $r->ldflags_string( os => $spec_opts->{target} ? undef : $^O ) if $flags->{ldflags};
+        push @parts, $r->libs_string                                                if $flags->{libs};
+        if ( !@parts ) {
+            push @parts, $r->cflags_string( external => $external );
+            push @parts, $r->libs_string;
+        }
+        $self->_out( join( ' ', grep { defined && $_ ne '' } @parts ) );
+        return 0;
+    }
+
+    method cmd_install ( $session, @args ) {
+        my ( $locked, $lock_file, $strict, $menu, $dry_run ) = ( false, 'xeno.lock', true, false, false );
+        my $pre = make_parser();
+        $pre->getoptionsfromarray(
+            \@args,
+            'locked'     => \$locked,
+            'lockfile=s' => \$lock_file,
+            'lock=s'     => \$lock_file,
+            'strict!'    => \$strict,
+            'menu!'      => \$menu,
+            'dry-run!'   => \$dry_run
+        );
+        my %parsed = parse_spec_opts( \@args );
+        my ( $spec_opts, $flags ) = @parsed{qw(spec_opts flags)};
+        my $eff_ses   = $self->_session_for( $session, $spec_opts );
+        my @raw_specs = @args;
+        if ( !@raw_specs && !$locked ) {
             if ( my $mpath = Xeno::Meta->find_meta('.') ) {
                 if ( my $meta = Xeno::Meta->from_file($mpath) ) {
-                    my $resolved = $meta->resolve_specs( $session->target_abi );
-                    @specs = ( $resolved->{requires}->@*, $resolved->{requires_tool}->@* );
+                    my $resolved = $meta->resolve_specs( $eff_ses->target_abi );
+                    @raw_specs = ( $resolved->{requires}->@*, $resolved->{requires_tool}->@* );
                 }
             }
         }
-        die "No packages specified to install\n" unless @specs;
-        #
+        die "Usage: xeno install [options] <spec>...\n" unless @raw_specs || $locked;
+        my @specs        = apply_spec_overrides( \@raw_specs, $spec_opts );
         my %install_opts = (
-            ( defined $ver      ? ( version  => $ver )      : () ),
-            ( @with             ? ( with     => \@with )    : () ),
-            ( @without          ? ( without  => \@without ) : () ),
-            ( %opts             ? ( opts     => \%opts )    : () ),
-            ( $locked           ? ( locked   => true )      : () ),
-            ( defined $lockfile ? ( lockfile => $lockfile ) : () ),
-            pin_roots => $pin
+            $spec_opts->%*, ( $locked ? ( locked => true ) : () ), ( defined $lock_file ? ( lockfile => $lock_file ) : () ),
+            strict    => $strict,
+            pin_roots => true
         );
-        my $resolver = $session->_make_resolver(%install_opts);
-        my $plan
-            = $locked ?
-            Xeno::Lockfile->read_file( $lockfile // 'xeno.lock' )->to_plan( $resolver, strict => true, target_abi => $resolver->target_abi ) :
+        my $resolver = $eff_ses->_make_resolver(%install_opts);
+        my $plan     = $locked ? Xeno::Lockfile->read_file($lock_file)->to_plan( $resolver, strict => $strict, target_abi => $resolver->target_abi ) :
             $resolver->plan(@specs);
-
-        # Interactive package feature configuration menu (--menu)
         if ( $menu && $ux->is_interactive && @specs == 1 ) {
             my ($root_node) = values $plan->{nodes}->%*;
             if ( defined $root_node->{recipe} && %{ $root_node->{recipe}->options_spec } ) {
@@ -237,142 +408,197 @@ class Xeno::CLI {
                     my $chosen = $ux->toggle_tree( "Configure Features for " . $root_node->{name} . ':', \@tree_items );
                     for my ( $k, $v )( $chosen->%* ) {
                         $install_opts{opts}{$k} = $v;
+                        $spec_opts->{opts}{$k} = $v;
                     }
-
-                    # Re-plan with updated user features
-                    $resolver = $session->_make_resolver(%install_opts);
+                    @specs    = apply_spec_overrides( \@raw_specs, $spec_opts );
+                    $resolver = $eff_ses->_make_resolver(%install_opts);
                     $plan     = $resolver->plan(@specs);
                 }
             }
         }
-
-        # Dry-run output
         if ($dry_run) {
             $self->_out( "Plan for target ABI: " . $plan->{target_abi}->abi_key );
             for my $k ( $plan->{order}->@* ) {
-                my $n   = $plan->{nodes}{$k};
-                my $act = $n->{action};
-                $self->_out( sprintf( "  %-14s %-20s %-12s [%s]", $act, $n->{name}, $n->{version} // 'latest', $n->{abi_key} ) );
+                my $n = $plan->{nodes}{$k};
+                $self->_out( sprintf( "  %-14s %-20s %-12s [%s]", $n->{action}, $n->{name}, $n->{version} // 'latest', $n->{abi_key} ) );
             }
             return 0;
         }
-
-        # Pre-install TUI confirmation using show_deps
-        if ( $ux->is_interactive && !$yes ) {
-            my $tree    = $resolver->plan_to_tree($plan);
-            my $proceed = $ux->show_deps($tree);
-            if ( !$proceed ) {
-                $self->_out( $ux->red("Installation aborted by user.") );
-                return 0;
-            }
-        }
-        my $builder = $session->_make_builder(%install_opts);
-
-        # Live multi-line TaskMonitor during build
-        if ( $ux->is_interactive ) {
+        my $builder = $eff_ses->_make_builder(%install_opts);
+        my $built;
+        if ( $ux->is_interactive && !$flags->{force} && !$flags->{json} ) {
             $ux->task_reset();
             for my $k ( $plan->{order}->@* ) {
                 my $n = $plan->{nodes}{$k};
                 $ux->task_add( $n->{name}, "$n->{name}\@" . ( $n->{version} // 'latest' ) );
             }
-            $builder->build_plan(
+            $built = $builder->build_plan(
                 $plan,
-                pin_roots => $pin,
+                pin_roots => true,
+                force     => $flags->{force},
+                skip_test => $flags->{skip_test},
                 on_event  => sub ( $event, $node, $detail = '' ) {
-                    if ( $event eq 'start' ) {
-                        $ux->task_update( $node->{name}, 'run', "[$detail]" );
-                    }
-                    elsif ( $event eq 'pass' ) {
-                        $ux->task_update( $node->{name}, 'pass', $detail );
-                    }
-                    elsif ( $event eq 'fail' ) {
-                        $ux->task_update( $node->{name}, 'fail', $detail );
-                    }
-                    elsif ( $event eq 'log' ) {
-                        $ux->task_log($detail);
-                    }
+                    if    ( $event eq 'start' ) { $ux->task_update( $node->{name}, 'run', "[$detail]" ); }
+                    elsif ( $event eq 'pass' )  { $ux->task_update( $node->{name}, 'pass', $detail ); }
+                    elsif ( $event eq 'fail' )  { $ux->task_update( $node->{name}, 'fail', $detail ); }
+                    elsif ( $event eq 'log' )   { $ux->task_log($detail); }
                     $ux->task_render();
                 }
             );
             $ux->task_finish();
         }
         else {
-            $builder->build_plan( $plan, pin_roots => $pin );
+            $built = $builder->build_plan( $plan, pin_roots => true, force => $flags->{force}, skip_test => $flags->{skip_test} );
         }
-        for my $rk ( $plan->{roots}->@* ) {
-            my $n = $plan->{nodes}{$rk};
-            $self->_out( sprintf( "%s Installed %s@%s (%s)", $ux->sym('pass_icon'), $n->{name}, $n->{version} // '0.0.0', $n->{slot} // 'system' ) );
+        my @receipts = map { $built->{receipts}{$_} } ( $plan->{roots} // [] )->@*;
+        if ( $flags->{json} ) {
+            my $payload = @receipts == 1 ? $receipts[0]->to_hash : [ map { $_->to_hash } @receipts ];
+            $self->_out( json_encode($payload) );
+        }
+        else {
+            for my $r (@receipts) {
+                next if $self->_print_receipt_flags( $r, $flags );
+                $self->_out( sprintf( '[%s] %s@%s -> %s', $r->provider // 'sandbox', $r->name, $r->version // '?', $r->prefix // $r->source ) );
+            }
         }
         return 0;
     }
 
     method cmd_info ( $session, @args ) {
-        my $cflags;
-        my $libs;
-        my $ffi;
-        my $bin;
-        my $json;
-        my $prefix;
-        my $depgraph;
-        my $format;
-        GetOptionsFromArray( \@args, 'cflags' => \$cflags, 'libs' => \$libs, 'ffi' => \$ffi, 'bin' => \$bin, 'json' => \$json, 'prefix' => \$prefix,
-            'depgraph!' => \$depgraph, 'format=s' => \$format )
-            or
-            return 2;
-        my $spec = shift @args // die "info requires a package spec\n";
+        my ( $depgraph, $show_deps, $format, $prefix ) = ( false, false, 'plain', false );
+        my $pre = make_parser();
+        $pre->getoptionsfromarray( \@args, 'depgraph' => \$depgraph, 'deps' => \$show_deps, 'format=s' => \$format, 'prefix' => \$prefix );
+        my %parsed = parse_spec_opts( \@args );
+        my ( $spec_opts, $flags ) = @parsed{qw(spec_opts flags)};
+        die "Usage: xeno info [options] packages...\n" unless @args;
+        my $eff_ses = $self->_session_for( $session, $spec_opts );
         if ($depgraph) {
-            return $self->cmd_depgraph( $session, $spec, $format // 'plain' );
+            for my $spec (@args) {
+                my ($eff_spec) = apply_spec_overrides( [$spec], $spec_opts );
+                $self->cmd_depgraph( $eff_ses, $eff_spec, $format, $flags->{json} );
+            }
+            return 0;
         }
-        my $r = $session->receipt($spec);
+        my @targets = apply_spec_overrides( \@args, $spec_opts );
+        if ($show_deps) {
+            my %seen_t;
+            my @expanded;
+            for my $sp (@targets) {
+                my $plan = $eff_ses->_make_resolver( $spec_opts->%* )->plan($sp);
+                for my $k ( $plan->{order}->@* ) {
+                    my $n = $plan->{nodes}{$k}{name};
+                    next if $seen_t{$n}++;
+                    push @expanded, $n;
+                }
+            }
+            @targets = @expanded if @expanded;
+        }
+        if ( $flags->{json} || $format eq 'json' ) {
+            my @all = map { $eff_ses->info( $_, $spec_opts->%* ) } @targets;
+            $self->_out( json_encode( @all == 1 ? $all[0] : \@all ) );
+            return 0;
+        }
+        for my $spec (@targets) {
+            my $info = $eff_ses->info( $spec, $spec_opts->%* );
+            if ( $flags->{cflags} || $flags->{ldflags} || $flags->{libs} || $flags->{ffi} || $flags->{bin} || $prefix ) {
+                die "Package '$spec' is not installed yet; run 'xeno install $spec' first\n" unless $info->{installed} && defined $info->{receipt};
+                my $r = Xeno::Receipt->from_hash( $info->{receipt} );
+                if ($prefix) {
+                    $self->_out( $r->prefix // '' );
+                }
+                else {
+                    $self->_print_receipt_flags( $r, $flags );
+                }
+                next;
+            }
+            my $r    = $info->{receipt};
+            my $name = $info->{name} // ( $r ? $r->{name} : "$spec" );
+            $self->_out("require($name):");
+            $self->_out("  -> description: $info->{description}") if defined $info->{description} && $info->{description} ne '';
+            $self->_out( "  -> version:     " . ( $info->{version} // ( $r ? $r->{version} : '-' ) ) );
+            $self->_out("  -> license:     $info->{license}")  if defined $info->{license};
+            $self->_out("  -> homepage:    $info->{homepage}") if defined $info->{homepage};
+            $self->_out( "  -> provider:    " . ( $info->{provider} // '-' ) );
+            $self->_out( "  -> installed:   " . ( $info->{installed} ? 'yes' : 'no' ) );
+            $self->_out("  -> driver:      $info->{driver}")     if defined $info->{driver};
+            $self->_out("  -> installdir:  $info->{installdir}") if defined $info->{installdir};
+            $self->_out("  -> digest:      $r->{digest}")        if $r && defined $r->{digest};
+            $self->_out("  -> recipe:      $info->{file}")       if defined $info->{file};
+            my $src_info = ref( $info->{source_info} ) eq 'HASH' ? $info->{source_info} : undef;
 
-        if ($json) {
-            $self->_out( $r->to_json( pretty => true ) );
-            return 0;
+            if ( $src_info && defined $src_info->{url} ) {
+                my $sha = $src_info->{sha256} ? " (sha256: $src_info->{sha256})" : '';
+                $self->_out("  -> urls:        $src_info->{url}$sha");
+            }
+            if ( $info->{versions} && $info->{versions}->@* ) {
+                $self->_out( "  -> versions:    " . join( ', ', $info->{versions}->@* ) );
+            }
+            if ( $info->{abi} ) {
+                $self->_out(
+                    sprintf(
+                        '  -> target:      %s-%s (%s, %s)',
+                        $info->{abi}{os},
+                        $info->{abi}{arch},
+                        $info->{abi}{libc}    // '-',
+                        $info->{abi}{linkage} // '-'
+                    )
+                );
+            }
+            if ( $info->{components} && $info->{components}->@* ) {
+                my $def_str
+                    = ( $info->{default_components} && $info->{default_components}->@* ) ?
+                    ' (default: ' . join( ', ', $info->{default_components}->@* ) . ')' :
+                    '';
+                $self->_out( "  -> components:  " . join( ', ', $info->{components}->@* ) . $def_str );
+            }
+            if ( $info->{option_schema} && %{ $info->{option_schema} } ) {
+                $self->_out('  -> configs:');
+                my $schema = $info->{option_schema};
+                my $opts   = $info->{options} // {};
+                for my $k ( sort keys %$schema ) {
+                    my $v   = exists $opts->{$k}                    ? $opts->{$k}                     : $schema->{$k}{default};
+                    my $vs  = builtin::is_bool($v)                  ? ( $v ? 'true' : 'false' )       : ( $v // 'undef' );
+                    my $dsc = defined( $schema->{$k}{description} ) ? " - $schema->{$k}{description}" : '';
+                    $self->_out("     -> $k: $vs$dsc");
+                }
+            }
+            if ( $info->{requires} && $info->{requires}->@* ) {
+                $self->_out( '  -> requires:    ' . join( ', ', $info->{requires}->@* ) );
+            }
+            if ( $info->{requires_tool} && $info->{requires_tool}->@* ) {
+                $self->_out( '  -> tools:       ' . join( ', ', $info->{requires_tool}->@* ) );
+            }
+            if ( $info->{extsources} && $info->{extsources}->@* ) {
+                $self->_out( '  -> extsources:  ' . join( ', ', $info->{extsources}->@* ) );
+            }
+            if ( $info->{syslinks} && $info->{syslinks}->@* ) {
+                $self->_out( '  -> syslinks:    ' . join( ', ', $info->{syslinks}->@* ) );
+            }
+            if ( $info->{frameworks} && $info->{frameworks}->@* ) {
+                $self->_out( '  -> frameworks:  ' . join( ', ', $info->{frameworks}->@* ) );
+            }
+            if ( $info->{policies} && $info->{policies}->%* ) {
+                my $pstr = join(
+                    ', ',
+                    map {
+                        "$_=" . ( builtin::is_bool( $info->{policies}{$_} ) ? ( $info->{policies}{$_} ? 'true' : 'false' ) : $info->{policies}{$_} )
+                    } sort keys $info->{policies}->%*
+                );
+                $self->_out("  -> policies:    $pstr");
+            }
         }
-        if ($cflags) {
-            $self->_out( $r->cflags_string );
-            return 0;
-        }
-        if ($libs) {
-            $self->_out( $r->libs_string );
-            return 0;
-        }
-        if ($ffi) {
-            $self->_out($_) for $r->ffi_libs;
-            return 0;
-        }
-        if ($bin) {
-            $self->_out($_) for $r->bin_dirs;
-            return 0;
-        }
-        if ($prefix) {
-            $self->_out( $r->prefix // '' );
-            return 0;
-        }
-
-        # Default summary
-        $self->_out( sprintf( "%s@%s", $r->name, $r->version // '0.0.0' ) );
-        $self->_out( "  Kind:     " . $r->kind );
-        $self->_out( "  Provider: " . $r->provider . ' (' . $r->source . ')' );
-        $self->_out( "  ABI:      " . $r->abi_key );
-        $self->_out( "  Prefix:   " . ( $r->prefix // 'none' ) );
-        $self->_out( "  Cflags:   " . $r->cflags_string )                    if $r->cflags_string ne '';
-        $self->_out( "  Libs:     " . $r->libs_string )                      if $r->libs_string ne '';
-        $self->_out( "  FFI:      " . ( $r->primary_shared_lib // 'none' ) ) if $r->kind eq 'library';
         return 0;
     }
-
     my sub _dot_escape ($s) {
         $s =~ s/(["\\])/\\$1/g;
         return $s;
     }
 
-    method cmd_depgraph ( $session, $spec, $format = 'plain' ) {
-        my $plan = $session->_make_resolver->plan($spec);
+    method cmd_depgraph ( $session, $spec, $format = 'plain', $as_json = false ) {
+        my $plan  = $session->_make_resolver->plan($spec);
         my %nodes = $plan->{nodes}->%*;
         my @roots = $plan->{roots}->@*;
-
-        if ( $format eq 'json' ) {
+        if ( $format eq 'json' || $as_json ) {
             my %out;
             for my $k ( sort keys %nodes ) {
                 my $n = $nodes{$k};
@@ -384,80 +610,248 @@ class Xeno::CLI {
                     deps     => [ map { $_->{key} } ( $n->{edges} // [] )->@* ]
                 };
             }
-            $self->_out( Xeno::Util::encode_json( { roots => \@roots, nodes => \%out }, pretty => true ) );
+            $self->_out( json_encode( { roots => \@roots, nodes => \%out } ) );
             return 0;
         }
         if ( $format eq 'dot' ) {
-            $self->_out('digraph xeno_deps {');
-            $self->_out('  rankdir=LR;');
+            $self->_out('digraph G {');
             for my $k ( sort keys %nodes ) {
-                my $n    = $nodes{$k};
-                my $node = _dot_escape( $n->{name} . '@' . ( $n->{version} // 'latest' ) );
-                $self->_out("  \"$node\";");
+                my $n = $nodes{$k};
                 for my $e ( ( $n->{edges} // [] )->@* ) {
-                    my $d = $nodes{ $e->{key} } // next;
-                    my $dn = _dot_escape( $d->{name} . '@' . ( $d->{version} // 'latest' ) );
-                    $self->_out("  \"$node\" -> \"$dn\";");
+                    my $lbl = $e->{role} eq 'tool' ? ' [style=dashed, label="host"]' : '';
+                    my $src = _dot_escape( $n->{name} );
+                    my $dst = _dot_escape( $nodes{ $e->{key} }{name} // $e->{key} );
+                    $self->_out(qq{  "$src" -> "$dst"$lbl;});
                 }
             }
             $self->_out('}');
             return 0;
         }
-
         my %seen;
-        my $print;
-        $print = sub ($k, $depth) {
-            my $n = $nodes{$k} // return;
-            $self->_out( ( '  ' x $depth ) . $n->{name} . '@' . ( $n->{version} // 'latest' ) . " [$n->{action}]" );
-            return if $seen{$k}++;
-            for my $e ( ( $n->{edges} // [] )->@* ) {
-                $print->( $e->{key}, $depth + 1 );
+        my $print_tree;
+        $print_tree = sub ( $node_k, $prefix = '' ) {
+            my $node  = $nodes{$node_k} // return;
+            my @edges = ( $node->{edges} // [] )->@*;
+            for my $idx ( 0 .. $#edges ) {
+                my $edge     = $edges[$idx];
+                my $dep_k    = $edge->{key};
+                my $dep_n    = $nodes{$dep_k};
+                my $dep_name = $dep_n ? $dep_n->{name} : $dep_k;
+                my $is_last  = ( $idx == $#edges );
+                my $branch   = $is_last                ? '\-- '                      : '|-- ';
+                my $sub_pfx  = $is_last                ? '    '                      : '|   ';
+                my $ver_str  = $dep_n                  ? ( $dep_n->{version} // '' ) : '';
+                my $tag_str  = $edge->{role} eq 'tool' ? '[host tool]'               : '';
+                my $cycle    = $seen{$dep_k}++         ? ' (*)'                      : '';
+                my $line     = join( ' ', grep { $_ ne '' } $dep_name, $ver_str, $tag_str, $cycle );
+                $self->_out("$prefix$branch$line");
+
+                if ( !$cycle && $dep_n && $dep_n->{edges} && $dep_n->{edges}->@* ) {
+                    $print_tree->( $dep_k, "$prefix$sub_pfx" );
+                }
             }
         };
-        $print->( $_, 0 ) for @roots;
+        for my $rk (@roots) {
+            my $rn    = $nodes{$rk};
+            my $r_ver = $rn ? ( $rn->{version} // '' ) : '';
+            $self->_out( join( ' ', grep { $_ ne '' } $rn->{name}, $r_ver ) );
+            $print_tree->($rk);
+        }
         return 0;
     }
 
-    method cmd_search ( $session, @args ) {
-        my $json;
-        my $all;
-        GetOptionsFromArray( \@args, 'json' => \$json, 'all|a' => \$all ) or return 2;
-        my @patterns = @args ? @args : ('*');
-        my $repo     = eval { $session->repo } // undef;
-        my @groups;
-        for my $p (@patterns) {
-            my @results;
-            if ($repo) {
-                @results = eval { $repo->search_details($p) };
-                @results = () if $@;
+    method cmd_clean ( $session, @args ) {
+        my ( $clean_cache, $dry_run );
+        my $pre = make_parser();
+        $pre->getoptionsfromarray( \@args, 'cache' => \$clean_cache, 'dry-run|n' => \$dry_run );
+        if ($clean_cache) {
+            my $res = $session->store->clean_cache( dry_run => $dry_run // false );
+            $self->_out("Cleaned package cache ($res->{freed_bytes} bytes freed).");
+            return 0;
+        }
+        return $self->cmd_gc( $session, @args, ( $dry_run ? ('--dry-run') : () ) );
+    }
+
+    method cmd_gc ( $session, @args ) {
+        my ( $dry_run, $work_only, $keep_latest, $keep_roots, $json );
+        my @lock_files;
+        my $parser = make_parser();
+        my $ok     = $parser->getoptionsfromarray(
+            \@args,
+            'dry-run|n'   => \$dry_run,
+            'work'        => \$work_only,
+            'keep-latest' => \$keep_latest,
+            'keep-roots'  => \$keep_roots,
+            'lock=s@'     => \@lock_files,
+            'json'        => \$json
+        );
+        die "Invalid options for gc\n" unless $ok;
+        my $store = $session->store;
+        if ($work_only) {
+            my $res = $store->prune_work( dry_run => $dry_run // false );
+            if ($json) {
+                $self->_out( json_encode( { work_cleaned => ( $res->{freed_bytes} > 0 ? true : false ), dry_run => ( $dry_run ? true : false ) } ) );
             }
-            if ($all) {
-                for my $r ( $session->list ) {
-                    next unless ( $r->name // '' ) =~ /\Q$p\E/i;
-                    push @results, {
-                        name        => $r->name,
-                        version     => $r->version,
-                        description => 'installed',
-                        provider    => $r->provider,
-                        repo        => 'store'
-                    };
+            else {
+                $self->_out( $dry_run ? 'Would clean .work directory.' : 'Cleaned .work directory.' );
+            }
+            return 0;
+        }
+        my @extra_roots;
+        for my $lf (@lock_files) {
+            push @extra_roots, Xeno::Lockfile->read_file($lf)->all_digests;
+        }
+        my $res = $store->gc(
+            dry_run             => ( $dry_run     // false ),
+            keep_latest         => ( $keep_latest // false ),
+            extra_roots         => \@extra_roots,
+            ignore_stored_roots => ( @lock_files && !$keep_roots ) ? true : false
+        );
+        if ($json) {
+            $self->_out( json_encode($res) );
+            return 0;
+        }
+        my $verb = $res->{dry_run} ? 'Would remove' : 'Removed';
+        for my $item ( $res->{removed}->@* ) {
+            $self->_out(
+                sprintf(
+                    '%s %s@%s (%s, %d bytes)',
+                    $verb, $item->{name},
+                    $item->{version} // '?',
+                    substr( $item->{digest} // '', 0, 8 ),
+                    $item->{bytes}
+                )
+            );
+        }
+        $self->_out( sprintf( '%s %d unused build(s), freed %d bytes.', $verb, scalar( $res->{removed}->@* ), $res->{freed_bytes} ) );
+        return 0;
+    }
+
+    method cmd_remove ( $session, @args ) {
+        my ( $all, $force, $yes, $gc ) = ( false, false, false, true );
+        my $parser = make_parser();
+        $parser->getoptionsfromarray( \@args, 'all' => \$all, 'force|f' => \$force, 'y|yes' => \$yes, 'gc!' => \$gc ) or
+            die "Invalid options for remove\n";
+        die "Usage: xeno remove [--all] [-y] <name|pattern>...\n" unless @args;
+        my $store = $session->store;
+        for my $target (@args) {
+            my @matches;
+            if ( $all || $target =~ /[*?]/ ) {
+                my @scan = $store->scan_packages($target);
+                @matches = map { $_->{receipt} } @scan;
+            }
+            else {
+                @matches = map { $_->{receipt} } $store->list_installed($target);
+                if ( !@matches && $target =~ /\A[0-9a-f]{6,64}\z/i ) {
+                    my $by_d = $store->find_by_digest($target);
+                    @matches = ($by_d) if defined $by_d;
                 }
             }
-            push @groups, { query => $p, results => \@results };
+            die "No installed build matching '$target'\n" unless @matches;
+            if ( !$yes && $ux->is_tty ) {
+                my $ok = $ux->ask_bool( "Are you sure you want to remove '$target'?", false );
+                next unless $ok;
+            }
+            for my $r (@matches) {
+                $store->remove( $r, gc => false );
+            }
+            my $gcr   = $gc ? $store->gc( dry_run => false ) : { removed => [] };
+            my %swept = map { $_->{digest} => true } ( $gcr->{removed} // [] )->@*;
+            for my $r (@matches) {
+                my $short = substr( $r->digest // '', 0, 8 );
+                if ( !$gc || $swept{ $r->digest // '' } ) {
+                    $self->_out( sprintf( 'Removed %s@%s (%s)', $r->name, $r->version // '?', $short ) );
+                }
+                else {
+                    $self->_out( sprintf( 'Unpinned %s@%s (%s; kept as active dependency)', $r->name, $r->version // '?', $short ) );
+                }
+            }
         }
+        return 0;
+    }
+
+    method cmd_env ( $session, @args ) {
+        my $sep_idx;
+        for my $i ( 0 .. $#args ) {
+            if ( $args[$i] eq '--' ) {
+                $sep_idx = $i;
+                last;
+            }
+        }
+        return $self->cmd_exec( $session, @args ) if defined $sep_idx;
+        my ( $shell, $all_vars, $bind_pkg );
+        my $pre = make_parser();
+        $pre->getoptionsfromarray( \@args, 'shell|s=s' => \$shell, 'all|a' => \$all_vars, 'bind|b=s' => \$bind_pkg, 'show' => sub { } ) or
+            die "Invalid options for env\n";
+        unshift @args, split( /,/, $bind_pkg ) if defined $bind_pkg;
+        my %parsed    = parse_spec_opts( \@args );
+        my $spec_opts = $parsed{spec_opts};
+        my $json      = $parsed{flags}{json};
+        die "Usage: xeno env [--shell sh|fish|pwsh|cmd] [--json] [options] <spec>...\n" unless @args;
+
+        if ( @args >= 2 && $args[1] !~ /[\@:\[]/ && $args[1] !~ /\A\+/ && $args[1] !~ /\A-/ ) {
+            my $spec = shift @args;
+            return $self->cmd_exec( $session, $spec, '--', @args );
+        }
+        my $eff_ses = $self->_session_for( $session, $spec_opts );
+        my ( undef, $merged, $delta ) = $eff_ses->env_for( \@args, $spec_opts->%* );
+        my $chosen = $all_vars ? $merged : $delta;
         if ($json) {
-            $self->_out( Xeno::Util::encode_json( \@groups, pretty => true ) );
+            $self->_out( json_encode($chosen) );
+            return 0;
+        }
+        my $sh = lc( $shell // default_shell_type() );
+        for my $k ( sort keys $chosen->%* ) {
+            $self->_out( format_env_line( $sh, $k, $chosen->{$k} ) );
+        }
+        return 0;
+    }
+
+    method cmd_exec ( $session, @args ) {
+        my $sep_idx;
+        for my $i ( 0 .. $#args ) {
+            if ( $args[$i] eq '--' ) {
+                $sep_idx = $i;
+                last;
+            }
+        }
+        die "Usage: xeno exec [options] <spec>... -- <command> [args...]\n" unless defined $sep_idx;
+        my @left = @args[ 0 .. $sep_idx - 1 ];
+        my @cmd  = @args[ $sep_idx + 1 .. $#args ];
+        die "Usage: xeno exec [options] <spec>... -- <command> [args...]\n" unless @left && @cmd;
+        my %parsed    = parse_spec_opts( \@left );
+        my $spec_opts = $parsed{spec_opts};
+        my $eff_ses   = $self->_session_for( $session, $spec_opts );
+        my ( undef, $merged ) = $eff_ses->env_for( \@left, $spec_opts->%* );
+
+        if ( $cmd[0] =~ /\A-/ && @left == 1 ) {
+            unshift @cmd, Xeno::Spec->parse( $left[0] )->name;
+        }
+        local %ENV = $merged->%*;
+        my $rc = system(@cmd);
+        return $rc == -1 ? 1 : ( $rc >> 8 );
+    }
+
+    method cmd_search ( $session, @args ) {
+        my $all = false;
+        my $pre = make_parser();
+        $pre->getoptionsfromarray( \@args, 'all|a' => \$all );
+        my %parsed  = parse_spec_opts( \@args );
+        my $flags   = $parsed{flags};
+        my $eff_ses = $self->_session_for( $session, $parsed{spec_opts} );
+        @args = ('*') unless @args;
+        my @groups = $eff_ses->_make_resolver->search( \@args, all => $all );
+
+        if ( $flags->{json} ) {
+            $self->_out( json_encode( \@groups ) );
             return 0;
         }
         my $total = 0;
         $total += scalar( $_->{results}->@* ) for @groups;
-        if ( $total == 0 ) {
-            $self->_out("No packages found.");
-            return 0;
-        }
+        return 0 if $total == 0;
         $self->_out('The package names:');
         for my $g (@groups) {
-            $self->_out( "    $g->{query}:" );
+            $self->_out("    $g->{query}:");
             for my $item ( $g->{results}->@* ) {
                 my $nv = $item->{name} . ( defined( $item->{version} ) ? "-$item->{version}" : '' );
                 my $ds = defined( $item->{description} ) && $item->{description} ne '' ? ": $item->{description}" : '';
@@ -469,21 +863,15 @@ class Xeno::CLI {
     }
 
     method cmd_scan ( $session, @args ) {
-        my $json;
-        GetOptionsFromArray( \@args, 'json' => \$json ) or return 2;
-        my @res = $session->store->scan_packages(@args);
-        if ($json) {
+        my %parsed = parse_spec_opts( \@args );
+        my $flags  = $parsed{flags};
+        my @res    = $session->store->scan_packages(@args);
+        if ( $flags->{json} ) {
             $self->_out(
-                Xeno::Util::encode_json(
-                    [   map {
-                            {   name    => $_->{receipt}->name,
-                                version => $_->{receipt}->version,
-                                status  => $_->{status},
-                                missing => $_->{missing}
-                            }
-                    } @res
-                    ],
-                    pretty => true
+                json_encode(
+                    [   map { { name => $_->{receipt}->name, version => $_->{receipt}->version, status => $_->{status}, missing => $_->{missing} } }
+                            @res
+                    ]
                 )
             );
             return 0;
@@ -492,6 +880,7 @@ class Xeno::CLI {
             $self->_out("No packages installed.");
             return 0;
         }
+        $self->_out("scanning packages ..");
         my %by_pkg;
         for my $item (@res) {
             my $r = $item->{receipt};
@@ -506,9 +895,9 @@ class Xeno::CLI {
                 $abi =~ s/-/ /g;
                 my $status = $item->{status} eq 'ok' ? '' : ', broken';
                 $self->_out("  -> $short: $abi$status");
-                if ( $r->options && %{ $r->options } ) {
+                if ( $r->options && $r->options->%* ) {
                     my $opts = $r->options;
-                    my $ostr = join( ',', map { "$_=$opts->{$_}" } sort keys %$opts );
+                    my $ostr = join( ',', map {"$_=$opts->{$_}"} sort keys $opts->%* );
                     $self->_out("    -> {$ostr}") if $ostr ne '';
                 }
                 if ( $item->{status} ne 'ok' && $item->{missing}->@* ) {
@@ -519,27 +908,90 @@ class Xeno::CLI {
         return 0;
     }
 
+    method cmd_download ( $session, @args ) {
+        my $out_dir = 'packages';
+        my $pre     = make_parser();
+        $pre->getoptionsfromarray( \@args, 'outputdir|output|o=s' => \$out_dir );
+        my %parsed    = parse_spec_opts( \@args );
+        my $spec_opts = $parsed{spec_opts};
+        die "Usage: xeno download [options] packages...\n" unless @args;
+        my $eff_ses = $self->_session_for( $session, $spec_opts );
+        my $fetcher = Xeno::Fetch->new;
+
+        for my $spec_str (@args) {
+            my $info = $eff_ses->info( $spec_str, $spec_opts->%* );
+            my $src  = $info->{source_info};
+            die "Cannot download '$spec_str': no source URL defined in recipe\n"
+                unless ref($src) eq 'HASH' && ( defined( $src->{url} ) || defined( $src->{git_url} ) );
+            if ( defined $src->{url} && !$fetcher->is_git_url( $src->{url} ) ) {
+                ( my $clean = $src->{url} ) =~ s/[?#].*\z//;
+                my $fname = basename($clean) || 'archive.bin';
+                my $saved = $fetcher->download( $src->{url}, File::Spec->catfile( $out_dir, $fname ), sha256 => $src->{sha256} );
+                $self->_out("Downloaded $spec_str -> $saved");
+            }
+            elsif ( defined $src->{git_url} || defined $src->{url} ) {
+                my $gurl = $src->{git_url} // $src->{url};
+                my $dest = File::Spec->catdir( $out_dir, $info->{name} );
+                $fetcher->checkout_git( $gurl, $dest, ref => $src->{ref} // $info->{version} );
+                $self->_out("Cloned $spec_str -> $dest");
+            }
+        }
+        return 0;
+    }
+
+    method cmd_export ( $session, @args ) {
+        my $out_dest;
+        my $pre = make_parser();
+        $pre->getoptionsfromarray( \@args, 'outputdir|output|o=s' => \$out_dest );
+        my %parsed  = parse_spec_opts( \@args );
+        my $spec    = shift @args // die "Usage: xeno export [-o dest.tar.gz] <spec>\n";
+        my $eff_ses = $self->_session_for( $session, $parsed{spec_opts} );
+        if ( !defined $out_dest ) {
+            my $info = $eff_ses->info( $spec, $parsed{spec_opts}->%* );
+            my $v    = $info->{version} // 'latest';
+            ( my $sname = $spec ) =~ s{[^A-Za-z0-9._+-]}{_}g;
+            $out_dest = "$sname-$v.tar.gz";
+        }
+        my $saved = $eff_ses->export_package( $spec, $out_dest, $parsed{spec_opts}->%* );
+        $self->_out("Exported $spec to $saved");
+        return 0;
+    }
+
+    method cmd_import ( $session, @args ) {
+        my ( $in_src, $force, $pin ) = ( undef, false, true );
+        my $pre = make_parser();
+        $pre->getoptionsfromarray( \@args, 'inputdir|input|i=s' => \$in_src, 'force!' => \$force, 'pin!' => \$pin );
+        $in_src //= shift @args // die "Usage: xeno import -i <bundle.tar.gz>\n";
+        my $r = $session->import_package( $in_src, force => $force, pin => $pin );
+        $self->_out( sprintf( 'Imported %s@%s (%s) -> %s', $r->name, $r->version // '?', substr( $r->digest // '', 0, 8 ), $r->prefix ) );
+        return 0;
+    }
+
     method cmd_list ( $session, @args ) {
-        my $json;
-        my $verbose;
-        GetOptionsFromArray( \@args, 'json' => \$json, 'verbose|v' => \$verbose ) or return 2;
-        my $name = shift @args;
-        my @items = $session->list( defined($name) && $name ne '' ? ( name => $name ) : () );
-        if ($json) {
-            $self->_out( Xeno::Util::encode_json( [ map { $_->to_hash } @items ], pretty => true ) );
+        my $verbose = false;
+        my $pre     = make_parser();
+        $pre->getoptionsfromarray( \@args, 'verbose|v' => \$verbose );
+        my %parsed = parse_spec_opts( \@args );
+        my $flags  = $parsed{flags};
+        $flags->{verbose} ||= $verbose;
+        my $name  = shift @args;
+        my @items = $session->list( defined($name) ? ( name => $name ) : () );
+
+        if ( $flags->{json} ) {
+            $self->_out( json_encode( [ map { $_->to_hash } @items ] ) );
             return 0;
         }
         for my $r (@items) {
             my $short = defined( $r->digest ) ? substr( $r->digest, 0, 8 ) : '-';
-            my $line  = sprintf( '%-16s %-10s %-28s %s', $r->name, $r->version // '-', $r->abi_key // '-', $short );
-            if ($verbose) {
+            my $line  = sprintf( '%-16s %-10s %-24s %s', $r->name, $r->version // '-', $r->abi_key // '-', $short );
+            if ( $flags->{verbose} ) {
                 my $opts = $r->options;
                 my $ostr = join(
                     ',',
                     map {
                         my $v = $opts->{$_};
                         builtin::is_bool($v) ? ( $v ? "+$_" : "-$_" ) : "$_=$v"
-                    } sort keys %$opts
+                    } sort keys $opts->%*
                 );
                 $line .= " [$ostr]" if $ostr ne '';
             }
@@ -548,133 +1000,76 @@ class Xeno::CLI {
         return 0;
     }
 
-    method cmd_download ( $session, @args ) {
-        my $out_dir = 'packages';
-        GetOptionsFromArray( \@args, 'outputdir|output|o=s' => \$out_dir ) or return 2;
-        die "Usage: xeno download [--outputdir DIR] <spec>...\n" unless @args;
-        my $repo   = eval { $session->repo } // undef;
-        my $fetcher = Xeno::Fetch->new;
-        for my $spec_str (@args) {
-            my $sp = $spec_str isa Xeno::Spec ? $spec_str : Xeno::Spec->parse($spec_str);
-            my $recipe = $repo ? $repo->load( $sp->name ) : undef;
-            die "Cannot download '" . $sp->name . "': no recipe found\n" unless defined $recipe;
-            my $ver  = $recipe->select_version( $sp->version );
-            my $eval = $recipe->evaluate(
-                $session->target_abi,
-                host_abi => $session->host_abi,
-                version  => $ver,
-                options  => $sp->options
-            );
-            my $src = ( $eval->{sources} // [] )->[0]
-                // die "Cannot download '$spec_str': no source URL defined in recipe\n";
-            my $dest;
-            if ( defined $src->{git_url} || ( defined $src->{url} && $fetcher->is_git_url( $src->{url} ) ) ) {
-                my $gurl = $src->{git_url} // $src->{url};
-                $dest = File::Spec->catdir( $out_dir, $sp->name );
-                $fetcher->checkout_git( $gurl, $dest, ref => $src->{ref} // $src->{commit} // $src->{tag} // $ver );
-                $self->_out("Cloned $spec_str -> $dest");
-            }
-            else {
-                my $url  = $src->{url} // die "Cannot download '$spec_str': no source URL defined in recipe\n";
-                ( my $fname = $url ) =~ s/[?#].*\z//;
-                $fname = File::Basename::basename($fname);
-                $fname = $sp->name . '-' . ( $ver // 'latest' ) . '.tar.gz' unless defined $fname && $fname =~ /\S/;
-                $dest = File::Spec->catfile( $out_dir, $fname );
-                $fetcher->download( $url, $dest, sha256 => $src->{sha256} );
-                $self->_out("Downloaded $spec_str -> $dest");
+    method cmd_lock ( $session, @args ) {
+        my ( $file, $merge ) = ( 'xeno.lock', false );
+        my $parser = make_parser();
+        $parser->getoptionsfromarray( \@args, 'file|f=s' => \$file, 'merge' => \$merge );
+        my %parsed  = parse_spec_opts( \@args );
+        my $eff_ses = $self->_session_for( $session, $parsed{spec_opts} );
+        if ( !@args && -f $file ) {
+            my $prev = Xeno::Lockfile->read_file($file);
+            @args = map { $_->{spec} } $prev->requests;
+        }
+        if ( !@args && -f 'META.json' ) {
+            if ( my $meta = Xeno::Meta->from_file('META.json') ) {
+                @args = $meta->all_specs( $eff_ses->target_abi );
             }
         }
-        return 0;
-    }
-
-    method cmd_export ( $session, @args ) {
-        my $dest;
-        GetOptionsFromArray( \@args, 'outputdir|output|o=s' => \$dest ) or return 2;
-        my $spec = shift @args // die "Usage: xeno export [-o dest.tar.gz] <spec>\n";
-        if ( !defined $dest ) {
-            my $r = $session->receipt($spec);
-            ( my $sname = $spec ) =~ s/[^A-Za-z0-9._+-]/_/g;
-            $dest = "$sname-" . ( $r->version // 'latest' ) . '.tar.gz';
+        die "Usage: xeno lock [--file xeno.lock] [--merge] <spec>...\n" unless @args;
+        my @specs    = apply_spec_overrides( \@args, $parsed{spec_opts} );
+        my $resolver = $eff_ses->_make_resolver;
+        my $plan     = $resolver->plan(@specs);
+        my $new_lock = Xeno::Lockfile->from_plan($plan);
+        if ( $merge && -f $file ) {
+            my $existing = Xeno::Lockfile->read_file($file);
+            $new_lock = $existing->merge( $new_lock, overwrite => true );
         }
-        my $saved = $session->export_package( $spec, $dest );
-        $self->_out("Exported $spec to $saved");
-        return 0;
-    }
-
-    method cmd_import ( $session, @args ) {
-        my $src;
-        my $force;
-        my $pin = true;
-        GetOptionsFromArray( \@args, 'inputdir|input|i=s' => \$src, 'force!' => \$force, 'pin!' => \$pin ) or return 2;
-        $src //= shift @args // die "Usage: xeno import -i <bundle.tar.gz> [--force] [--no-pin]\n";
-        my $r = $session->import_package( $src, force => $force // false, pin => $pin );
-        $self->_out(
-            sprintf(
-                'Imported %s@%s (%s) -> %s',
-                $r->name,
-                $r->version // '?',
-                substr( $r->digest // '', 0, 8 ),
-                $r->prefix // ''
-            )
-        );
-        return 0;
-    }
-
-    method cmd_clean ( $session, @args ) {
-        my $cache;
-        my $work;
-        my $dry_run;
-        GetOptionsFromArray( \@args, 'cache!' => \$cache, 'work!' => \$work, 'dry-run!' => \$dry_run ) or return 2;
-        my $clean_all = !$cache && !$work;
-        my $freed     = 0;
-        if ( $cache || $clean_all ) {
-            my $res = $session->store->clean_cache( dry_run => $dry_run // false );
-            $freed += $res->{freed_bytes};
-            my $verb = $res->{dry_run} ? '[dry-run] Would remove' : 'Removed';
-            $self->_out( "$verb " . scalar( $res->{removed}->@* ) . " cache director(ies) under $res->{cache_dir}" );
+        $new_lock->write_file($file);
+        if ( $parsed{flags}{json} ) {
+            $self->_out( $new_lock->to_json );
         }
-        if ( $work || $clean_all ) {
-            my $res = $session->store->prune_work( dry_run => $dry_run // false );
-            $freed += $res->{freed_bytes};
-            my $verb = $res->{dry_run} ? '[dry-run] Would remove' : 'Removed';
-            $self->_out( "$verb " . scalar( $res->{removed}->@* ) . " work director(ies)" );
+        else {
+            $self->_out( sprintf( 'Wrote %s (%d locked package(s)).', $file, scalar( keys $new_lock->entries->%* ) ) );
         }
-        $self->_out( 'Freed ' . $self->_format_bytes($freed) ) unless $dry_run;
         return 0;
     }
 
     method cmd_test ( $session, @args ) {
-        my $skip_test;
-        GetOptionsFromArray( \@args, 'skip-test!' => \$skip_test ) or return 2;
-        my $spec = shift @args // die "Usage: xeno test [--skip-test] <spec>\n";
-        my $plan = $session->_make_resolver->plan($spec);
-        for my $key ( $plan->{order}->@* ) {
-            my $node = $plan->{nodes}{$key};
-            if ( $node->{action} eq 'reuse_store' && defined $node->{recipe} ) {
-                $node->{action} = 'build';
-            }
+        my %parsed  = parse_spec_opts( \@args );
+        my $spec    = shift @args // die "Usage: xeno test [options] <spec>\n";
+        my $eff_ses = $self->_session_for( $session, $parsed{spec_opts} );
+        my $r       = $eff_ses->test( $spec, $parsed{spec_opts}->%* );
+        $self->_out( sprintf( '[ok] %s@%s tested', $r->name, $r->version // '?' ) );
+        return 0;
+    }
+
+    method cmd_update ( $session, @args ) {
+        my @synced = $session->repo->update;
+        $self->_out( "Updated " . scalar(@synced) . " repository(s)." );
+        return 0;
+    }
+
+    method cmd_providers ( $session, @args ) {
+        my ( $all, $target, $json );
+        my $parser = Getopt::Long::Parser->new( config => [qw(no_auto_abbrev no_ignore_case)] );
+        $parser->getoptionsfromarray( \@args, 'all|a' => \$all, 'target|t=s' => \$target, 'json' => \$json ) or return 2;
+        my $eff_ses = defined $target ? $self->_session_for( $session, { target => $target } ) : $session;
+        my @list    = $eff_ses->_make_resolver->list_providers( all => ( $all ? true : false ) );
+        if ($json) {
+            $self->_out( json_encode( \@list ) );
+            return 0;
         }
-        my $builder = $session->_make_builder;
-        my $built = $builder->build_plan( $plan, pin_roots => true, force => true, skip_test => $skip_test // false );
-        for my $rk ( $plan->{roots}->@* ) {
-            my $r = $built->{receipts}{$rk};
-            $self->_out( sprintf( '[ok] %s@%s tested', $r->name, $r->version // '?' ) );
+        for my $p (@list) {
+            my $status = !$p->{supported_on_os} ? 'unsupported-os' : ( $p->{available} ? 'available' : 'unavailable' );
+            my $flags  = join( ', ', ( $p->{system_mutating} ? 'system-mutating' : 'sandbox' ), ( $p->{supports_cross} ? 'cross' : 'host-only' ) );
+            $self->_out( sprintf( '%-10s %-15s (%s)', $p->{id}, $status, $flags ) );
         }
         return 0;
     }
 
-    method cmd_repo ( $session, @args ) {
-        my $sub = shift @args // 'list';
-        return $self->cmd_list_repo( $session, @args )   if $sub eq 'list';
-        return $self->cmd_add_repo( $session, @args )    if $sub eq 'add';
-        return $self->cmd_rm_repo( $session, @args )     if $sub eq 'remove' || $sub eq 'rm';
-        return $self->cmd_update_repo( $session, @args ) if $sub eq 'sync' || $sub eq 'update';
-        die "Unknown repo action '$sub'\n";
-    }
-
     method cmd_add_repo ( $session, @args ) {
         my ( $name, $url, $branch ) = @args;
-        die "Usage: xeno repo add <name> <url> [branch]\n" unless defined $name && defined $url;
+        die "Usage: xeno add-repo <name> <url> [branch]\n" unless defined $name && defined $url;
         $session->repo->add_repo( name => $name, url => $url, branch => $branch );
         $session->repo->save_repos;
         $self->_out("Added repository '$name'");
@@ -683,10 +1078,11 @@ class Xeno::CLI {
 
     method cmd_list_repo ( $session, @args ) {
         my $json;
-        GetOptionsFromArray( \@args, 'json' => \$json ) or return 2;
+        my $pre = make_parser();
+        $pre->getoptionsfromarray( \@args, 'json' => \$json );
         my @repos = $session->repo->list_repos;
         if ($json) {
-            $self->_out( Xeno::Util::encode_json( \@repos, pretty => true ) );
+            $self->_out( json_encode( \@repos ) );
             return 0;
         }
         for my $r (@repos) {
@@ -696,8 +1092,9 @@ class Xeno::CLI {
     }
 
     method cmd_rm_repo ( $session, @args ) {
-        my $all;
-        GetOptionsFromArray( \@args, 'all' => \$all ) or return 2;
+        my $all = false;
+        my $pre = make_parser();
+        $pre->getoptionsfromarray( \@args, 'all' => \$all );
         if ($all) {
             for my $r ( $session->repo->list_repos ) {
                 $session->repo->remove_repo( $r->{name} );
@@ -706,10 +1103,10 @@ class Xeno::CLI {
             $self->_out("Removed all repositories.");
             return 0;
         }
-        my $name = shift @args // die "Usage: xeno repo remove [--all] <name>\n";
-        my $removed = $session->repo->remove_repo($name);
+        my $name = shift @args // die "Usage: xeno rm-repo [--all] <name>\n";
+        $session->repo->remove_repo($name);
         $session->repo->save_repos;
-        $self->_out( $removed ? "Removed repository '$name'" : "No repository named '$name'" );
+        $self->_out("Removed repository '$name'");
         return 0;
     }
 
@@ -720,170 +1117,18 @@ class Xeno::CLI {
             $self->_out("Updated repository '$name'.");
         }
         else {
-            my @synced = $session->repo->update;
-            $self->_out( 'Updated ' . scalar(@synced) . ' repository(s).' );
+            $session->repo->update;
+            $self->_out("Updated repositories.");
         }
         return 0;
     }
 
-    method cmd_exec ( $session, @args ) {
-        my @specs;
-        my @cmd;
-        for ( my $i = 0; $i < @args; $i++ ) {
-            if ( $args[$i] eq '--' ) {
-                @cmd = @args[ $i + 1 .. $#args ];
-                last;
-            }
-            push @specs, $args[$i];
-        }
-        die "Usage: xeno exec <spec>... -- <command> [args...]\n" unless @cmd;
-        my $r   = @specs      ? scalar $session->receipt(@specs) : undef;
-        my $env = defined($r) ? $r->build_env( \%ENV )           : \%ENV;
-        local %ENV = %$env;
-        exec(@cmd);
-        die "exec failed: $!\n";
+    method cmd_repo ( $session, @args ) {
+        my $sub = shift @args // 'list';
+        return $self->cmd_list_repo( $session, @args )   if $sub eq 'list';
+        return $self->cmd_add_repo( $session, @args )    if $sub eq 'add';
+        return $self->cmd_rm_repo( $session, @args )     if $sub eq 'remove' || $sub eq 'rm';
+        return $self->cmd_update_repo( $session, @args ) if $sub eq 'sync'   || $sub eq 'update';
+        die "Unknown repo action '$sub'\n";
     }
-
-    method cmd_env ( $session, @args ) {
-        my $json;
-        my $shell;
-        GetOptionsFromArray( \@args, 'json' => \$json, 'shell=s' => \$shell ) or return 2;
-        my @specs = @args;
-        die "env requires at least one package spec\n" unless @specs;
-        my $env = $session->env(@specs);
-        if ($json) {
-            $self->_out( Xeno::Util::encode_json( $env, pretty => true ) );
-            return 0;
-        }
-        my $is_win_cmd = $session->target_abi->is_windows && ( !defined($shell) || lc($shell) eq 'cmd' );
-        for my $k ( sort keys %$env ) {
-            next if exists $ENV{$k} && defined $ENV{$k} && $ENV{$k} eq $env->{$k};
-            my $v = $env->{$k};
-            if ($is_win_cmd) {
-                $self->_out("set $k=$v");
-            }
-            else {
-                $v =~ s/([\\"\$])/\\$1/g;
-                $self->_out("export $k=\"$v\"");
-            }
-        }
-        return 0;
-    }
-
-    method cmd_lock ( $session, @args ) {
-        my $file = 'xeno.lock';
-        my $merge;
-        GetOptionsFromArray( \@args, 'file=s' => \$file, 'merge!' => \$merge ) or return 2;
-        my @specs = @args;
-        if ( !@specs && -f 'META.json' ) {
-            if ( my $meta = Xeno::Meta->from_file('META.json') ) {
-                @specs = $meta->all_specs( $session->target_abi );
-            }
-        }
-        die "lock requires at least one package spec (or META.json with x_xeno)\n" unless @specs;
-        my $resolver = $session->_make_resolver;
-        my $plan     = $resolver->plan(@specs);
-        my $new_lock = Xeno::Lockfile->from_plan($plan);
-        if ( $merge && -f $file ) {
-            my $existing = Xeno::Lockfile->read_file($file);
-            $new_lock = $existing->merge( $new_lock, overwrite => true );
-        }
-        $new_lock->write_file($file);
-        $self->_out( "Wrote lockfile '$file' (" . scalar( keys $new_lock->entries->%* ) . " entries)" );
-        return 0;
-    }
-
-    method cmd_remove ( $session, @args ) {
-        my $gc;
-        my $yes;
-        GetOptionsFromArray( \@args, 'gc!' => \$gc, 'y|yes!' => \$yes ) or return 2;
-        my $target = shift @args // die "remove requires a package name or digest\n";
-        if ( $ux->is_interactive && !$yes ) {
-            my $ok = $ux->ask_bool( "Are you sure you want to remove '$target'?", false );
-            return 0 unless $ok;
-        }
-        my $res      = $session->store->remove( $target, gc => $gc // false );
-        my $unpinned = $res->{unpinned};
-        if (@$unpinned) {
-            $self->_out("Unpinned roots:");
-            for my $rt (@$unpinned) {
-                $self->_out( "  - $rt->{name} (" . substr( $rt->{digest}, 0, 12 ) . ")" );
-            }
-        }
-        else {
-            $self->_out("No pinned roots matched '$target'");
-        }
-        if ( my $gcr = $res->{gc} ) {
-            $self->_out( "Pruned " . scalar( $gcr->{removed}->@* ) . " slots, freed " . $self->_format_bytes( $gcr->{freed_bytes} ) );
-        }
-        return 0;
-    }
-
-    method cmd_gc ( $session, @args ) {
-        my $dry_run;
-        my $keep_latest;
-        my $lock_file;
-        my $yes;
-        GetOptionsFromArray( \@args, 'dry-run!' => \$dry_run, 'keep-latest!' => \$keep_latest, 'lock=s' => \$lock_file, 'y|yes!' => \$yes ) or
-            return 2;
-        my @extra_roots;
-        if ( defined $lock_file && -f $lock_file ) {
-            my $lock = Xeno::Lockfile->read_file($lock_file);
-            push @extra_roots, $lock->all_digests;
-        }
-        if ( !$dry_run && $ux->is_interactive && !$yes ) {
-            my $preview = $session->store->gc( dry_run => true, keep_latest => $keep_latest // false, extra_roots => \@extra_roots );
-            if ( !@{ $preview->{removed} } && !@{ $preview->{work_removed} } ) {
-                $self->_out("Store is already clean. Nothing to prune.");
-                return 0;
-            }
-            $self->_out(
-                sprintf(
-                    "Garbage collection will free %s across %d slots.",
-                    $self->_format_bytes( $preview->{freed_bytes} ),
-                    scalar @{ $preview->{removed} }
-                )
-            );
-            my $ok = $ux->ask_bool( "Proceed with deletion?", false );
-            return 0 unless $ok;
-        }
-        my $rep    = $session->store->gc( dry_run => $dry_run // false, keep_latest => $keep_latest // false, extra_roots => \@extra_roots );
-        my $prefix = $rep->{dry_run} ? '[dry-run] Would prune' : 'Pruned';
-        $self->_out(
-            sprintf(
-                "%s %d slots, %d workdirs, freeing %s",
-                $prefix,
-                scalar( $rep->{removed}->@* ),
-                scalar( $rep->{work_removed}->@* ),
-                $self->_format_bytes( $rep->{freed_bytes} )
-            )
-        );
-        for my $rm ( $rep->{removed}->@* ) {
-            $self->_out("  - $rm->{name}\@$rm->{version} ($rm->{slot})");
-        }
-        return 0;
-    }
-
-    method cmd_providers ( $session, @args ) {
-        my $all;
-        GetOptionsFromArray( \@args, 'all!' => \$all ) or return 2;
-        my @provs = Xeno->providers( all => $all // false, abi => $session->target_abi );
-        $self->_out( sprintf( "%-12s %-10s %-8s %s", qw[PROVIDER KIND MODE PLATFORMS] ) );
-        $self->_out( '-' x 50 );
-        for my $p (@provs) {
-            $self->_out( sprintf( "%-12s %-10s %-8s %s", $p->{name}, $p->{kind}, $p->{mode}, join( ', ', $p->{os}->@* ) ) );
-        }
-        return 0;
-    }
-
-    method cmd_update ( $session, @args ) {
-        my @synced = eval { $session->repo->update };
-        if ( my $err = $@ ) {
-            die $err;
-        }
-        $self->_out( 'Updated ' . scalar(@synced) . " recipe repository(s)" );
-        return 0;
-    }
-}
-#
-1;
+} 1;

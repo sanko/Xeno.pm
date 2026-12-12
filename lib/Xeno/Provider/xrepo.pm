@@ -1,24 +1,31 @@
 use v5.40;
 use experimental qw[class builtin];
-class Xeno::Provider::xrepo v0.0.1 {
+class Xeno::Provider::xrepo v0.0.1 : isa(Xeno::Provider) {
     use File::Basename qw[basename dirname];
-    use File::Spec    ();
-    use Xeno::ABI     ();
-    use Xeno::Receipt ();
-    use Xeno::Spec    ();
-    use Xeno::Util    ();
+    use File::Spec     ();
+    use Xeno::ABI      ();
+    use Xeno::Provider ();
+    use Xeno::Receipt  ();
+    use Xeno::Spec     ();
+    use Xeno::Util     ();
     field $xrepo_bin      : param : reader = undef;
-    field $cmd_runner     : param = undef;
     field $capture_run    : param = undef;
     field $bootstrap_cb   : param = undef;
     field $auto_bootstrap : param = false;
     ADJUST {
-        $xrepo_bin //= Xeno::Util::find_in_env_path( 'xrepo', \%ENV, $^O );
+        $xrepo_bin //= Xeno::Util::find_in_env_path( 'xrepo', \%ENV, $^O ) // Xeno::Util::find_in_env_path( 'xmake', \%ENV, $^O );
+    }
+    method id ()                 {'xrepo'}
+    method supports_cross ()     {true}
+    method is_system_mutating () {false}
+
+    method available () {
+        return eval { defined $self->ensure_xrepo } ? true : false;
     }
 
     method ensure_xrepo (%opts) {
         return $xrepo_bin if defined $xrepo_bin && -e $xrepo_bin;
-        $xrepo_bin = Xeno::Util::find_in_env_path( 'xrepo', \%ENV, $^O );
+        $xrepo_bin = Xeno::Util::find_in_env_path( 'xrepo', \%ENV, $^O ) // Xeno::Util::find_in_env_path( 'xmake', \%ENV, $^O );
         return $xrepo_bin if defined $xrepo_bin;
         if ( ( $opts{bootstrap} // $auto_bootstrap ) && defined $bootstrap_cb ) {
             my $boot_receipt = $bootstrap_cb->();
@@ -73,8 +80,8 @@ class Xeno::Provider::xrepo v0.0.1 {
     method _run_xrepo (@args) {
         my $bin = $self->ensure_xrepo;
         my @cmd = ( $bin, @args );
-        if ( ref($cmd_runner) eq 'CODE' ) {
-            return $cmd_runner->( \@cmd );
+        if ( ref( $self->cmd_runner ) eq 'CODE' ) {
+            return $self->cmd_runner->( \@cmd );
         }
         my $rc = system(@cmd);
         die "xrepo command failed (exit " . ( $rc >> 8 ) . "): @cmd\n" unless $rc == 0;
@@ -100,22 +107,60 @@ class Xeno::Provider::xrepo v0.0.1 {
         return $out;
     }
 
-    method _cmd_prefix () {
-        my $bin = $self->ensure_xrepo;
-        if ( Xeno::Util::is_windows_os($^O) ) {
+    method info ( $spec, %opts ) {
+        my $s        = $spec isa Xeno::Spec ? $spec : Xeno::Spec->parse($spec);
+        my $abi      = $opts{abi} // Xeno::ABI->host_abi;
+        my $a        = $abi isa Xeno::ABI ? $abi : Xeno::ABI->parse($abi);
+        my @cli_args = $self->build_cli_args( $s, $a );
+        my $bin      = eval { $self->ensure_xrepo };
+        return undef unless defined $bin;
+        my ( $out, $rc );
+        try {
+            $out = $self->_capture_xrepo( 'info', @cli_args );
+            $rc  = 0;
+        }
+        catch ($e) {
+            $rc = 1;
+        };
+        return undef if $rc != 0 || !defined($out) || $out !~ /\S/;
+        my ($ver) = $out =~ /version\s*:\s*(\S+)/i;
+        my ($url) = $out =~ /homepage\s*:\s*(\S+)/i;
+        if ( defined $ver && $s->has_version && !$s->matches_version($ver) ) {
+            return undef;
+        }
+        my $kind = $s->options->{kind} // 'library';
+        return Xeno::Receipt->new(
+            name     => $s->name,
+            version  => $ver,
+            kind     => $kind,
+            source   => 'sandbox',
+            provider => 'xrepo',
+            abi_key  => $a->abi_key($kind),
+            env      => ( $url ? { XENO_HOMEPAGE => $url } : {} ),
+            options  => $s->options
+        );
+    }
 
-            # If xmake.exe lives alongside xrepo.bat, run it directly via CreateProcess
-            my $dir   = dirname($bin);
-            my $xmake = File::Spec->catfile( $dir, 'xmake.exe' );
-            if ( -f $xmake ) {
-                return ( $xmake, 'lua', 'private.xrepo' );
-            }
-            if ( $bin =~ /\.(?:bat|cmd)\z/i ) {
-                my $comspec = $ENV{COMSPEC} // 'C:\\Windows\\System32\\cmd.exe';
-                return ( $comspec, '/c', $bin );
+    method search ( $query, %opts ) {
+        my $bin = eval { $self->ensure_xrepo };
+        return () unless defined $bin;
+        ( my $q = $query // '' ) =~ s/[*?]//g;
+        my ( $out, $rc );
+        try {
+            $out = $self->_capture_xrepo( 'search', $q );
+            $rc  = 0;
+        }
+        catch ($e) {
+            return ();
+        };
+        return () if !defined($out) || $out !~ /\S/;
+        my @hits;
+        for my $line ( split /\r?\n/, $out ) {
+            if ( $line =~ /^\s*->\s*([^\s:]+?)-([0-9A-Za-z._+v-]+):\s*(.+?)(?:\s*\(in\s+([^)]+)\))?\s*\z/ ) {
+                push @hits, { name => $1, version => $2, description => $3, provider => 'xrepo', repo => $4 // 'xmake-repo' };
             }
         }
-        return ($bin);
+        return @hits;
     }
 
     method parse_fetch_json ( $json_str, $spec, $abi ) {
@@ -124,16 +169,16 @@ class Xeno::Provider::xrepo v0.0.1 {
         my $data  = Xeno::Util::decode_json( $json_str, utf8 => false );
         my $entry = ref($data) eq 'ARRAY' ? $data->[0] : ref($data) eq 'HASH' ? $data : die "Unexpected JSON structure from xrepo fetch\n";
         die "xrepo fetch returned no package entries for '" . $s->name . "'\n" unless ref($entry) eq 'HASH';
-        my @inc   = Xeno::Util::dedup_first( ( $entry->{includedirs} // [] )->@*, ( $entry->{sysincludedirs} // [] )->@* );
-        my @ldirs = Xeno::Util::dedup_first( ( $entry->{linkdirs}    // [] )->@* );
-        my @libs  = Xeno::Util::dedup_last( ( $entry->{links}        // [] )->@*, ( $entry->{syslinks} // [] )->@* );
-        my @cf    = Xeno::Util::dedup_first( ( $entry->{cflags} // [] )->@*, ( $entry->{cxxflags} // [] )->@* );
-        my @ldf   = Xeno::Util::dedup_first( ( $entry->{ldflags} // [] )->@*, ( $entry->{shflags} // [] )->@* );
-        my @defs  = Xeno::Util::dedup_first( ( $entry->{defines}    // [] )->@* );
-        my @fws   = Xeno::Util::dedup_first( ( $entry->{frameworks} // [] )->@* );
+        my @inc   = Xeno::Util::dedup_first( as_list( $entry->{includedirs} ), as_list( $entry->{sysincludedirs} ) );
+        my @ldirs = Xeno::Util::dedup_first( as_list( $entry->{linkdirs} ) );
+        my @libs  = Xeno::Util::dedup_last( as_list( $entry->{links} ), as_list( $entry->{syslinks} ) );
+        my @cf    = Xeno::Util::dedup_first( as_list( $entry->{cflags} ),  as_list( $entry->{cxxflags} ) );
+        my @ldf   = Xeno::Util::dedup_first( as_list( $entry->{ldflags} ), as_list( $entry->{shflags} ) );
+        my @defs  = Xeno::Util::dedup_first( as_list( $entry->{defines} ) );
+        my @fws   = Xeno::Util::dedup_first( as_list( $entry->{frameworks} ) );
         my ( @shared, @static );
 
-        for my $lf ( ( $entry->{libfiles} // [] )->@* ) {
+        for my $lf ( as_list( $entry->{libfiles} ) ) {
             if ( $lf =~ /\.(?:so(?:\.\d+)*|dylib|dll|dll\.a)\z/i ) {
                 push @shared, $lf;
             }
@@ -169,4 +214,14 @@ class Xeno::Provider::xrepo v0.0.1 {
         my $json = $self->_capture_xrepo( 'fetch', '--json', @cli_args );
         return $self->parse_fetch_json( $json, $spec, $abi );
     }
+
+    method install ( $spec, %opts ) {
+        my $abi = $opts{abi} // Xeno::ABI->host_abi;
+        return $self->install_and_fetch( $spec, $abi );
     }
+    my sub as_list ($v) {
+        return () unless defined $v;
+        return $v->@* if ref($v) eq 'ARRAY';
+        return ($v);
+    }
+} 1;

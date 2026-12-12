@@ -2,13 +2,13 @@ use v5.40;
 use experimental qw[class builtin];
 
 class Xeno::Build::Context {
-    use Config          qw[%Config];
-    use Cwd             ();
-    use File::Path      qw[make_path remove_tree];
-    use File::Spec      ();
-    use Xeno::ABI       ();
-    use Xeno::Receipt   ();
-    use Xeno::Util      ();
+    use Config        qw[%Config];
+    use Cwd           ();
+    use File::Path    qw[make_path remove_tree];
+    use File::Spec    ();
+    use Xeno::ABI     ();
+    use Xeno::Receipt ();
+    use Xeno::Util    ();
     my $SNIPPET_SEQ = 0;
     field $abi        : param : reader;
     field $host_abi   : param : reader = undef;
@@ -29,8 +29,6 @@ class Xeno::Build::Context {
     field $policies   : param = {};
     field $driver     : param : reader = undef;
     field $source     : param : reader = undef;
-
-    # Extra metadata accumulated by custom build hooks
     field $cflags                   = [];
     field $cxxflags                 = [];
     field $defines                  = [];
@@ -54,15 +52,15 @@ class Xeno::Build::Context {
         $env      = { $env->%* };
         $policies = { $policies->%* };
     }
-    method plat ()       { $abi->os }
-    method os ()         { $abi->os }
-    method arch ()       { $abi->arch }
-    method crt ()        { $abi->libc }
-    method linkage ()    { $self->is_shared ? 'shared' : 'static' }
-    method host_os ()    { $host_abi->os }
-    method host_arch ()  { $host_abi->arch }
-    method is_plat (@p)  { $abi->is_plat(@p) }
-    method is_arch (@a)  { $abi->is_arch(@a) }
+    method plat ()      { $abi->os }
+    method os ()        { $abi->os }
+    method arch ()      { $abi->arch }
+    method crt ()       { $abi->libc }
+    method linkage ()   { $self->is_shared ? 'shared' : 'static' }
+    method host_os ()   { $host_abi->os }
+    method host_arch () { $host_abi->arch }
+    method is_plat (@p) { $abi->is_plat(@p) }
+    method is_arch (@a) { $abi->is_arch(@a) }
     method is_cross ()   { $abi->is_cross($host_abi) }
     method is_linux ()   { $abi->os eq 'linux' }
     method is_windows () { $abi->is_windows }
@@ -82,6 +80,19 @@ class Xeno::Build::Context {
     method policies ()   { +{ $policies->%* } }
     method policy ($k)   { $policies->{$k} }
 
+    method is_subhost (@hosts) {
+        my $hos = $host_abi->os;
+        for my $raw (@hosts) {
+            my $h = lc($raw);
+            return true if $h eq 'msys'   && $^O eq 'MSWin32' && ( ( $ENV{MSYSTEM} // '' ) ne '' );
+            return true if $h eq 'cygwin' && $^O eq 'cygwin';
+            return true if $h eq $hos;
+            return true if ( $h eq 'macosx' || $h eq 'macos' ) && $hos eq 'macosx';
+            return true if $host_abi->is_plat($h);
+        }
+        return false;
+    }
+
     method is_debug () {
         my $m = lc( $options->{mode} // $options->{build_type} // '' );
         return $m eq 'debug' || ( $options->{debug} ? true : false );
@@ -91,6 +102,19 @@ class Xeno::Build::Context {
     method env ()      { +{ $env->%* } }
     method deps ()     { $deps->@* }
     method tools ()    { $tools->@* }
+
+    method set_env ( $k, $v ) {
+        $env->{$k} = $v;
+        return $self;
+    }
+
+    method prepend_env_path ( $var, @dirs ) {
+        return $self unless @dirs;
+        my $sep = $host_abi->is_windows                         ? ';'                               : $Config{path_sep};
+        my @cur = defined( $env->{$var} ) && $env->{$var} ne '' ? split( /\Q$sep\E/, $env->{$var} ) : ();
+        $env->{$var} = join( $sep, Xeno::Util::dedup_first( @dirs, @cur ) );
+        return $self;
+    }
 
     method dep ($pkg_name) {
         for my $r ( $deps->@* ) {
@@ -142,19 +166,54 @@ class Xeno::Build::Context {
 
     method set_meta (%fields) {
         push @$include_dirs, ( $fields{include_dirs} // [] )->@* if ref( $fields{include_dirs} ) eq 'ARRAY';
-        push @$lib_dirs,     ( $fields{lib_dirs}     // [] )->@* if ref( $fields{lib_dirs} )     eq 'ARRAY';
-        push @$bin_dirs,     ( $fields{bin_dirs}     // [] )->@* if ref( $fields{bin_dirs} )     eq 'ARRAY';
-        push @$cflags,       ( $fields{cflags}       // [] )->@* if ref( $fields{cflags} )       eq 'ARRAY';
-        push @$defines,      ( $fields{defines}      // [] )->@* if ref( $fields{defines} )      eq 'ARRAY';
-        push @$ldflags,      ( $fields{ldflags}      // [] )->@* if ref( $fields{ldflags} )      eq 'ARRAY';
-        push @$frameworks,   ( $fields{frameworks}   // [] )->@* if ref( $fields{frameworks} )   eq 'ARRAY';
-        push @$libs,         ( $fields{libs}         // [] )->@* if ref( $fields{libs} )         eq 'ARRAY';
-        push @$shared_libs,  ( $fields{shared_libs}  // [] )->@* if ref( $fields{shared_libs} )  eq 'ARRAY';
-        push @$static_libs,  ( $fields{static_libs}  // [] )->@* if ref( $fields{static_libs} )  eq 'ARRAY';
+        push @$lib_dirs,     ( $fields{lib_dirs}     // [] )->@* if ref( $fields{lib_dirs} ) eq 'ARRAY';
+        push @$bin_dirs,     ( $fields{bin_dirs}     // [] )->@* if ref( $fields{bin_dirs} ) eq 'ARRAY';
+        push @$cflags,       ( $fields{cflags}       // [] )->@* if ref( $fields{cflags} ) eq 'ARRAY';
+        push @$defines,      ( $fields{defines}      // [] )->@* if ref( $fields{defines} ) eq 'ARRAY';
+        push @$ldflags,      ( $fields{ldflags}      // [] )->@* if ref( $fields{ldflags} ) eq 'ARRAY';
+        push @$frameworks,   ( $fields{frameworks}   // [] )->@* if ref( $fields{frameworks} ) eq 'ARRAY';
+        push @$libs,         ( $fields{libs}         // [] )->@* if ref( $fields{libs} ) eq 'ARRAY';
+        push @$shared_libs,  ( $fields{shared_libs}  // [] )->@* if ref( $fields{shared_libs} ) eq 'ARRAY';
+        push @$static_libs,  ( $fields{static_libs}  // [] )->@* if ref( $fields{static_libs} ) eq 'ARRAY';
+
         if ( ref( $fields{env} ) eq 'HASH' ) {
             $env->{$_} = $fields{env}{$_} for keys $fields{env}->%*;
         }
         return $self;
+    }
+
+    method _with_driver_opts (%opts) {
+        my %merged_env = $env->%*;
+        if ( ref( $opts{env} ) eq 'HASH' ) {
+            for my ( $k, $v )( $opts{env}->%* ) {
+                $merged_env{$k} = $v;
+            }
+        }
+        my $ctx = __CLASS__->new(
+            abi        => $abi,
+            host_abi   => $host_abi,
+            name       => $name,
+            version    => $version,
+            kind       => $kind,
+            src_dir    => $src_dir,
+            build_dir  => $opts{build_dir} // $build_dir,
+            stage_dir  => $opts{stage_dir} // $stage_dir,
+            prefix     => $opts{prefix}    // $prefix,
+            options    => $options,
+            deps       => $deps,
+            tools      => $tools,
+            env        => \%merged_env,
+            jobs       => $opts{jobs} // $jobs,
+            cmd_runner => $cmd_runner,
+            builder    => $builder,
+            policies   => $policies,
+            driver     => $driver,
+            source     => $source
+        );
+        $ctx->add_cflags(@$cflags)     if @$cflags;
+        $ctx->add_cxxflags(@$cxxflags) if @$cxxflags;
+        $ctx->add_ldflags(@$ldflags)   if @$ldflags;
+        return $ctx;
     }
 
     method cmake_install ( $configs = [], %opts ) {
@@ -163,14 +222,16 @@ class Xeno::Build::Context {
             $configs = delete $opts{configs} // [];
         }
         require Xeno::Build;
-        my $b = $builder // Xeno::Build->new( cmd_runner => $cmd_runner );
-        return $b->run_driver( 'cmake', $self, $configs );
+        my $b   = $builder // Xeno::Build->new( cmd_runner => $cmd_runner );
+        my $ctx = %opts ? $self->_with_driver_opts(%opts) : $self;
+        return $b->run_driver( 'cmake', $ctx, $configs, %opts );
     }
 
-    method run_driver ( $driver_name, $driver_args = undef ) {
+    method run_driver ( $driver_name, $driver_args = undef, %opts ) {
         require Xeno::Build;
-        my $b = $builder // Xeno::Build->new( cmd_runner => $cmd_runner );
-        return $b->run_driver( $driver_name, $self, $driver_args );
+        my $b   = $builder // Xeno::Build->new( cmd_runner => $cmd_runner );
+        my $ctx = %opts ? $self->_with_driver_opts(%opts) : $self;
+        return $b->run_driver( $driver_name, $ctx, $driver_args, %opts );
     }
 
     method meson_install ( $configs = [], %opts ) {
@@ -179,8 +240,9 @@ class Xeno::Build::Context {
             $configs = delete $opts{configs} // [];
         }
         require Xeno::Build;
-        my $b = $builder // Xeno::Build->new( cmd_runner => $cmd_runner );
-        return $b->run_driver( 'meson', $self, $configs );
+        my $b   = $builder // Xeno::Build->new( cmd_runner => $cmd_runner );
+        my $ctx = %opts ? $self->_with_driver_opts(%opts) : $self;
+        return $b->run_driver( 'meson', $ctx, $configs, %opts );
     }
 
     method autotools_install ( $configs = [], %opts ) {
@@ -189,16 +251,15 @@ class Xeno::Build::Context {
             $configs = delete $opts{configs} // [];
         }
         require Xeno::Build;
-        my $b = $builder // Xeno::Build->new( cmd_runner => $cmd_runner );
-        return $b->run_driver( 'autotools', $self, $configs );
+        my $b   = $builder // Xeno::Build->new( cmd_runner => $cmd_runner );
+        my $ctx = %opts ? $self->_with_driver_opts(%opts) : $self;
+        return $b->run_driver( 'autotools', $ctx, $configs, %opts );
     }
-
     my sub norm_args ($v) {
         return () unless defined $v;
         return $v->@* if ref($v) eq 'ARRAY';
         return grep { $_ ne '' } split /\s+/, trim($v);
     }
-
     my sub parse_snippet_args (@args) {
         die "Snippet argument required\n" unless @args;
         my ( %snippets, %opts );
@@ -234,7 +295,12 @@ class Xeno::Build::Context {
         my ( $snippets, $opts ) = parse_snippet_args(@args);
         if ( ref($cmd_runner) eq 'CODE' ) {
             for my $sname ( sort keys $snippets->%* ) {
-                $cmd_runner->( [ ( $is_cxx ? 'check_cxxsnippets' : 'check_csnippets' ), $sname ], code => $snippets->{$sname}, context => $self, $opts->%* );
+                $cmd_runner->(
+                    [ ( $is_cxx ? 'check_cxxsnippets' : 'check_csnippets' ), $sname ],
+                    code    => $snippets->{$sname},
+                    context => $self,
+                    $opts->%*
+                );
             }
             return true;
         }
@@ -310,7 +376,6 @@ class Xeno::Build::Context {
         die $err unless $ok;
         return true;
     }
-
     method check_csnippets   (@args) { $self->_check_snippets( false, @args ) }
     method check_cxxsnippets (@args) { $self->_check_snippets( true,  @args ) }
 
@@ -343,3 +408,4 @@ class Xeno::Build::Context {
         return $self->run_in( $src_dir, @cmd );
     }
 }
+1;

@@ -2,6 +2,7 @@ use v5.40;
 use experimental qw[class builtin];
 #
 class Xeno::Resolver v0.0.1 {
+    use builtin qw[load_module];
     use Xeno::ABI;
     use Xeno::Probe;
     use Xeno::Recipe;
@@ -23,10 +24,11 @@ class Xeno::Resolver v0.0.1 {
     field $probe_opts         : param = {};
     field $provider_resolver  : param = undef;
     field $fallback_providers : param : reader = [];
+    field $providers_map      : param = {};
     #
-    my %SYSTEM_MUTATING_PROVS = map { $_ => true } qw[apt brew dnf yum pacman apk zypper];
+    my %SYSTEM_MUTATING_PROVS = map { $_ => true } qw[apt brew dnf yum pacman apk zypper pkg winget];
     my %PROBE_PROVS           = map { $_ => true } qw[pkgconfig cmake alien system];
-    my %EXTERNAL_PROVS        = map { $_ => true } qw[xrepo vcpkg conan conda scoop github cargo nuget pip uv go npm bun winget pkg nix];
+    my %EXTERNAL_PROVS        = map { $_ => true } qw[xrepo vcpkg conan conda scoop github cargo nuget pip uv go npm bun nix];
     #
     ADJUST {
         $host_abi   //= Xeno::ABI->host_abi;
@@ -43,6 +45,95 @@ class Xeno::Resolver v0.0.1 {
     }
     my sub req_is_explicit_recipe ($req) { defined $req->{provider} && ( $req->{provider} eq 'recipe' || $req->{provider} eq 'dist' ) }
 
+    method repo () {
+        return $repo //= Xeno::Repo->new;
+    }
+
+    method known_providers () {
+        return qw(
+            recipe dist xrepo vcpkg conda conan scoop github
+            cargo go uv npm nuget nix
+            cmake alien pkgconfig system
+            apt brew pacman dnf yum apk zypper winget pkg
+        );
+    }
+
+    method get_provider ($id) {
+        my $key = lc($id);
+        return $providers_map->{$key} if exists $providers_map->{$key};
+        my %prov_classes = (
+            alien      => 'Xeno::Provider::Alien',
+            xrepo      => 'Xeno::Provider::xrepo',
+            github     => 'Xeno::Provider::Github',
+            cargo      => 'Xeno::Provider::Cargo',
+            go         => 'Xeno::Provider::Go',
+            uv         => 'Xeno::Provider::Uv',
+            pip        => 'Xeno::Provider::Uv',
+            npm        => 'Xeno::Provider::Npm',
+            bun        => 'Xeno::Provider::Npm',
+            nuget      => 'Xeno::Provider::Nuget',
+            vcpkg      => 'Xeno::Provider::Vcpkg',
+            conan      => 'Xeno::Provider::Conan',
+            conda      => 'Xeno::Provider::Conda',
+            micromamba => 'Xeno::Provider::Conda',
+            mamba      => 'Xeno::Provider::Conda',
+            scoop      => 'Xeno::Provider::Scoop',
+            nix        => 'Xeno::Provider::Nix',
+            apt        => 'Xeno::Provider::Apt',
+            brew       => 'Xeno::Provider::Brew',
+            dnf        => 'Xeno::Provider::Dnf',
+            yum        => 'Xeno::Provider::Yum',
+            pacman     => 'Xeno::Provider::Pacman',
+            apk        => 'Xeno::Provider::Apk',
+            zypper     => 'Xeno::Provider::Zypper',
+            pkg        => 'Xeno::Provider::Pkg',
+            winget     => 'Xeno::Provider::Winget'
+        );
+        my $cls = $prov_classes{$key} // die "Unknown provider '$id'\n";
+        load_module($cls);
+        return $providers_map->{$key} = $cls->new( store => $store );
+    }
+
+    method list_providers (%opts) {
+        my $target_os = $opts{os}  // $target_abi->os;
+        my $show_all  = $opts{all} // false;
+        my @out;
+        for my $id ( $self->known_providers ) {
+            if ( $id eq 'recipe' || $id eq 'dist' ) {
+                push @out,
+                    { id => $id, available => true, supported_on_os => true, supported_oses => [], system_mutating => false, supports_cross => true };
+                next;
+            }
+            if ( $id eq 'pkgconfig' || $id eq 'cmake' || $id eq 'system' ) {
+                my $avail = ( $id eq 'cmake' ) ? ( defined( Xeno::Util::find_bin('cmake') ) || true ) : true;
+                push @out,
+                    {
+                    id              => $id,
+                    available       => $avail ? true : false,
+                    supported_on_os => true,
+                    supported_oses  => [],
+                    system_mutating => false,
+                    supports_cross  => true
+                    };
+                next;
+            }
+            my $p = eval { $self->get_provider($id) };
+            next unless defined $p;
+            my $os_ok = $p->supports_os($target_os);
+            next if !$show_all && !$os_ok;
+            push @out,
+                {
+                id              => $p->id,
+                available       => ( $os_ok && $p->available ) ? true : false,
+                supported_on_os => $os_ok                      ? true : false,
+                supported_oses  => [ $p->supported_oses ],
+                system_mutating => $p->is_system_mutating ? true : false,
+                supports_cross  => $p->supports_cross     ? true : false
+                };
+        }
+        return @out;
+    }
+
     method _make_probe ($abi) {
         return Xeno::Probe->new( target_abi => $abi, host_abi => $host_abi, $probe_opts->%* );
     }
@@ -58,11 +149,8 @@ class Xeno::Resolver v0.0.1 {
         }
         my $found = Xeno::Recipe->find_recipe( $name, %find_opts );
         return $found if defined $found;
-
-        # An explicitly empty repo_dir disables repository lookups (useful for tests).
-        return undef if defined $repo_dir && $repo_dir eq '';
-        my $repo = $repo // Xeno::Repo->new;
-        return $repo->find_recipe_file($name);
+        return undef  if defined $repo_dir && $repo_dir eq '';
+        return $self->repo->find_recipe_file($name);
     }
 
     method _find_store_match ( $name, $abi, $constraint, $explicit_opts ) {
@@ -75,8 +163,6 @@ class Xeno::Resolver v0.0.1 {
             if ( defined $constraint ) {
                 next unless defined $r->version && eval { $constraint->satisfies( $r->version ) };
             }
-
-            # Check explicit options against stored receipt options
             my $ropts   = $r->options;
             my $opts_ok = true;
             for my ( $k, $v )( $explicit_opts->%* ) {
@@ -104,7 +190,7 @@ class Xeno::Resolver v0.0.1 {
         for my $ext (@exts) {
             my $ep = $ext->provider // '';
             next unless $readonly{$ep};
-            my $q = ( defined($spec) && $spec->has_version && !$ext->has_version ) ? $ext->with_overrides( version => $spec->version ) : $ext;
+            my $q   = ( defined($spec) && $spec->has_version && !$ext->has_version ) ? $ext->with_overrides( version => $spec->version ) : $ext;
             my $hit = eval { $probe->probe( $q, kind => $recipe->kind, allow_unverified_options => true ) };
             return $hit if defined $hit;
         }
@@ -134,10 +220,10 @@ class Xeno::Resolver v0.0.1 {
     }
 
     method _evaluate_recipe_auto ( $recipe, $abi, $chosen_ver, $con, $exp_opts ) {
-        my $eval   = $recipe->evaluate( $abi, host_abi => $host_abi, version => $chosen_ver, constraint => $con, options => $exp_opts );
-        my $ospec  = $recipe->options_spec;
-        my $cur    = $eval->{options};
-        my $exp    = $eval->{explicit_options};
+        my $eval  = $recipe->evaluate( $abi, host_abi => $host_abi, version => $chosen_ver, constraint => $con, options => $exp_opts );
+        my $ospec = $recipe->options_spec;
+        my $cur   = $eval->{options};
+        my $exp   = $eval->{explicit_options};
         my %auto_ov;
         for my $k ( sort keys $ospec->%* ) {
             next unless ( $ospec->{$k}{type} // '' ) eq 'tristate' && ( $cur->{$k} // '' ) eq 'auto' && !$exp->{$k};
@@ -151,19 +237,233 @@ class Xeno::Resolver v0.0.1 {
             $eval;
     }
 
-    method _resolve_single_node ( $req, $warnings, $pinned_versions = {}, $decisions = undef ) {
-        my $name     = $req->{name};
-        my $role     = $req->{role};
-        my $abi      = $req->{abi};
-        my $prov     = $req->{provider};
-        my $con      = $req->{constraint};
-        my $exp_opts = $req->{explicit_options};
-        my $kind     = $role eq 'tool' ? 'binary' : 'library';
+    method info ( $spec_or_str, %opts ) {
+        my $spec = $spec_or_str isa Xeno::Spec ? $spec_or_str : Xeno::Spec->parse($spec_or_str);
+        my $abi  = $opts{abi} // $target_abi;
+        my $name = $spec->name;
+        my $prov = $spec->provider;
+        my $kind = $opts{kind} // 'library';
 
-        # Build a merged Xeno::Spec representing the unified constraints
+        # 1. Explicit read-only probe providers
+        if ( defined $prov && $PROBE_PROVS{$prov} ) {
+            my $probe   = $self->_make_probe($abi);
+            my $receipt = $probe->probe( $spec, kind => $kind, allow_unverified_options => true );
+            die "Provider '${prov}::' could not locate compatible '$spec' for ABI '$abi'\n" unless defined $receipt;
+            return {
+                name      => $name,
+                version   => $receipt->version,
+                kind      => $receipt->kind,
+                source    => 'system',
+                provider  => $receipt->provider,
+                installed => true,
+                receipt   => $receipt->to_hash,
+                abi       => $abi->to_hash
+            };
+        }
+
+        # 2. Explicit external sandbox providers or system package managers
+        if ( defined $prov && ( $EXTERNAL_PROVS{$prov} || $SYSTEM_MUTATING_PROVS{$prov} ) ) {
+            my $p = $self->get_provider($prov);
+            die "Provider '$prov' is not available on this host\n" unless $p->available;
+            if ( $p->is_system_mutating && $abi->is_cross($host_abi) ) {
+                die "System provider '$prov' cannot target '$abi' from '$host_abi'\n";
+            }
+            my $receipt = $p->info( $spec, abi => $abi, %opts );
+            die "Package '" . $spec->to_string . "' not found via provider '$prov'\n" unless defined $receipt;
+            my $is_installed = false;
+            my $stored       = $self->_find_store_match( $name, $abi, $spec->version, $spec->options );
+            if ( defined $stored && ( $stored->provider // '' ) eq $prov ) {
+                $is_installed = true;
+                $receipt      = $stored;
+            }
+            return {
+                name       => $receipt->name,
+                version    => $receipt->version,
+                kind       => $receipt->kind,
+                source     => $receipt->source,
+                provider   => $prov,
+                installed  => $is_installed,
+                receipt    => $receipt->to_hash,
+                abi        => $abi->to_hash,
+                installdir => $receipt->prefix
+            };
+        }
+
+        # 3. Check for a recipe file
+        my $recipe_path = $self->_find_recipe( $name, $prov );
+        my $recipe      = defined $recipe_path ? eval { Xeno::Recipe->load_file($recipe_path) } : undef;
+        if ( defined $recipe ) {
+            my $con          = $spec->version;
+            my @all_versions = $recipe->available_versions;
+            my $chosen_ver = eval                        { $recipe->select_version($con) };
+            my $eval       = defined($chosen_ver) ? eval { $self->_evaluate_recipe_auto( $recipe, $abi, $chosen_ver, $con, $spec->options ) } : undef;
+            my $slot_dir;
+            my $is_installed = false;
+            my $receipt_hash;
+            if ( defined $eval ) {
+                my $dig = $store->compute_digest(
+                    name         => $recipe->name,
+                    version      => $eval->{version},
+                    kind         => $recipe->kind,
+                    recipe_hash  => $eval->{recipe_hash} // $recipe->recipe_hash,
+                    abi          => $abi,
+                    options      => $eval->{options},
+                    dependencies => []
+                );
+                my $cand_slot = $store->slot_dir( name => $recipe->name, version => $eval->{version}, abi_key => $abi->abi_key( $recipe->kind ),
+                    digest => $dig );
+                if ( $store->has_slot($cand_slot) ) {
+                    $is_installed = true;
+                    $slot_dir     = $cand_slot;
+                    $receipt_hash = eval { $store->load_receipt($cand_slot)->to_hash };
+                }
+            }
+            if ( !$is_installed ) {
+                my $eff_opts = $eval ? $eval->{options} : $spec->options;
+                my $stored   = $self->_find_store_match( $name, $abi, $con, $eff_opts )
+                    // $self->_find_store_match( $name, $abi, $con, $spec->options );
+                if ( defined $stored ) {
+                    $is_installed = true;
+                    $slot_dir     = $stored->prefix;
+                    $receipt_hash = $stored->to_hash;
+                }
+            }
+            my $src = $eval ? ( ( $eval->{sources} // [] )->[0] // {} ) : {};
+            return {
+                name               => $recipe->name,
+                description        => $recipe->description,
+                homepage           => $recipe->homepage,
+                license            => $recipe->license,
+                kind               => $recipe->kind,
+                provider           => ( $prov // 'recipe' ),
+                installed          => $is_installed ? true                                               : false,
+                driver             => $eval         ? ( $eval->{driver} // $recipe->driver // 'custom' ) : ( $recipe->driver // 'custom' ),
+                file               => $recipe_path,
+                recipe_hash        => $eval ? ( $eval->{recipe_hash} // $recipe->recipe_hash ) : $recipe->recipe_hash,
+                git_url            => $recipe->git_url,
+                version            => $chosen_ver // ( @all_versions ? $all_versions[0] : undef ),
+                versions           => \@all_versions,
+                abi                => $abi->to_hash,
+                source_info        => $src,
+                option_schema      => $recipe->options_spec,
+                options            => $eval ? $eval->{options} : {},
+                requires           => [ map { $_->to_string } ( $eval ? $eval->{requires}->@*      : () ) ],
+                requires_tool      => [ map { $_->to_string } ( $eval ? $eval->{requires_tool}->@* : () ) ],
+                extsources         => [ map { $_->to_string } ( $eval ? $eval->{extsources}->@*    : () ) ],
+                syslinks           => $eval ? $eval->{libs}       : [],
+                frameworks         => $eval ? $eval->{frameworks} : [],
+                policies           => $eval ? $eval->{policies}   : {},
+                components         => [ $recipe->declared_components ],
+                default_components => [ $recipe->default_components ],
+                installdir         => $slot_dir,
+                receipt            => $receipt_hash
+            };
+        }
+
+        # 4. Store direct match
+        if ( my $stored = $self->_find_store_match( $name, $abi, $spec->version, $spec->options ) ) {
+            return {
+                name       => $stored->name,
+                version    => $stored->version,
+                kind       => $stored->kind,
+                source     => $stored->source,
+                provider   => $stored->provider,
+                installed  => true,
+                installdir => $stored->prefix,
+                abi        => $abi->to_hash,
+                receipt    => $stored->to_hash
+            };
+        }
+
+        # 5. Read-only system probe
+        if ( !$no_system ) {
+            my $probe   = $self->_make_probe($abi);
+            my $receipt = $probe->probe( $spec, kind => $kind );
+            if ( defined $receipt ) {
+                return {
+                    name      => $receipt->name,
+                    version   => $receipt->version,
+                    kind      => $receipt->kind,
+                    source    => 'system',
+                    provider  => $receipt->provider,
+                    installed => true,
+                    receipt   => $receipt->to_hash,
+                    abi       => $abi->to_hash
+                };
+            }
+        }
+
+        # 6. Fallback providers
+        if ( !defined $prov && @$fallback_providers ) {
+            for my $fp (@$fallback_providers) {
+                my $p = eval { $self->get_provider($fp) };
+                next unless defined $p && $p->available;
+                if ( my $r = eval { $p->info( $spec, abi => $abi, %opts ) } ) {
+                    return {
+                        name      => $r->name,
+                        version   => $r->version,
+                        kind      => $r->kind,
+                        source    => $r->source,
+                        provider  => $fp,
+                        installed => false,
+                        receipt   => $r->to_hash,
+                        abi       => $abi->to_hash
+                    };
+                }
+            }
+        }
+        die "Package '" . $spec->to_string . "' not found (checked recipes, store, system, and providers)\n";
+    }
+
+    method search ( $queries, %opts ) {
+        my @qlist = ref($queries) eq 'ARRAY' ? $queries->@* : ($queries);
+        @qlist = ('*') unless @qlist;
+        my @groups;
+        for my $raw_q (@qlist) {
+            if ( $raw_q =~ /\A([A-Za-z_][A-Za-z0-9_-]*)::(.+)\z/ ) {
+                my ( $pid, $sub_q ) = ( lc($1), $2 );
+                if ( $pid eq 'recipe' ) {
+                    my $res = eval { [ $self->repo->search_details($sub_q) ] };
+                    my @r   = ( defined $res && ref($res) eq 'ARRAY' ) ? @$res : ();
+                    push @groups, { query => $raw_q, results => \@r };
+                    next;
+                }
+                my $p = $self->get_provider($pid);
+                die "Provider '$pid' is not available on this host\n" unless $p->available;
+                my $res = eval { [ $p->search( $sub_q, %opts ) ] };
+                my @r   = ( defined $res && ref($res) eq 'ARRAY' ) ? @$res : ();
+                push @groups, { query => $raw_q, results => \@r };
+                next;
+            }
+            my @hits;
+            if ( my $rp = $self->repo ) {
+                my $res = eval { [ $rp->search_details($raw_q) ] };
+                @hits = @$res if defined $res && ref($res) eq 'ARRAY';
+            }
+            if ( ( $opts{all} || !@hits ) && @$fallback_providers ) {
+                for my $pid (@$fallback_providers) {
+                    next if $pid eq 'recipe';
+                    my $p = eval { $self->get_provider($pid) };
+                    next unless defined $p && $p->available;
+                    my $res = eval { [ $p->search( $raw_q, %opts ) ] };
+                    push @hits, @$res if defined $res && ref($res) eq 'ARRAY';
+                }
+            }
+            push @groups, { query => $raw_q, results => \@hits };
+        }
+        return @groups;
+    }
+
+    method _resolve_single_node ( $req, $warnings, $pinned_versions = {}, $decisions = undef ) {
+        my $name        = $req->{name};
+        my $role        = $req->{role};
+        my $abi         = $req->{abi};
+        my $prov        = $req->{provider};
+        my $con         = $req->{constraint};
+        my $exp_opts    = $req->{explicit_options};
+        my $kind        = $role eq 'tool' ? 'binary' : 'library';
         my $merged_spec = Xeno::Spec->new( provider => $prov, name => $name, version => $con, options => $exp_opts );
 
-        # System-mutating providers: host OS only
         if ( defined $prov && $SYSTEM_MUTATING_PROVS{$prov} ) {
             die "System package manager '${prov}::' cannot be used for cross-target '$abi'\n" if $abi->is_cross($host_abi);
             return $provider_resolver->( $merged_spec, $abi, $role )                          if defined $provider_resolver;
@@ -187,8 +487,6 @@ class Xeno::Resolver v0.0.1 {
                 digest        => undef
             };
         }
-
-        # Explicit read-only probe providers (pkgconfig::, cmake::, alien::, system::)
         if ( defined $prov && $PROBE_PROVS{$prov} ) {
             my $probe   = $self->_make_probe($abi);
             my $receipt = $probe->probe( $merged_spec, kind => $kind, allow_unverified_options => true );
@@ -214,8 +512,6 @@ class Xeno::Resolver v0.0.1 {
                 digest        => $receipt->digest
             };
         }
-
-        # External sandboxed CLI providers (xrepo::, vcpkg::, conan::, conda::, github::, etc.)
         if ( defined $prov && $EXTERNAL_PROVS{$prov} ) {
             return $provider_resolver->( $merged_spec, $abi, $role ) if defined $provider_resolver;
             return {
@@ -238,14 +534,10 @@ class Xeno::Resolver v0.0.1 {
                 digest        => undef
             };
         }
-
-        # Explicit dist:: or recipe::, or unqualified spec
         die "Unknown package provider '$prov'\n" if defined $prov && $prov ne 'dist' && $prov ne 'recipe';
         my $recipe_path = $self->_find_recipe( $name, $prov );
         my $recipe      = defined $recipe_path ? Xeno::Recipe->load_file($recipe_path) : undef;
         die "No ${prov} recipe found for '$name'\n" if defined $prov && ( $prov eq 'dist' || $prov eq 'recipe' ) && !defined $recipe;
-
-        # Check sandbox store first for unqualified / recipe
         if ( defined $recipe ) {
             my @cands = $recipe->matching_versions($con);
             die "No matching version found in recipe '$name'" . ( defined($con) ? " for constraint '$con'" : '' ) . "\n" unless @cands;
@@ -273,7 +565,7 @@ class Xeno::Resolver v0.0.1 {
                     abi_key            => $abi->abi_key($rkind),
                     kind               => $rkind,
                     provider           => ( $prov // 'recipe' ),
-                    action             => 'recipe_pending',            # Finalized to reuse_store or build once child digests resolve
+                    action             => 'recipe_pending',
                     recipe             => $recipe,
                     recipe_hash        => $eval->{recipe_hash} // $recipe->recipe_hash,
                     evaluation         => $eval,
@@ -299,8 +591,6 @@ class Xeno::Resolver v0.0.1 {
                 die "Failed evaluating recipe '$name' for '$abi': $e";
             };
         }
-
-        # No recipe on disk. Check store by name/abi/constraint/options
         if ( my $stored = $self->_find_store_match( $name, $abi, $con, $exp_opts ) ) {
             return {
                 key           => $req->{key},
@@ -323,8 +613,6 @@ class Xeno::Resolver v0.0.1 {
                 digest        => $stored->digest
             };
         }
-
-        # Unqualified and not in store: Read-only Host / Sysroot Probe
         if ( !$no_system ) {
             my $probe   = $self->_make_probe($abi);
             my $receipt = $probe->probe( $merged_spec, kind => $kind );
@@ -351,8 +639,6 @@ class Xeno::Resolver v0.0.1 {
                 };
             }
         }
-
-        # Fall back to sandboxed providers (e.g. xrepo) for unqualified specs
         if ( !defined $prov && @$fallback_providers ) {
             for my $fp (@$fallback_providers) {
                 if ( $fp eq 'xrepo' &&
@@ -400,8 +686,6 @@ class Xeno::Resolver v0.0.1 {
             return ( $key, true );
         }
         my $cur = $reqs->{$key};
-
-        # Provider unification
         if ( defined $spec->provider ) {
             if ( !defined $cur->{provider} ) {
                 $cur->{provider} = $spec->provider;
@@ -411,12 +695,9 @@ class Xeno::Resolver v0.0.1 {
                 die "Provider conflict for '$name': '$cur->{provider}' vs '" . $spec->provider . "'\n";
             }
         }
-
-        # Version constraint intersection
         if ( defined $spec->version ) {
             if ( !defined $cur->{constraint} ) {
-                die "Version conflict for '$name': unsatisfiable constraint '" . $spec->version->raw . "'\n"
-                    unless $spec->version->is_satisfiable;
+                die "Version conflict for '$name': unsatisfiable constraint '" . $spec->version->raw . "'\n" unless $spec->version->is_satisfiable;
                 $cur->{constraint} = $spec->version;
                 $changed = true;
             }
@@ -426,16 +707,12 @@ class Xeno::Resolver v0.0.1 {
                 die "Version conflict for '$name': $@" if $@;
                 die "Version conflict for '$name': incompatible constraints '$old_con' and '" . $spec->version->raw . "'\n"
                     unless $merged->is_satisfiable;
-
-                # Only mark dirty if the normalized constraint actually narrowed/changed
                 if ( !$old_con->equals($merged) ) {
                     $cur->{constraint} = $merged;
                     $changed = true;
                 }
             }
         }
-
-        # Explicit option merging (Explicit + Explicit mismatch => conflict)
         my $new_opts = $spec->options;
         for my ( $k, $v )( $new_opts->%* ) {
             if ( exists $cur->{explicit_options}{$k} ) {
@@ -458,18 +735,15 @@ class Xeno::Resolver v0.0.1 {
         my %nodes;
         my @root_keys;
         my @warnings;
-        my %disabled_optional;    # edges broken by optional cycles or unavailable recommends
-        my %requested_by;         # child_key => { parent_key => 1 }
+        my %disabled_optional;
+        my %requested_by;
         my $decisions = { seen => {}, list => [] };
         my $failing_key;
-
         my $ok = eval {
             for my $rs (@$root_specs) {
                 my ($rk) = $self->_merge_request( \%reqs, $rs, 'target', $target_abi );
                 push @root_keys, $rk;
             }
-
-            # Fixed-point resolution loop until all constraints & options converge
             my $max_passes = 64;
             my $pass       = 0;
             while ( ++$pass <= $max_passes ) {
@@ -483,8 +757,6 @@ class Xeno::Resolver v0.0.1 {
                     $nodes{$key}       = $self->_resolve_single_node( $reqs{$key}, \@warnings, $pinned_versions, $decisions );
                     $failing_key       = undef;
                 }
-
-                # Traverse graph from roots to discover & merge child edges, and check cycles
                 my ( %visited, %on_stack );
                 my @stack_frames;
                 my $restart_walk = false;
@@ -513,8 +785,6 @@ class Xeno::Resolver v0.0.1 {
                                 push @warnings, "Broke optional cycle on '$node->{name}' -> '" . $cspec->name . "'";
                                 next;
                             }
-
-                            # Scan backward along the active cycle for an optional edge to break
                             my $cycle_start = $on_stack{$ckey};
                             my $broke       = false;
                             for ( my $idx = $#stack_frames; $idx > $cycle_start; $idx-- ) {
@@ -591,8 +861,6 @@ class Xeno::Resolver v0.0.1 {
                 last unless $restart_walk || $need_repass || $any_dirty || grep { $_->{dirty} } values %reqs;
             }
             die "Resolver exceeded $max_passes convergence passes\n" if $pass > $max_passes;
-
-            # Check declared conflicts across all resolved target nodes
             for my $k ( sort keys %nodes ) {
                 my $node = $nodes{$k};
                 for my $cspec ( $node->{conflicts}->@* ) {
@@ -612,13 +880,9 @@ class Xeno::Resolver v0.0.1 {
         };
         if ( !$ok ) {
             my $err = $@;
-
-            # Conflict-directed chronological backtracking across recipe version choices
             if ( $$budget_ref > 0 && $decisions->{list}->@* ) {
                 my @ordered_decisions;
                 my %seen_d;
-
-                # Prioritize decisions that directly requested the failing key (or were themselves failing)
                 if ( defined $failing_key ) {
                     for my $d ( reverse $decisions->{list}->@* ) {
                         if ( $d->{key} eq $failing_key || $requested_by{$failing_key}{ $d->{key} } ) {
@@ -663,8 +927,6 @@ class Xeno::Resolver v0.0.1 {
         my %nodes     = $nodes_ref->%*;
         my @root_keys = $root_keys_ref->@*;
         my @warnings  = $warnings_ref->@*;
-
-        # Topological build order (dependencies before dependents)
         my ( %topo_seen, @order );
         my $topo_visit;
         $topo_visit = sub ($k) {
@@ -677,8 +939,6 @@ class Xeno::Resolver v0.0.1 {
         };
         $topo_visit->($_) for @root_keys;
         %nodes = map { $_ => $nodes{$_} } @order;
-
-        # Finalize digests & Store hit checks in topological order (bottom-up Merkle!)
         for my $k (@order) {
             my $node = $nodes{$k};
             next unless $node->{action} eq 'recipe_pending';
@@ -697,8 +957,6 @@ class Xeno::Resolver v0.0.1 {
             );
             $node->{digest}      = $dig;
             $node->{dep_digests} = \@dep_digests;
-
-            # Unqualified spec: if not in store and system probe satisfies, reuse system unless --no-system
             my $slot = $store->slot_dir( name => $node->{name}, version => $node->{version}, abi_key => $node->{abi_key}, digest => $dig );
             $node->{slot} = $slot;
             if ( $store->has_slot($slot) ) {
@@ -712,6 +970,7 @@ class Xeno::Resolver v0.0.1 {
                 if ( defined $receipt ) {
                     $node->{action}  = 'reuse_system';
                     $node->{receipt} = $receipt;
+                    $node->{version} = $receipt->version;
                 }
                 else {
                     $node->{action} = 'build';
@@ -741,7 +1000,7 @@ class Xeno::Resolver v0.0.1 {
         my $build_node;
         $build_node = sub ($k) {
             my $n = $nodes{$k} // return undef;
-            return { name => $n->{name}, version => $n->{version} // '', status => 'installed', deps => [] } if $visited{$k}++; # Break display cycles
+            return { name => $n->{name}, version => $n->{version} // '', status => 'installed', deps => [] } if $visited{$k}++;
             my $status = $n->{action} eq 'reuse_store'  ? 'installed' : $n->{action} eq 'reuse_system' ? 'system' : 'install';
             my $type   = $n->{action} eq 'reuse_system' ? 'system'    : 'local';
             my $recipe = $n->{recipe};
@@ -765,8 +1024,6 @@ class Xeno::Resolver v0.0.1 {
         if ( @root_keys == 1 ) {
             return $build_node->( $root_keys[0] );
         }
-
-        # Multiple roots: wrap in a virtual plan root
         my @children;
         for my $rk (@root_keys) {
             my $t = $build_node->($rk);

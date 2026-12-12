@@ -6,7 +6,7 @@ class Xeno::Build {
     use Digest::SHA    qw[sha256_hex];
     use File::Basename qw[basename dirname];
     use File::Find     ();
-    use File::Path     qw[remove_tree];
+    use File::Path     qw[make_path remove_tree];
     use File::Spec;
     use Xeno::ABI;
     use Xeno::Build::Context;
@@ -29,27 +29,91 @@ class Xeno::Build {
         die "Build 'store' must be a Xeno::Store\n"   unless $store isa Xeno::Store;
         die "Build 'fetcher' must be a Xeno::Fetch\n" unless $fetcher isa Xeno::Fetch;
     }
+    my sub rust_triple_for ($abi) {
+        my %arch_map = ( x64 => 'x86_64', a64 => 'aarch64', x86 => 'i686', a32 => 'armv7' );
+        my $arch     = $arch_map{ $abi->arch } // $abi->arch;
+        my $os       = $abi->os;
+        my $crt      = $abi->libc // 'gnu';
+        return "$arch-unknown-linux-$crt"                                            if $os eq 'linux';
+        return ( $crt eq 'msvc' ? "$arch-pc-windows-msvc" : "$arch-pc-windows-gnu" ) if $os eq 'windows';
+        return "$arch-apple-darwin"                                                  if $os =~ /\A(?:macosx|darwin)\z/;
+        return "$arch-unknown-$os";
+    }
+    my sub zig_target_for ($abi) {
+        my %arch_map = ( x64 => 'x86_64', a64 => 'aarch64', x86 => 'i686', a32 => 'arm' );
+        my $arch     = $arch_map{ $abi->arch } // $abi->arch;
+        my $os       = $abi->os;
+        my $crt      = $abi->libc // 'gnu';
+        return "$arch-linux-$crt"                                              if $os eq 'linux';
+        return ( $crt eq 'msvc' ? "$arch-windows-msvc" : "$arch-windows-gnu" ) if $os eq 'windows';
+        return "$arch-macos"                                                   if $os =~ /\A(?:macosx|darwin)\z/;
+        return "$arch-$os";
+    }
+    my sub norm_opt_list ($v) {
+        return () unless defined $v;
+        return $v->@* if ref($v) eq 'ARRAY';
+        return grep { $_ ne '' } split /\s+/, trim($v);
+    }
+    my sub append_env_flags ( $env_href, $var, @flags ) {
+        return unless @flags;
+        my $cur = $env_href->{$var} // '';
+        my $add = join( ' ', @flags );
+        $env_href->{$var} = $cur ne '' ? "$cur $add" : $add;
+    }
+    my sub ctx_with_env_flags ( $ctx, %opts ) {
+        my @cflags   = ( $ctx->cflags,   norm_opt_list( $opts{cflags} ),   norm_opt_list( $opts{cxflags} ) );
+        my @cxxflags = ( $ctx->cxxflags, norm_opt_list( $opts{cxxflags} ), norm_opt_list( $opts{cxflags} ) );
+        my @ldflags  = ( $ctx->ldflags,  norm_opt_list( $opts{ldflags} ) );
+        return $ctx unless @cflags || @cxxflags || @ldflags;
+        my %e = $ctx->env->%*;
+        append_env_flags( \%e, 'CFLAGS',   @cflags );
+        append_env_flags( \%e, 'CXXFLAGS', @cxxflags );
+        append_env_flags( \%e, 'LDFLAGS',  @ldflags );
+        return $ctx->_with_driver_opts( env => \%e );
+    }
 
     method build_environment ( $abi, $dep_receipts, $tool_receipts ) {
         my %env = %ENV;
         my $os  = $abi->os;
         my $sep = $abi->is_windows ? ';' : $Config{path_sep};
 
-        # Apply target library dependencies first (runtime/build search paths)
+        # Provide a lightweight 'rm' shim on native Windows for Unix-style Makefiles
+        if ( Xeno::Util::is_windows_os($^O) ) {
+            state $rm_shim_dir;
+            unless ( defined $rm_shim_dir && -d $rm_shim_dir ) {
+                require File::Temp;
+                $rm_shim_dir = File::Temp::tempdir( CLEANUP => 0 );
+                my $rm_bat = File::Spec->catfile( $rm_shim_dir, 'rm.bat' );
+                open my $fh, '>', $rm_bat or die "Cannot create Windows rm shim: $!\n";
+                print $fh <<'BAT';
+@echo off
+setlocal enabledelayedexpansion
+:loop
+if "%~1"=="" goto done
+if "%~1"=="-f" (shift & goto loop)
+if "%~1"=="-rf" (shift & goto loop)
+if "%~1"=="-fr" (shift & goto loop)
+if "%~1"=="-r"  (shift & goto loop)
+del /F /Q "%~1" 2>nul
+shift
+goto loop
+:done
+BAT
+                close $fh;
+            }
+            my @cur = defined( $env{PATH} ) && $env{PATH} ne '' ? split( /;/, $env{PATH} ) : ();
+            $env{PATH} = join( ';', Xeno::Util::dedup_first( $rm_shim_dir, @cur ) );
+        }
         for my $dep ( reverse @$dep_receipts ) {
             my $merged = $dep->build_env( \%env, os => $os, path_sep => $sep );
             %env = %$merged;
         }
-
-        # Prepend host build tools onto PATH (using host OS path separator)
         my $host_sep  = Xeno::Util::is_windows_os($^O) ? ';' : $Config{path_sep};
         my @tool_bins = map { $_->bin_dirs } @$tool_receipts;
         if (@tool_bins) {
             my @cur = defined( $env{PATH} ) && $env{PATH} ne '' ? split( /\Q$host_sep\E/, $env{PATH} ) : ();
             $env{PATH} = join( $host_sep, Xeno::Util::dedup_first( @tool_bins, @cur ) );
         }
-
-        # Populate PKG_CONFIG_PATH and CMAKE_PREFIX_PATH with all target deps
         my @pc_dirs    = Xeno::Util::dedup_first( map { $_->pkgconfig_dirs } @$dep_receipts );
         my @cmake_dirs = Xeno::Util::dedup_first( ( map { $_->cmake_prefix_dirs } @$dep_receipts ), ( map { $_->prefix // () } @$dep_receipts ) );
         if (@pc_dirs) {
@@ -105,8 +169,6 @@ class Xeno::Build {
         push @pc_dirs, $spc if -d $spc;
         my $scm = File::Spec->catdir( $stage_dir, 'share', 'cmake' );
         push @cmake_dirs, $scm if -d $scm;
-
-        # Discover compiled library files & stem names
         for my $dir ( @lib_dirs, @bin_dirs ) {
             opendir( my $dh, $dir ) or next;
             my @files = sort readdir($dh);
@@ -173,104 +235,202 @@ class Xeno::Build {
             return map { ref($_) eq 'ARRAY' ? @$_ : $_ } grep {defined} @res;
         }
         return $args_spec->@* if ref($args_spec) eq 'ARRAY';
+        return ()             if ref($args_spec) eq 'HASH';
         return ($args_spec);
     }
 
-    method run_driver ( $driver_name, $ctx, $driver_args = undef ) {
-        my $d   = lc( $driver_name // 'custom' );
-        my $abi = $ctx->abi;
+    method run_driver ( $driver_name, $ctx, $driver_args = undef, %opts ) {
+        my $d        = lc( $driver_name // 'custom' );
+        my $abi      = $ctx->abi;
+        my $src_meta = ref( $ctx->source ) eq 'HASH' ? $ctx->source : {};
+        my $subdir   = $opts{subdir};
+        my $src_root = defined $subdir ? File::Spec->catdir( $ctx->src_dir, $subdir ) : $ctx->src_dir;
         if ( $d eq 'archive' || $d eq 'binary' ) {
             if ( ref($driver_args) eq 'HASH' && ref( $driver_args->{files} ) eq 'HASH' ) {
                 for my ( $rel_src, $rel_dst )( $driver_args->{files}->%* ) {
-                    my $s = File::Spec->catfile( $ctx->src_dir,   $rel_src );
+                    my $s = File::Spec->catfile( $src_root,       $rel_src );
                     my $t = File::Spec->catfile( $ctx->stage_dir, $rel_dst );
                     Xeno::Util::ensure_parent_dir($t);
                     copy( $s, $t ) or die "archive driver failed copying '$s' to '$t': $!\n";
                 }
             }
             else {
-                copy_tree( $ctx->src_dir, $ctx->stage_dir );
+                copy_tree( $src_root, $ctx->stage_dir );
             }
             return true;
         }
         if ( $d eq 'header_only' ) {
-            my $sub_inc
-                = ( ref($driver_args) eq 'HASH' && defined $driver_args->{include_dir} ) ?
-                File::Spec->catdir( $ctx->src_dir, $driver_args->{include_dir} ) :
-                File::Spec->catdir( $ctx->src_dir, 'include' );
-            my $src_inc = -d $sub_inc ? $sub_inc : $ctx->src_dir;
+            my $inc_sub
+                = ( ref($driver_args) eq 'HASH' && defined $driver_args->{include_dir} ) ? $driver_args->{include_dir} :
+                defined $src_meta->{include_subdir}                                      ? $src_meta->{include_subdir} :
+                'include';
+            my $cand    = File::Spec->catdir( $src_root, $inc_sub );
+            my $src_inc = -d $cand ? $cand : $src_root;
             copy_tree $src_inc, File::Spec->catdir( $ctx->stage_dir, 'include' );
             return true;
         }
         if ( $d eq 'cmake' ) {
-            my $build_type = $ctx->is_debug ? 'Debug' : 'Release';
-            my @cfg        = (
-                'cmake', '-S', $ctx->src_dir, '-B', $ctx->build_dir,
-                "-DCMAKE_BUILD_TYPE=$build_type",
-                '-DCMAKE_INSTALL_PREFIX=' . $ctx->stage_dir,
-                '-DCMAKE_INSTALL_LIBDIR=lib', '-DBUILD_SHARED_LIBS=' . ( $ctx->is_shared ? 'ON' : 'OFF' )
-            );
-            if ( find_in_env_path( 'ninja', $ctx->env, $ctx->host_abi ) ) {
-                push @cfg, '-G', 'Ninja';
+            my $build_type = $opts{build_type} // ( $ctx->is_debug ? 'Debug' : 'Release' );
+            my @extra_args = ( $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
+            my @cfg        = ( 'cmake', '-S', $src_root, '-B', $ctx->build_dir );
+            push @cfg, "-DCMAKE_BUILD_TYPE=$build_type"            unless grep {/\A-DCMAKE_BUILD_TYPE=/} @extra_args;
+            push @cfg, '-DCMAKE_INSTALL_PREFIX=' . $ctx->stage_dir unless grep {/\A-DCMAKE_INSTALL_PREFIX=/} @extra_args;
+            push @cfg, '-DCMAKE_INSTALL_LIBDIR=lib'                unless grep {/\A-DCMAKE_INSTALL_LIBDIR=/} @extra_args;
+            push @cfg, '-DBUILD_SHARED_LIBS=' . ( $ctx->is_shared ? 'ON' : 'OFF' ) unless grep {/\A-DBUILD_SHARED_LIBS=/} @extra_args;
+            if ( my $prefix_path = $ctx->env->{CMAKE_PREFIX_PATH} ) {
+                push @cfg, "-DCMAKE_PREFIX_PATH=$prefix_path" unless grep {/\A-DCMAKE_PREFIX_PATH=/} @extra_args;
+            }
+            my $gen = $opts{generator} // $src_meta->{cmake_generator} // $ctx->option('cmake_generator')
+                // ( $ctx->policy('package.cmake_generator.ninja') ? 'Ninja' : undef );
+            if ( !defined $gen && !$ctx->is_cross ) {
+                if ( find_in_env_path( 'ninja', $ctx->env, $ctx->host_abi ) ) {
+                    $gen = 'Ninja';
+                }
+                elsif ( $abi->is_windows && $abi->is_mingw ) {
+                    $gen = 'MinGW Makefiles';
+                }
+            }
+            if ( defined $gen ) {
+                push @cfg, '-G', $gen;
+                if ( $gen eq 'MinGW Makefiles' ) {
+                    push @cfg, '-DCMAKE_SH=CMAKE_SH-NOTFOUND';
+                    if ( !find_in_env_path( 'mingw32-make', $ctx->env, $ctx->host_abi ) ) {
+                        my $gm = find_in_env_path( 'gmake', $ctx->env, $ctx->host_abi ) // find_in_env_path( 'make', $ctx->env, $ctx->host_abi );
+                        push @cfg, "-DCMAKE_MAKE_PROGRAM=$gm" if defined $gm;
+                    }
+                }
             }
             elsif ( $abi->is_windows && !$abi->is_mingw ) {
                 push @cfg, '-A', $abi->cmake_arch;
             }
             if ( $ctx->is_cross ) {
-                push @cfg, '-DCMAKE_SYSTEM_NAME=' . $abi->cmake_system_name;
-                push @cfg, '-DCMAKE_SYSTEM_PROCESSOR=' . $abi->cmake_arch unless $abi->is_windows && !$abi->is_mingw;
-                push @cfg, '-DCMAKE_SYSROOT=' . $abi->sysroot if defined $abi->sysroot;
+                push @cfg, '-DCMAKE_SYSTEM_NAME=' . $abi->cmake_system_name unless grep {/\A-DCMAKE_SYSTEM_NAME=/} @extra_args;
+                push @cfg, '-DCMAKE_SYSTEM_PROCESSOR=' . $abi->cmake_arch
+                    unless ( $abi->is_windows && !$abi->is_mingw ) || grep {/\A-DCMAKE_SYSTEM_PROCESSOR=/} @extra_args;
+                push @cfg, '-DCMAKE_SYSROOT=' . $abi->sysroot                         if defined $abi->sysroot;
+                push @cfg, '-DCMAKE_TOOLCHAIN_FILE=' . $ctx->option('toolchain_file') if defined $ctx->option('toolchain_file');
             }
-            push @cfg, $self->_eval_driver_args( $driver_args, $ctx );
+            my @cflags   = ( $ctx->cflags,   norm_opt_list( $opts{cflags} ),   norm_opt_list( $opts{cxflags} ) );
+            my @cxxflags = ( $ctx->cxxflags, norm_opt_list( $opts{cxxflags} ), norm_opt_list( $opts{cxflags} ) );
+            my @ldflags  = ( $ctx->ldflags,  norm_opt_list( $opts{ldflags} ) );
+            push @cfg, '-DCMAKE_C_FLAGS=' . join( ' ', @cflags )              if @cflags;
+            push @cfg, '-DCMAKE_CXX_FLAGS=' . join( ' ', @cxxflags )          if @cxxflags;
+            push @cfg, '-DCMAKE_SHARED_LINKER_FLAGS=' . join( ' ', @ldflags ) if @ldflags;
+            push @cfg, '-DCMAKE_EXE_LINKER_FLAGS=' . join( ' ', @ldflags )    if @ldflags;
+            push @cfg, @extra_args;
             $ctx->run(@cfg);
             $ctx->run( 'cmake', '--build', $ctx->build_dir, '--config', $build_type, '--parallel', $ctx->jobs );
             $ctx->run( 'cmake', '--install', $ctx->build_dir, '--config', $build_type );
             return true;
         }
         if ( $d eq 'meson' ) {
-            my $build_type = $ctx->is_debug  ? 'debug'  : 'release';
+            $ctx = ctx_with_env_flags( $ctx, %opts );
+            my $build_type = $opts{build_type} // ( $ctx->is_debug ? 'debug' : 'release' );
             my $def_lib    = $ctx->is_shared ? 'shared' : 'static';
             my @cfg        = (
-                'meson', 'setup', $ctx->build_dir, $ctx->src_dir, '--prefix=' . $ctx->stage_dir,
-                '--libdir=lib', "--buildtype=$build_type", "--default-library=$def_lib", $self->_eval_driver_args( $driver_args, $ctx )
+                'meson',        'setup', $ctx->build_dir, $src_root, '--prefix=' . $ctx->stage_dir,
+                '--libdir=lib', "--buildtype=$build_type", "--default-library=$def_lib"
             );
+            if ( $ctx->is_cross ) {
+                my $cross_file = $src_meta->{cross_file} // $ctx->option('cross_file');
+                if ( !defined $cross_file ) {
+                    $cross_file = File::Spec->catfile( $ctx->build_dir, 'xeno-cross.ini' );
+                    make_path( $ctx->build_dir ) unless -d $ctx->build_dir;
+                    my %sys_map = ( linux => 'linux', windows => 'windows', macosx => 'darwin' );
+                    my $sys     = $sys_map{ $abi->os } // $abi->os;
+                    my %cpu_map = ( x64 => 'x86_64', a64 => 'aarch64', x86 => 'x86', a32 => 'arm' );
+                    my $cpu     = $cpu_map{ $abi->arch } // $abi->arch;
+                    Xeno::Util::write_bytes( $cross_file, "[host_machine]\nsystem = '$sys'\ncpu_family = '$cpu'\ncpu = '$cpu'\nendian = 'little'\n" );
+                }
+                push @cfg, "--cross-file=$cross_file";
+            }
+            push @cfg, $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} );
             $ctx->run(@cfg);
             $ctx->run( 'meson', 'compile', '-C', $ctx->build_dir, '-j', $ctx->jobs );
             $ctx->run( 'meson', 'install', '-C', $ctx->build_dir );
             return true;
         }
         if ( $d eq 'autotools' ) {
-            my $configure = File::Spec->catfile( $ctx->src_dir, 'configure' );
+            $ctx = ctx_with_env_flags( $ctx, %opts );
+            my $configure = File::Spec->catfile( $src_root, 'configure' );
+            my $sh        = $ctx->find_tool('sh') // ( $ctx->is_windows ? 'sh' : '/bin/sh' );
             my @cfg       = (
+                $sh,
                 $configure,
                 '--prefix=' . $ctx->stage_dir,
                 '--libdir=' . File::Spec->catdir( $ctx->stage_dir, 'lib' ),
-                ( $ctx->is_shared ? ( '--enable-shared', '--disable-static' ) : ( '--disable-shared', '--enable-static' ) ),
-                ( $ctx->is_cross  ? ( '--host=' . $abi->gnu_triple )          : () ),
-                $self->_eval_driver_args( $driver_args, $ctx )
+                ( $ctx->is_shared       ? ( '--enable-shared', '--disable-static' ) : ( '--disable-shared', '--enable-static' ) ),
+                ( $ctx->is_cross        ? ( '--host=' . $abi->gnu_triple )          : () ),
+                ( defined $abi->sysroot ? ( '--with-sysroot=' . $abi->sysroot )     : () ),
+                $self->_eval_driver_args( $driver_args, $ctx ),
+                norm_opt_list( $opts{configs} )
             );
-            $ctx->run(@cfg);
-            $ctx->run( 'make', '-j' . $ctx->jobs );
-            $ctx->run( 'make', 'install' );
+            my $make    = $ctx->find_tool('make') // $ctx->find_tool('gmake') // ( $ctx->is_windows ? 'mingw32-make' : 'make' );
+            my $run_dir = ( $opts{in_source} // $src_meta->{in_source} ) ? $src_root : $ctx->build_dir;
+            make_path($run_dir) unless -d $run_dir;
+            $ctx->run_in( $run_dir, @cfg );
+            $ctx->run_in( $run_dir, $make, '-j' . $ctx->jobs );
+            $ctx->run_in( $run_dir, $make, 'install' );
             return true;
         }
         if ( $d eq 'make' ) {
-            my @extra = $self->_eval_driver_args( $driver_args, $ctx );
-            $ctx->run_src( 'make', '-j' . $ctx->jobs, 'PREFIX=' . $ctx->stage_dir, @extra );
-            $ctx->run_src( 'make', 'install',         'PREFIX=' . $ctx->stage_dir, @extra );
+            $ctx = ctx_with_env_flags( $ctx, %opts );
+            my @extra = ( $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
+            my $make  = ( $ctx->is_windows && $ctx->is_msvc ) ? ( $ctx->find_tool('nmake') // 'nmake' ) :
+                ( $ctx->find_tool('make') // $ctx->find_tool('gmake') // ( $ctx->is_windows ? 'mingw32-make' : 'make' ) );
+            my @bld_cmd = ($make);
+            push @bld_cmd, '-j' . $ctx->jobs unless $make =~ /nmake/i;
+            push @bld_cmd, @extra;
+            $ctx->run_in( $src_root, @bld_cmd );
+            if ( !$src_meta->{no_install} ) {
+                $ctx->run_in( $src_root, $make, 'install', 'PREFIX=' . $ctx->stage_dir, @extra );
+            }
             return true;
         }
         if ( $d eq 'cargo' ) {
-            my @cmd = ( 'cargo', 'install', '--path', $ctx->src_dir, '--root', $ctx->stage_dir, '--locked', '-j', $ctx->jobs );
-            push @cmd, '--debug' if $ctx->is_debug;
-            push @cmd, $self->_eval_driver_args( $driver_args, $ctx );
-            $ctx->run(@cmd);
+            my @extra = ( $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
+            if ( $ctx->kind eq 'binary' ) {
+                my @cmd = ( 'cargo', 'install', '--path', $src_root, '--root', $ctx->stage_dir, '-j', $ctx->jobs );
+                push @cmd, '--locked' if -f File::Spec->catfile( $src_root, 'Cargo.lock' );
+                push @cmd, '--debug'  if $ctx->is_debug;
+                push @cmd, '--target', rust_triple_for($abi) if $ctx->is_cross;
+                push @cmd, @extra;
+                $ctx->run(@cmd);
+            }
+            elsif ( $src_meta->{cargo_c} ) {
+                my @cmd = ( 'cargo', 'cinstall', '--prefix=' . $ctx->stage_dir );
+                push @cmd, '--target', rust_triple_for($abi) if $ctx->is_cross;
+                push @cmd, @extra;
+                $ctx->run_in( $src_root, @cmd );
+            }
+            else {
+                my @cmd = ( 'cargo', 'build', '--release' );
+                push @cmd, '--target', rust_triple_for($abi) if $ctx->is_cross;
+                push @cmd, @extra;
+                $ctx->run_in( $src_root, @cmd );
+                my $target_dir = $ctx->is_cross ? File::Spec->catdir( $src_root, 'target', rust_triple_for($abi), 'release' ) :
+                    File::Spec->catdir( $src_root, 'target', 'release' );
+                my $dest_lib = File::Spec->catdir( $ctx->stage_dir, 'lib' );
+                make_path($dest_lib);
+                if ( opendir my $dh, $target_dir ) {
+                    for my $f ( sort readdir $dh ) {
+                        my $p = File::Spec->catfile( $target_dir, $f );
+                        next unless -f $p;
+                        copy( $p, File::Spec->catfile( $dest_lib, $f ) ) if $f =~ /\.(?:so(?:\..*)?|dylib|dll|a|lib)\z/i;
+                    }
+                    closedir $dh;
+                }
+                my $inc_dir = File::Spec->catdir( $src_root, 'include' );
+                copy_tree( $inc_dir, File::Spec->catdir( $ctx->stage_dir, 'include' ) ) if -d $inc_dir;
+            }
             return true;
         }
         if ( $d eq 'zig' ) {
             my $opt = $ctx->is_debug ? 'Debug' : 'ReleaseFast';
-            my @cmd = ( 'zig', 'build', '--prefix', $ctx->stage_dir, "-Doptimize=$opt", $self->_eval_driver_args( $driver_args, $ctx ) );
-            $ctx->run_src(@cmd);
+            my @cmd = ( 'zig', 'build', '--prefix', $ctx->stage_dir, "-Doptimize=$opt" );
+            push @cmd, '-Dtarget=' . zig_target_for($abi) if $ctx->is_cross;
+            push @cmd, $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} );
+            $ctx->run_in( $src_root, @cmd );
             return true;
         }
         die "Unknown build driver '$driver_name'\n";
@@ -287,17 +447,15 @@ class Xeno::Build {
 
     method detect_driver ( $src_dir, $ctx = undef ) {
         return undef unless defined $src_dir && -d $src_dir;
-        return 'cmake'     if -f File::Spec->catfile( $src_dir, 'CMakeLists.txt' );
-        return 'meson'     if -f File::Spec->catfile( $src_dir, 'meson.build' );
-        return 'cargo'     if -f File::Spec->catfile( $src_dir, 'Cargo.toml' );
-        return 'zig'       if -f File::Spec->catfile( $src_dir, 'build.zig' );
+        return 'cmake' if -f File::Spec->catfile( $src_dir, 'CMakeLists.txt' );
+        return 'meson' if -f File::Spec->catfile( $src_dir, 'meson.build' );
+        return 'cargo' if -f File::Spec->catfile( $src_dir, 'Cargo.toml' );
+        return 'zig'   if -f File::Spec->catfile( $src_dir, 'build.zig' );
         my $is_windows = $ctx ? $ctx->is_windows : Xeno::Util::is_windows_os($^O);
-        if ( -f File::Spec->catfile( $src_dir, 'configure' ) && !$is_windows ) {
-            return 'autotools';
-        }
-        # Makefile projects are common but ambiguous (install targets vary);
-        # only auto-select when configure.ac/makefile.am isn't present as a hint? keep simple.
-        if ( -f File::Spec->catfile( $src_dir, 'Makefile' ) || -f File::Spec->catfile( $src_dir, 'makefile' ) || -f File::Spec->catfile( $src_dir, 'GNUmakefile' ) ) {
+        return 'autotools' if -f File::Spec->catfile( $src_dir, 'configure' ) && !$is_windows;
+        if ( -f File::Spec->catfile( $src_dir, 'Makefile' ) ||
+            -f File::Spec->catfile( $src_dir, 'makefile' ) ||
+            -f File::Spec->catfile( $src_dir, 'GNUmakefile' ) ) {
             return 'make';
         }
         return undef;
@@ -339,13 +497,11 @@ class Xeno::Build {
         die $last_err if defined $last_err;
         return;
     }
-
     my sub _looks_like_patch_archive ($name) {
         return false unless defined $name && $name ne '';
         my $lc = lc($name);
         return $lc =~ /\.(?:tar\.gz|tgz|tar\.bz2|tbz2?|tar\.xz|txz|tar\.zst|tzst|tar|zip|7z)\z/ ? true : false;
     }
-
     my sub _patch_files_in_dir ($dir) {
         my @files;
         File::Find::find(
@@ -364,43 +520,45 @@ class Xeno::Build {
         my $reverse = $opts{reverse} ? true : false;
         my $name    = $opts{name} // basename($patch_file);
         my $is_dir  = -d $patch_file;
-
-        # Archive bundle: extract to temp then apply contained patch files.
         my $archive = ( $opts{archive} || ( !$is_dir && _looks_like_patch_archive($name) ) ) ? true : false;
         if ($archive) {
             my $work_dir = $opts{work_dir} // dirname($target_dir);
-            my $tmp = File::Spec->catdir( $work_dir, '.xeno-patch-' . substr( Digest::SHA::sha256_hex($name . "\0" . $patch_file), 0, 16 ) );
+            my $tmp      = File::Spec->catdir( $work_dir, '.xeno-patch-' . substr( Digest::SHA::sha256_hex( $name . "\0" . $patch_file ), 0, 16 ) );
             File::Path::remove_tree($tmp) if -d $tmp;
             Xeno::Util::ensure_dir($tmp);
             $fetcher->extract( $patch_file, $tmp, strip_components => 0 );
-            return $self->_apply_patch_item( $tmp, $target_dir, strip => $strip, reverse => $reverse, name => $name, work_dir => $work_dir, archive => false );
+            return $self->_apply_patch_item(
+                $tmp, $target_dir,
+                strip    => $strip,
+                reverse  => $reverse,
+                name     => $name,
+                work_dir => $work_dir,
+                archive  => false
+            );
         }
-
         if ($is_dir) {
             my @files = _patch_files_in_dir($patch_file);
             die "Patch directory '$patch_file' contains no patch files\n" unless @files;
             for my $f (@files) {
-                # Nested archives inside a patch dir are supported.
                 $self->_apply_patch_item( $f, $target_dir, strip => $strip, reverse => $reverse, work_dir => $opts{work_dir} );
             }
             return;
         }
-
         Xeno::Patch->apply_file( $patch_file, $target_dir, strip => $strip, reverse => $reverse );
         return;
     }
 
     method build_node ( $node, %opts ) {
-        my $on_event      = $opts{on_event};
-        my $recipe        = $node->{recipe}      // die "build_node requires a recipe on node '$node->{name}'\n";
-        my $abi           = $node->{abi}         // Xeno::ABI->host_abi;
-        my $host_abi      = $opts{host_abi}      // Xeno::ABI->host_abi;
-        my $dep_receipts  = $opts{dep_receipts}  // [];
-        my $tool_receipts = $opts{tool_receipts} // [];
-        my $dep_digests   = $node->{dep_digests} // [ map { $_->digest } grep { defined $_->digest } @$dep_receipts ];
-        my $eval          = $node->{evaluation}  // {};
+        my $on_event        = $opts{on_event};
+        my $recipe          = $node->{recipe}      // die "build_node requires a recipe on node '$node->{name}'\n";
+        my $abi             = $node->{abi}         // Xeno::ABI->host_abi;
+        my $host_abi        = $opts{host_abi}      // Xeno::ABI->host_abi;
+        my $dep_receipts    = $opts{dep_receipts}  // [];
+        my $tool_receipts   = $opts{tool_receipts} // [];
+        my $dep_digests     = $node->{dep_digests} // [ map { $_->digest } grep { defined $_->digest } @$dep_receipts ];
+        my $eval            = $node->{evaluation}  // {};
         my $eff_recipe_hash = $node->{recipe_hash} // $eval->{recipe_hash} // $recipe->recipe_hash;
-        my $digest        = $node->{digest}      // $store->compute_digest(
+        my $digest          = $node->{digest}      // $store->compute_digest(
             name         => $recipe->name,
             version      => $node->{version},
             kind         => $node->{kind} // $recipe->kind,
@@ -426,9 +584,9 @@ class Xeno::Build {
         if (@$patches) {
             $on_event->( 'log', $node, 'applying patches...' ) if $on_event;
             my $src_root = $work->{src};
-            my $src_subdir = ( ref($acquired_src) eq 'HASH' && defined $acquired_src->{subdir} && $acquired_src->{subdir} ne '' )
-                ? $acquired_src->{subdir}
-                : undef;
+            my $src_subdir
+                = ( ref($acquired_src) eq 'HASH' && defined $acquired_src->{subdir} && $acquired_src->{subdir} ne '' ) ? $acquired_src->{subdir} :
+                undef;
             for my $p (@$patches) {
                 my $strip   = $p->{strip} // 1;
                 my $reverse = $p->{reverse} ? true : false;
@@ -442,33 +600,45 @@ class Xeno::Build {
                     Xeno::Patch->apply_text( $p->{content}, $target, strip => $strip, reverse => $reverse );
                 }
                 elsif ( defined $p->{path} ) {
-                    $self->_apply_patch_item( $p->{path}, $target, strip => $strip, reverse => $reverse, work_dir => $work->{bld}, archive => $p->{archive} );
+                    $self->_apply_patch_item(
+                        $p->{path}, $target,
+                        strip    => $strip,
+                        reverse  => $reverse,
+                        work_dir => $work->{bld},
+                        archive  => $p->{archive}
+                    );
                 }
                 elsif ( defined $p->{url} ) {
                     my $name  = $p->{filename} // basename( $p->{url} );
                     my $pfile = $fetcher->download( $p->{url}, File::Spec->catfile( $work->{bld}, $name ), sha256 => $p->{sha256} );
-                    $self->_apply_patch_item( $pfile, $target, strip => $strip, reverse => $reverse, work_dir => $work->{bld}, archive => $p->{archive}, name => $name );
+                    $self->_apply_patch_item(
+                        $pfile, $target,
+                        strip    => $strip,
+                        reverse  => $reverse,
+                        work_dir => $work->{bld},
+                        archive  => $p->{archive},
+                        name     => $name
+                    );
                 }
                 else {
                     die "Patch entry has no content/path/url\n";
                 }
             }
         }
-        my $env    = $self->build_environment( $abi, $dep_receipts, $tool_receipts );
-        my $first_src       = $acquired_src // ( $node->{sources} // [] )->[0];
+        my $env = $self->build_environment( $abi, $dep_receipts, $tool_receipts );
+        $env->{XENO_STAGE}  = $work->{stage};
+        $env->{XENO_PREFIX} = $work->{stage};
+        $env->{XENO_SRC}    = $work->{src};
+        my $first_src       = $acquired_src        // ( $node->{sources} // [] )->[0];
         my $eff_driver      = $eval->{driver}      // $recipe->driver;
         my $eff_driver_args = $eval->{driver_args} // $recipe->driver_args;
+
         if ( ref($first_src) eq 'HASH' ) {
             $eff_driver = $first_src->{driver} if defined $first_src->{driver} && $first_src->{driver} ne '';
             if ( ref( $first_src->{cmake_args} ) eq 'ARRAY' && $first_src->{cmake_args}->@* ) {
-                $eff_driver_args = [
-                    ( ref($eff_driver_args) eq 'ARRAY' ? $eff_driver_args->@* : () ),
-                    $first_src->{cmake_args}->@*
-                ];
+                $eff_driver_args = [ ( ref($eff_driver_args) eq 'ARRAY' ? $eff_driver_args->@* : () ), $first_src->{cmake_args}->@* ];
             }
         }
-        # Auto-detect driver when recipe/source didn't declare one (or declared
-        # custom but has no build hook). Explicit non-custom drivers win.
         my $need_detect = ( !defined($eff_driver) || $eff_driver eq '' || $eff_driver eq 'custom' ) && !defined( $recipe->build_hook );
         if ($need_detect) {
             my $probe_dir = $work->{src};
@@ -479,7 +649,7 @@ class Xeno::Build {
             my $detected = $self->detect_driver( $probe_dir, undef );
             $eff_driver = $detected if defined $detected;
         }
-        my $ctx    = Xeno::Build::Context->new(
+        my $ctx = Xeno::Build::Context->new(
             abi        => $abi,
             host_abi   => $host_abi,
             name       => $recipe->name,
@@ -499,9 +669,13 @@ class Xeno::Build {
             driver     => $eff_driver,
             source     => $first_src
         );
-        $recipe->prepare_hook->($ctx)   if defined $recipe->prepare_hook;
-        $recipe->configure_hook->($ctx) if defined $recipe->configure_hook;
-        $on_event->( 'log', $node, 'building artifacts...' ) if $on_event;
+        $ctx->add_cflags( ( $eval->{cflags} // [] )->@* )     if ( $eval->{cflags} // [] )->@*;
+        $ctx->add_cxxflags( ( $eval->{cxxflags} // [] )->@* ) if ( $eval->{cxxflags} // [] )->@*;
+        $ctx->add_ldflags( ( $eval->{ldflags} // [] )->@* )   if ( $eval->{ldflags} // [] )->@*;
+        $recipe->prepare_hook->($ctx)                         if defined $recipe->prepare_hook;
+        $recipe->configure_hook->($ctx)                       if defined $recipe->configure_hook;
+        $on_event->( 'log', $node, 'building artifacts...' )  if $on_event;
+
         if ( defined $recipe->build_hook ) {
             $recipe->build_hook->($ctx);
         }
@@ -512,8 +686,6 @@ class Xeno::Build {
             $self->run_driver( 'header_only', $ctx );
         }
         elsif ( ( $node->{sources} // [] )->@* ) {
-            # Last resort: if it looks like a source tree we recognize, build it;
-            # otherwise stage it as an archive/binary payload.
             my $fallback = $self->detect_driver( $ctx->src_dir, $ctx ) // 'archive';
             $self->run_driver( $fallback, $ctx, $eff_driver_args );
         }
@@ -646,3 +818,4 @@ class Xeno::Build {
         return { plan => $plan, receipts => \%receipts, roots => [ map { $receipts{$_} } ( $plan->{roots} // [] )->@* ] };
     }
 }
+1;

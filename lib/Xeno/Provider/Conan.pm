@@ -1,0 +1,105 @@
+use v5.40;
+use experimental qw[class builtin];
+#
+class Xeno::Provider::Conan v0.0.1 : isa(Xeno::Provider) {
+    use File::Spec ();
+    use Xeno::ABI      ();
+    use Xeno::Provider ();
+    use Xeno::Receipt  ();
+    use Xeno::Spec     ();
+    use Xeno::Util     ();
+    use Xeno::Version  ();
+    method id ()             {'conan'}
+    method supports_cross () {true}
+    method available ()      { defined $self->find_bin('conan') }
+    my sub conan_settings_for ($abi) {
+        return () unless defined $abi;
+        my @s;
+        if ( $abi->os ) {
+            my %os_map = ( linux => 'Linux', windows => 'Windows', macosx => 'Macos', freebsd => 'FreeBSD' );
+            push @s, '-s:h', 'os=' . ( $os_map{ $abi->os } // ucfirst( $abi->os ) );
+        }
+        if ( $abi->arch ) {
+            my %arch_map = ( x64 => 'x86_64', a64 => 'armv8', x86 => 'x86', a32 => 'armv7' );
+            push @s, '-s:h', 'arch=' . ( $arch_map{ $abi->arch } // $abi->arch );
+        }
+        return @s;
+    }
+
+    method info ( $spec, %opts ) {
+        $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
+        my $bin = $self->find_bin('conan') // return undef;
+        my $pkg = $spec->name;
+        my ( $out, $rc ) = $self->capture( $bin, 'list', '--format=json', "$pkg/*" );
+        my @found_vers;
+        if ( $rc == 0 && $out =~ /\A\s*\{/ ) {
+            my $data;
+            try { $data = Xeno::Util::decode_json( $out, utf8 => false ) } catch ($e) {
+                $data = undef
+            };
+            if ( ref($data) eq 'HASH' ) {
+                for my $remote ( values %$data ) {
+                    next unless ref($remote) eq 'HASH';
+                    for my $ref_str ( keys %$remote ) {
+                        if ( $ref_str =~ m{\A\Q$pkg\E/([^#@]+)}i ) {
+                            push @found_vers, $1;
+                        }
+                    }
+                }
+            }
+        }
+        if ( !@found_vers ) {
+            ( $out, $rc ) = $self->capture( $bin, 'search', '--raw', $pkg );
+            if ( $rc == 0 ) {
+                while ( $out =~ m{\b\Q$pkg\E/([0-9A-Za-z._+-]+)}g ) {
+                    push @found_vers, $1;
+                }
+            }
+        }
+        return undef unless @found_vers;
+        my %uniq = map { $_ => true } @found_vers;
+        my @compat;
+        for my $v ( keys %uniq ) {
+            if ( !$spec->has_version || $spec->matches_version($v) ) {
+                push @compat, $v;
+            }
+        }
+        return undef unless @compat;
+        my ($best) = sort { Xeno::Version::compare( $b, $a ) } @compat;
+        my $abi = $opts{abi} // Xeno::ABI->host_abi;
+        return Xeno::Receipt->new(
+            name     => $pkg,
+            version  => $best,
+            kind     => 'library',
+            source   => 'sandbox',
+            provider => $self->id,
+            abi_key  => $abi->abi_key('library')
+        );
+    }
+
+    method install ( $spec, %opts ) {
+        $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
+        my $bin  = $self->find_bin('conan') // die "Provider 'conan' is not available\n";
+        my $abi  = $opts{abi}               // Xeno::ABI->host_abi;
+        my $info = $self->info( $spec, %opts, abi => $abi );
+        my $ver  = defined($info) ? $info->version : $spec->version_string;
+        die "Cannot resolve version for conan package '" . $spec->to_string . "'\n" unless defined $ver;
+        return $self->install_staged(
+            name        => $spec->name,
+            version     => $ver,
+            kind        => 'library',
+            abi         => $abi,
+            options     => $spec->options,
+            recipe_hash => "conan:$ver",
+            builder     => sub ($work) {
+                my $stage_dir = $work->{stage};
+                my @cmd       = ( $bin, 'install', '--requires=' . $spec->name . "/$ver", '-g', 'PkgConfigDeps', '-of=' . $stage_dir );
+                push @cmd, conan_settings_for($abi);
+                $self->run_cmd(@cmd) or die "conan install failed for '" . $spec->to_string . "'\n";
+                return { pkgconfig_dirs => [$stage_dir] };
+            }
+        );
+    }
+    }
+    #
+    1;
