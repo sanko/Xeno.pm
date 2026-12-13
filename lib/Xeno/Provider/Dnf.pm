@@ -27,9 +27,12 @@ class Xeno::Provider::Dnf v0.0.1 : isa(Xeno::Provider::System) {
     method _parse_info ( $out, $spec ) {
         my ($ver) = $out =~ /^\s*Version\s*:\s*(\S+)/m;
         return undef unless defined $ver;
-        my ($rel) = $out =~ /^\s*Release\s*:\s*(\S+)/m;
-        my $full = defined $rel ? "$ver-$rel" : $ver;
-        return { version => $full };
+        my ($rel)  = $out =~ /^\s*Release\s*:\s*(\S+)/m;
+        my $full   = defined $rel ? "$ver-$rel" : $ver;
+        my ($sum)  = $out =~ /^\s*Summary\s*:\s*(.+)/m;
+        my ($home) = $out =~ /^\s*URL\s*:\s*(\S+)/m;
+        my ($lic)  = $out =~ /^\s*License\s*:\s*(.+)/m;
+        return { version => $full, description => $sum, homepage => $home, license => $lic };
     }
     method _install_bin  ($spec) { $self->dnf_bin }
     method _install_argv ($spec) { ( 'install', '-y', $spec->name ) }

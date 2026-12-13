@@ -35,7 +35,7 @@ class Xeno::Provider::Nix v0.0.1 : isa(Xeno::Provider::System) {
                 next unless ref($entry) eq 'HASH';
                 if ( ( $entry->{pname} // '' ) eq $pkg || $k =~ /\.\Q$pkg\E\z/ ) {
                     return undef unless defined $entry->{version} && $entry->{version} =~ /\S/;
-                    return { version => $entry->{version} };
+                    return { version => $entry->{version}, description => $entry->{description} };
                 }
             }
             return undef;
@@ -67,6 +67,7 @@ class Xeno::Provider::Nix v0.0.1 : isa(Xeno::Provider::System) {
         }
         return Xeno::Receipt->new(
             name           => $spec->name,
+            description    => $info->description,
             version        => $info->version,
             kind           => ( @lib_dirs || @inc_dirs ) ? 'library' : 'binary',
             source         => 'sandbox',

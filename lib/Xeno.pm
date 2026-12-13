@@ -2,21 +2,19 @@ use v5.40;
 use experimental qw[class builtin];
 class Xeno v0.0.1 {
     use builtin qw[blessed load_module];
-    use Exporter              ();
-    use Xeno::ABI             ();
-    use Xeno::Build           ();
-    use Xeno::Lockfile        ();
-    use Xeno::Meta            ();
-    use Xeno::Provider::xrepo ();
-    use Xeno::Receipt         ();
-    use Xeno::Repo            ();
-    use Xeno::Resolver        ();
-    use Xeno::Spec            ();
-    use Xeno::Store           ();
-    #
+    use Exporter       ();
+    use Xeno::ABI      ();
+    use Xeno::Build    ();
+    use Xeno::Lockfile ();
+    use Xeno::Meta     ();
+    use Xeno::Provider ();
+    use Xeno::Receipt  ();
+    use Xeno::Repo     ();
+    use Xeno::Resolver ();
+    use Xeno::Spec     ();
+    use Xeno::Store    ();
     our @EXPORT_OK   = qw[install resolve receipt xs_args xs_args_from_meta mb_args mb_args_from_meta env activate_env];
     our %EXPORT_TAGS = ( dsl => \@EXPORT_OK );
-    #
     field $store       : param : reader = undef;
     field $target_abi  : param : reader = undef;
     field $host_abi    : param : reader = undef;
@@ -27,13 +25,11 @@ class Xeno v0.0.1 {
     field $repo        : param = undef;
     field $probe_opts  : param = {};
     field $cmd_runner  : param = undef;
-    field $xrepo       : param = undef;
     ADJUST {
         $host_abi   //= Xeno::ABI->host_abi;
         $target_abi //= $host_abi;
         $store      //= Xeno::Store->new;
         $no_system  //= ( $ENV{XENO_NO_SYSTEM} ? true : false );
-        $xrepo      //= Xeno::Provider::xrepo->new( store => $store, cmd_runner => $cmd_runner );
     }
 
     sub import ( $class, @args ) {
@@ -74,35 +70,7 @@ class Xeno v0.0.1 {
     }
 
     sub _provider_registry () {
-        return (
-            { name => 'recipe',    kind => 'sandbox', mode => 'native', cross => true,  os => ['all'] },
-            { name => 'dist',      kind => 'sandbox', mode => 'native', cross => true,  os => ['all'] },
-            { name => 'github',    kind => 'sandbox', mode => 'native', cross => true,  os => ['all'] },
-            { name => 'xrepo',     kind => 'sandbox', mode => 'cli',    cross => true,  os => ['all'] },
-            { name => 'vcpkg',     kind => 'sandbox', mode => 'cli',    cross => true,  os => ['all'] },
-            { name => 'conan',     kind => 'sandbox', mode => 'cli',    cross => true,  os => ['all'] },
-            { name => 'conda',     kind => 'sandbox', mode => 'cli',    cross => true,  os => ['all'] },
-            { name => 'scoop',     kind => 'sandbox', mode => 'cli',    cross => false, os => ['windows'] },
-            { name => 'cargo',     kind => 'sandbox', mode => 'cli',    cross => true,  os => ['all'] },
-            { name => 'go',        kind => 'sandbox', mode => 'cli',    cross => true,  os => ['all'] },
-            { name => 'uv',        kind => 'sandbox', mode => 'cli',    cross => false, os => ['all'] },
-            { name => 'npm',       kind => 'sandbox', mode => 'cli',    cross => false, os => ['all'] },
-            { name => 'nuget',     kind => 'sandbox', mode => 'native', cross => true,  os => ['all'] },
-            { name => 'nix',       kind => 'sandbox', mode => 'cli',    cross => false, os => [ 'linux', 'macosx' ] },
-            { name => 'pkgconfig', kind => 'probe',   mode => 'native', cross => true,  os => ['all'] },
-            { name => 'cmake',     kind => 'probe',   mode => 'native', cross => true,  os => ['all'] },
-            { name => 'alien',     kind => 'probe',   mode => 'native', cross => false, os => ['all'] },
-            { name => 'system',    kind => 'probe',   mode => 'native', cross => true,  os => ['all'] },
-            { name => 'apt',       kind => 'system',  mode => 'cli',    cross => false, os => [ 'linux',  'android' ] },
-            { name => 'pacman',    kind => 'system',  mode => 'cli',    cross => false, os => [ 'linux',  'windows' ] },
-            { name => 'brew',      kind => 'system',  mode => 'cli',    cross => false, os => [ 'macosx', 'linux' ] },
-            { name => 'dnf',       kind => 'system',  mode => 'cli',    cross => false, os => ['linux'] },
-            { name => 'yum',       kind => 'system',  mode => 'cli',    cross => false, os => ['linux'] },
-            { name => 'apk',       kind => 'system',  mode => 'cli',    cross => false, os => ['linux'] },
-            { name => 'zypper',    kind => 'system',  mode => 'cli',    cross => false, os => ['linux'] },
-            { name => 'winget',    kind => 'system',  mode => 'cli',    cross => false, os => ['windows'] },
-            { name => 'pkg',       kind => 'system',  mode => 'cli',    cross => false, os => [ 'freebsd', 'dragonfly' ] }
-        );
+        return Xeno::Provider->registry;
     }
 
     sub providers ( $self_or_class, %opts ) {
@@ -136,46 +104,14 @@ class Xeno v0.0.1 {
     }
 
     method _make_builder (%ov) {
+        my $res = $self->_make_resolver(%ov);
         return Xeno::Build->new(
             store              => $store,
             cmd_runner         => $ov{cmd_runner} // $cmd_runner,
             provider_installer => sub ( $node, $deps, $tools ) {
-                my $p = $node->{provider};
-                return $xrepo->install_and_fetch( $node->{spec}, $node->{abi} ) if $p eq 'xrepo';
-                state %providers;
-                if ( !exists $providers{$p} ) {
-                    my %prov_classes = (
-                        alien      => 'Xeno::Provider::Alien',
-                        github     => 'Xeno::Provider::Github',
-                        cargo      => 'Xeno::Provider::Cargo',
-                        go         => 'Xeno::Provider::Go',
-                        uv         => 'Xeno::Provider::Uv',
-                        pip        => 'Xeno::Provider::Uv',
-                        npm        => 'Xeno::Provider::Npm',
-                        bun        => 'Xeno::Provider::Npm',
-                        nuget      => 'Xeno::Provider::Nuget',
-                        vcpkg      => 'Xeno::Provider::Vcpkg',
-                        conan      => 'Xeno::Provider::Conan',
-                        conda      => 'Xeno::Provider::Conda',
-                        micromamba => 'Xeno::Provider::Conda',
-                        mamba      => 'Xeno::Provider::Conda',
-                        scoop      => 'Xeno::Provider::Scoop',
-                        nix        => 'Xeno::Provider::Nix',
-                        apt        => 'Xeno::Provider::Apt',
-                        brew       => 'Xeno::Provider::Brew',
-                        dnf        => 'Xeno::Provider::Dnf',
-                        yum        => 'Xeno::Provider::Yum',
-                        pacman     => 'Xeno::Provider::Pacman',
-                        apk        => 'Xeno::Provider::Apk',
-                        zypper     => 'Xeno::Provider::Zypper',
-                        pkg        => 'Xeno::Provider::Pkg',
-                        winget     => 'Xeno::Provider::Winget'
-                    );
-                    my $cls = $prov_classes{$p} // die "Provider '${p}::' installer is not implemented for '$node->{name}'\n";
-                    load_module($cls);
-                    $providers{$p} = $cls->new( store => $store, cmd_runner => $ov{cmd_runner} // $cmd_runner );
-                }
-                return $providers{$p}->install( $node->{spec}, abi => $node->{abi} );
+                my $p    = $node->{provider};
+                my $inst = eval { $res->get_provider($p) } // die "Provider '${p}::' installer is not available for '$node->{name}'\n";
+                return $inst->install( $node->{spec}, abi => $node->{abi} );
             }
         );
     }
@@ -267,6 +203,11 @@ class Xeno v0.0.1 {
     sub receipt ( $first, @rest ) {
         my ( $self, @args ) = _dispatch( $first, @rest );
         return scalar $self->resolve(@args);
+    }
+
+    sub ensure ( $first, @rest ) {
+        my ( $self, @args ) = _dispatch( $first, @rest );
+        return $self->install(@args);
     }
 
     sub info ( $first, @rest ) {
@@ -426,6 +367,32 @@ class Xeno v0.0.1 {
         return $merged;
     }
 
+    sub lock ( $first, @rest ) {
+        my ( $self,  @args ) = _dispatch( $first, @rest );
+        my ( $specs, $opts ) = $self->_split_specs_and_opts(@args);
+        my $file     = delete $opts->{file}     // delete $opts->{lockfile} // 'xeno.lock';
+        my $merge    = delete $opts->{merge}    // false;
+        my $no_write = delete $opts->{no_write} // false;
+        die "lock() requires at least one spec\n" unless @$specs;
+        my $resolver = $self->_make_resolver(%$opts);
+        my $plan     = $resolver->plan(@$specs);
+        my $new_lock = Xeno::Lockfile->from_plan($plan);
+
+        if ( $merge && -f $file ) {
+            my $existing = Xeno::Lockfile->read_file($file);
+            $new_lock = $existing->merge( $new_lock, overwrite => true );
+        }
+        $new_lock->write_file($file) unless $no_write;
+        return $new_lock;
+    }
+
+    sub install_locked ( $first, @rest ) {
+        my ( $self,  @args ) = _dispatch( $first, @rest );
+        my ( $files, $opts ) = $self->_split_specs_and_opts(@args);
+        my $file = $files->[0] // $opts->{lockfile} // 'xeno.lock';
+        return $self->install( %$opts, locked => true, lockfile => $file );
+    }
+
     sub list ( $first, @rest ) {
         my ( $self, %opts ) = _dispatch( $first, @rest );
         my @items = map { $_->{receipt} } $self->store->list_installed( $opts{name} );
@@ -462,35 +429,6 @@ class Xeno v0.0.1 {
         $pattern //= '';
         return $self->repo->search( $pattern, %opts );
     }
-
-    sub ensure ( $first, @rest ) {
-        my ( $self, @args ) = _dispatch( $first, @rest );
-        return $self->install(@args);
-    }
-
-    sub lock ( $first, @rest ) {
-        my ( $self,  @args ) = _dispatch( $first, @rest );
-        my ( $specs, $opts ) = $self->_split_specs_and_opts(@args);
-        my $file     = delete $opts->{file}     // delete $opts->{lockfile} // 'xeno.lock';
-        my $merge    = delete $opts->{merge}    // false;
-        my $no_write = delete $opts->{no_write} // false;
-        die "lock() requires at least one spec\n" unless @$specs;
-        my $resolver = $self->_make_resolver(%$opts);
-        my $plan     = $resolver->plan(@$specs);
-        my $new_lock = Xeno::Lockfile->from_plan($plan);
-
-        if ( $merge && -f $file ) {
-            my $existing = Xeno::Lockfile->read_file($file);
-            $new_lock = $existing->merge( $new_lock, overwrite => true );
-        }
-        $new_lock->write_file($file) unless $no_write;
-        return $new_lock;
-    }
-
-    sub install_locked ( $first, @rest ) {
-        my ( $self,  @args ) = _dispatch( $first, @rest );
-        my ( $files, $opts ) = $self->_split_specs_and_opts(@args);
-        my $file = $files->[0] // $opts->{lockfile} // 'xeno.lock';
-        return $self->install( %$opts, locked => true, lockfile => $file );
-    }
-} 1;
+};
+#
+1;

@@ -22,7 +22,10 @@ class Xeno::Provider::Zypper v0.0.1 : isa(Xeno::Provider::System) {
     method _parse_info ( $out, $spec ) {
         my ($ver) = $out =~ /^\s*Version\s*:\s*(\S+)/m;
         return undef unless defined $ver;
-        return { version => $ver };
+        my ($sum)  = $out =~ /^\s*Summary\s*:\s*(.+)/m;
+        my ($home) = $out =~ /^\s*Homepage\s*:\s*(\S+)/m;
+        my ($lic)  = $out =~ /^\s*License\s*:\s*(.+)/m;
+        return { version => $ver, description => $sum, homepage => $home, license => $lic };
     }
     method _install_bin  ($spec) { $self->find_bin('zypper') }
     method _install_argv ($spec) { ( 'install', '-y', $spec->name ) }

@@ -364,10 +364,13 @@ class Xeno::Probe v0.0.1 {
             push @requires, $parse_reqs->( $fields{'requires.private'} )->@*;
         }
         my $prefix = defined $vars{prefix} ? apply_sysroot( $vars{prefix}, $sysroot ) : undef;
+        my $url    = $fields{url};
+        my $desc   = $fields{description};
         return {
             pc_path       => $pc_path,
             name          => $fields{name},
-            description   => $fields{description},
+            description   => $desc,
+            url           => $url,
             version       => $fields{version},
             prefix        => $prefix,
             include_dirs  => [ Xeno::Util::dedup_first(@inc_dirs) ],
@@ -426,6 +429,8 @@ class Xeno::Probe v0.0.1 {
             provider       => 'pkgconfig',
             abi_key        => $target_abi->abi_key($kind),
             prefix         => $root_pc->{prefix},
+            description    => $root_pc->{description},
+            homepage       => $root_pc->{url},
             include_dirs   => \@inc,
             lib_dirs       => \@ldirs,
             pkgconfig_dirs => \@pcdirs,
@@ -506,20 +511,10 @@ class Xeno::Probe v0.0.1 {
             if ( my $cmake = Xeno::Util::find_in_env_path( 'cmake', \%ENV, $host_abi ) ) {
                 my $cid  = $target_abi->is_apple ? 'Clang' : 'GNU';
                 my $lang = $opts{language} // 'CXX';
-                my sub cap (@cmd) {
-                    open my $old_err, '>&', \*STDERR;
-                    open STDERR,      '>',  File::Spec->devnull;
-                    my $ok = open my $fh, '-|', @cmd;
-                    open STDERR, '>&', $old_err if $old_err;
-                    close $old_err if $old_err;
-                    return ( '', -1 ) unless $ok;
-                    local $/;
-                    my $out = <$fh> // '';
-                    close $fh;
-                    return ( $out, $? >> 8 );
-                }
-                my ( $cout, $crc ) = cap( $cmake, '--find-package', "-DNAME=$name", "-DCOMPILER_ID=$cid", "-DLANGUAGE=$lang", '-DMODE=COMPILE' );
-                my ( $lout, $lrc ) = cap( $cmake, '--find-package', "-DNAME=$name", "-DCOMPILER_ID=$cid", "-DLANGUAGE=$lang", '-DMODE=LINK' );
+                my ( $cout, $crc )
+                    = Xeno::Util::capture_cmd( $cmake, '--find-package', "-DNAME=$name", "-DCOMPILER_ID=$cid", "-DLANGUAGE=$lang", '-DMODE=COMPILE' );
+                my ( $lout, $lrc )
+                    = Xeno::Util::capture_cmd( $cmake, '--find-package', "-DNAME=$name", "-DCOMPILER_ID=$cid", "-DLANGUAGE=$lang", '-DMODE=LINK' );
                 if ( $crc == 0 && $lrc == 0 ) {
                     my ( @inc, @def, @cflags, @ldirs, @libs, @ldflags );
                     for my $tok ( split_shell_words("$cout $lout") ) {

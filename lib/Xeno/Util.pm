@@ -10,7 +10,7 @@ package Xeno::Util v0.0.1 {
     use File::Find     qw[find];
     use JSON::PP       ();
     our %EXPORT_TAGS = (
-        environment => [qw[is_windows_os detect_jobs find_in_env_path quote_flag]],
+        environment => [qw[is_windows_os detect_jobs find_in_env_path quote_flag default_cache_dir capture_cmd is_subhost]],
         file        =>
             [qw[find_bin copy copy_tree ensure_dir ensure_parent_dir find merge_move_tree remove_tree read_bytes write_bytes read_text write_text]],
         json     => [qw[json_codec encode_json decode_json read_json write_json]],
@@ -234,6 +234,47 @@ package Xeno::Util v0.0.1 {
     sub write_json ( $path, $data, %opts ) {
         my $pretty = exists $opts{pretty} ? $opts{pretty} : true;
         return write_bytes( $path, encode_json( $data, %opts, utf8 => true, pretty => $pretty ) );
+    }
+
+    sub default_cache_dir () {
+        return File::Spec->canonpath( $ENV{XENO_CACHE} ) if defined $ENV{XENO_CACHE} && $ENV{XENO_CACHE} ne '';
+        if ( is_windows_os($^O) ) {
+            my $base = $ENV{LOCALAPPDATA} // $ENV{USERPROFILE};
+            return
+                defined($base) &&
+                $base ne '' ? File::Spec->catdir( $base, 'xeno', 'cache' ) : File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'cache' );
+        }
+        my $xdg = $ENV{XDG_CACHE_HOME};
+        return File::Spec->catdir( $xdg, 'xeno' ) if defined $xdg && $xdg ne '';
+        return
+            defined( $ENV{HOME} ) &&
+            $ENV{HOME} ne '' ? File::Spec->catdir( $ENV{HOME}, '.cache', 'xeno' ) : File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'cache' );
+    }
+
+    sub capture_cmd (@cmd) {
+        open my $old_err, '>&', \*STDERR;
+        open STDERR,      '>',  File::Spec->devnull;
+        my $ok = open my $fh, '-|', @cmd;
+        open STDERR, '>&', $old_err if $old_err;
+        close $old_err if $old_err;
+        return ( '', -1 ) unless $ok;
+        local $/;
+        my $out = <$fh> // '';
+        close $fh;
+        return ( $out, $? >> 8 );
+    }
+
+    sub is_subhost ( $host_abi, @hosts ) {
+        my $hos = ( ref($host_abi) && $host_abi->can('os') ) ? $host_abi->os : lc( $host_abi // $^O );
+        for my $raw (@hosts) {
+            my $h = lc($raw);
+            return true if $h eq 'msys'   && $^O eq 'MSWin32' && ( ( $ENV{MSYSTEM} // '' ) ne '' );
+            return true if $h eq 'cygwin' && $^O eq 'cygwin';
+            return true if $h eq $hos;
+            return true if ( $h eq 'macosx' || $h eq 'macos' ) && ( $hos eq 'macosx' || $hos eq 'darwin' );
+            return true if ref($host_abi) && $host_abi->can('is_plat') && $host_abi->is_plat($h);
+        }
+        return false;
     }
 };
 1

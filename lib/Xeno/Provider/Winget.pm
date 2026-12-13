@@ -24,10 +24,20 @@ class Xeno::Provider::Winget v0.0.1 : isa(Xeno::Provider::System) {
 
     method _parse_info ( $out, $spec ) {
         $out =~ s/\r\n/\n/g;
-        my ($ver) = $out =~ /^\s*Version\s*:\s*(\S+)/m;
+        my ($ver) = $out =~ /^\s*Version:\s*(\S+)/m;
         return undef unless defined $ver;
-        my ($home) = $out =~ /^\s*Homepage\s*:\s*(\S+)/m;
-        return { version => $ver, kind => 'binary', env => ( $home ? { XENO_HOMEPAGE => $home } : {} ) };
+        my ($desc) = $out =~ /^\s*Description:\s*(.+)/m;
+        my ($home) = $out =~ /^\s*Homepage:\s*(\S+)/m;
+        my ($auth) = $out =~ /^\s*(?:Publisher|Author):\s*(.+)/m;
+        my ($lic)  = $out =~ /^\s*License:\s*(.+)/m;
+        return {
+            version     => $ver,
+            kind        => 'binary',
+            description => $desc,
+            homepage    => $home,
+            license     => $lic,
+            authors     => ( defined($auth) && $auth ne '' ? [$auth] : [] )
+        };
     }
     method _install_bin ($spec) { $self->find_bin('winget') }
 

@@ -4,6 +4,7 @@ use experimental qw[class builtin];
 class Xeno::Recipe::Context v0.0.1 {
     use Xeno::ABI;
     use Xeno::Spec;
+    use Xeno::Util;
     #
     field $abi              : param : reader;
     field $host_abi         : param : reader = undef;
@@ -62,16 +63,7 @@ class Xeno::Recipe::Context v0.0.1 {
     method is_termux ()  { $abi->is_termux }
 
     method is_subhost (@hosts) {
-        my $hos = $host_abi->os;
-        for my $raw (@hosts) {
-            my $h = lc($raw);
-            return true if $h eq 'msys'   && $^O eq 'MSWin32' && ( ( $ENV{MSYSTEM} // '' ) ne '' );
-            return true if $h eq 'cygwin' && $^O eq 'cygwin';
-            return true if $h eq $hos;
-            return true if ( $h eq 'macosx' || $h eq 'macos' ) && $hos eq 'darwin';
-            return true if $host_abi->is_plat($h);
-        }
-        return false;
+        return Xeno::Util::is_subhost( $host_abi, @hosts );
     }
 
     method is_debug () {

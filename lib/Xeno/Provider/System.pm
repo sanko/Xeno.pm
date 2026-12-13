@@ -38,7 +38,7 @@ class Xeno::Provider::System v0.0.1 : isa(Xeno::Provider) {
                 my $norm = $self->normalize_version($ver);
                 next unless defined $norm && $spec->matches_version($norm);
             }
-            my %fields = map { exists $meta->{$_} ? ( $_ => $meta->{$_} ) : () } qw[kind env];
+            my %fields = map { exists $meta->{$_} ? ( $_ => $meta->{$_} ) : () } qw[kind env description homepage license authors metadata];
             return $self->system_receipt( $spec->name, $ver, %fields );
         }
         return undef;

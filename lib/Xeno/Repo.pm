@@ -3,9 +3,9 @@ use experimental qw[class builtin];
 #
 class Xeno::Repo v0.0.1 {
     use File::Basename qw[basename];
-    use File::Path    qw[make_path remove_tree];
-    use File::Spec    ();
-    use HTTP::Tiny    ();
+    use File::Path qw[make_path remove_tree];
+    use File::Spec ();
+    use Xeno::Fetch;
     use Xeno::Recipe  ();
     use Xeno::Util    ();
     use Xeno::Version ();
@@ -19,6 +19,7 @@ class Xeno::Repo v0.0.1 {
     field $use_default_paths  : param = true;
     field $auto_sync          : param = false;
     field $offline            : param : reader = undef;
+    field $fetcher            : param : reader = undef;
     field $http_client        : param = undef;
     field $git_bin            : param = undef;
     field $allow_raw_fallback : param = false;
@@ -60,8 +61,9 @@ class Xeno::Repo v0.0.1 {
         return $rc == 0;
     }
     ADJUST {
-        $cache_dir = File::Spec->canonpath( $cache_dir // default_cache_dir() );
+        $cache_dir = File::Spec->canonpath( $cache_dir // Xeno::Util::default_cache_dir() );
         $offline //= ( $ENV{XENO_OFFLINE} ? true : false );
+        $fetcher //= Xeno::Fetch->new( offline => $offline, ( defined($http_client) ? ( http_client => $http_client ) : () ) );
         $git_bin = Xeno::Util::find_bin( 'git', $^O ) unless defined $git_bin;
         $git_bin = undef if defined($git_bin) && $git_bin eq '';
         #
@@ -210,14 +212,13 @@ class Xeno::Repo v0.0.1 {
     }
 
     method _fetch_raw_recipe ( $pkg, $shard ) {
-        return undef if $offline;
-        my $client = $http_client //= HTTP::Tiny->new( verify_SSL => 1, timeout => 15 );
+        return undef if $offline && !defined($http_client);
         for my $entry ( $repos->@* ) {
             next unless defined $entry->{raw_url} && $entry->{raw_url} ne '';
             ( my $base = $entry->{raw_url} ) =~ s{/+\z}{};
             for my $ext (qw[pl pm]) {
                 my $url = "$base/$shard/$pkg.$ext";
-                my $res = $client->get($url);
+                my $res = $fetcher->get( $url, soft_offline => true );
                 next unless $res->{success} && defined $res->{content};
                 my $dest_dir = File::Spec->catdir( $self->raw_cache_dir( $entry->{name} ), $shard );
                 Xeno::Util::ensure_dir($dest_dir);

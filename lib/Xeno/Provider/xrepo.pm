@@ -123,21 +123,25 @@ class Xeno::Provider::xrepo v0.0.1 : isa(Xeno::Provider) {
             $rc = 1;
         };
         return undef if $rc != 0 || !defined($out) || $out !~ /\S/;
-        my ($ver) = $out =~ /version\s*:\s*(\S+)/i;
-        my ($url) = $out =~ /homepage\s*:\s*(\S+)/i;
+        my ($ver)  = $out =~ /version\s*:\s*(\S+)/i;
+        my ($url)  = $out =~ /homepage\s*:\s*(\S+)/i;
+        my ($desc) = $out =~ /description\s*:\s*(.+)/i;
+        my ($lic)  = $out =~ /license\s*:\s*(\S+)/i;
         if ( defined $ver && $s->has_version && !$s->matches_version($ver) ) {
             return undef;
         }
         my $kind = $s->options->{kind} // 'library';
         return Xeno::Receipt->new(
-            name     => $s->name,
-            version  => $ver,
-            kind     => $kind,
-            source   => 'sandbox',
-            provider => 'xrepo',
-            abi_key  => $a->abi_key($kind),
-            env      => ( $url ? { XENO_HOMEPAGE => $url } : {} ),
-            options  => $s->options
+            name        => $s->name,
+            version     => $ver,
+            kind        => $kind,
+            source      => 'sandbox',
+            provider    => 'xrepo',
+            abi_key     => $a->abi_key($kind),
+            description => $desc,
+            homepage    => $url,
+            license     => $lic,
+            options     => $s->options
         );
     }
 

@@ -1,9 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
-#
 class Xeno::Provider::Nuget v0.0.1 : isa(Xeno::Provider) {
     use File::Spec ();
-    use HTTP::Tiny     ();
     use Xeno::ABI      ();
     use Xeno::Provider ();
     use Xeno::Receipt  ();
@@ -30,12 +28,7 @@ class Xeno::Provider::Nuget v0.0.1 : isa(Xeno::Provider) {
         my $pkg     = $spec->name;
         my $lc_pkg  = lc($pkg);
         my $idx_url = "https://api.nuget.org/v3-flatcontainer/$lc_pkg/index.json";
-        my $res     = $self->http_client->get( $idx_url, { headers => { Accept => 'application/json' } } );
-        return undef unless $res->{success} && defined $res->{content};
-        my $data;
-        try { $data = Xeno::Util::decode_json( $res->{content}, utf8 => true ) } catch ($e) {
-            return undef
-        };
+        my $data    = $self->get_json( $idx_url, soft_offline => true );
         return undef unless ref($data) eq 'HASH' && ref( $data->{versions} ) eq 'ARRAY';
         my @compat;
         for my $v ( $data->{versions}->@* ) {
@@ -57,7 +50,8 @@ class Xeno::Provider::Nuget v0.0.1 : isa(Xeno::Provider) {
             source   => 'sandbox',
             provider => $self->id,
             abi_key  => $abi->abi_key('library'),
-            env      => { XENO_NUPKG_URL => $nupkg_url }
+            homepage => "https://www.nuget.org/packages/$pkg/$best",
+            metadata => { nupkg_url => $nupkg_url }
         );
     }
 
@@ -66,7 +60,7 @@ class Xeno::Provider::Nuget v0.0.1 : isa(Xeno::Provider) {
         my $abi  = $opts{abi}                               // Xeno::ABI->host_abi;
         my $info = $self->info( $spec, %opts, abi => $abi ) // die "NuGet package '" . $spec->to_string . "' not found\n";
         my $ver  = $info->version;
-        my $url  = $info->env->{XENO_NUPKG_URL};
+        my $url  = $info->metadata->{nupkg_url} // $info->env->{XENO_NUPKG_URL};
         my $rid  = nuget_rid_for($abi);
         return $self->install_staged(
             name        => $spec->name,
@@ -75,6 +69,8 @@ class Xeno::Provider::Nuget v0.0.1 : isa(Xeno::Provider) {
             abi         => $abi,
             options     => $spec->options,
             recipe_hash => "nuget:$url",
+            homepage    => $info->homepage,
+            metadata    => { nupkg_url => $url },
             builder     => sub ($work) {
                 my $stage_dir = $work->{stage};
                 $self->fetch->fetch_and_extract( $url, $stage_dir, format => 'zip' );

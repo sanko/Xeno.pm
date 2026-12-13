@@ -82,13 +82,15 @@ class Xeno::Provider::Conda v0.0.1 : isa(Xeno::Provider) {
         my $best_rec = $rec_by_ver{$best} // {};
         my $abi      = $opts{abi}         // Xeno::ABI->host_abi;
         return Xeno::Receipt->new(
-            name     => $spec->name,
-            version  => $best,
-            kind     => 'library',
-            source   => 'sandbox',
-            provider => $self->id,
-            abi_key  => $abi->abi_key('library'),
-            env      => $best_rec->{home} ? { XENO_HOMEPAGE => $best_rec->{home} } : {}
+            name        => $spec->name,
+            version     => $best,
+            kind        => 'library',
+            source      => 'sandbox',
+            provider    => $self->id,
+            abi_key     => $abi->abi_key('library'),
+            description => $best_rec->{summary},
+            homepage    => $best_rec->{home},
+            license     => $best_rec->{license}
         );
     }
 
@@ -103,6 +105,9 @@ class Xeno::Provider::Conda v0.0.1 : isa(Xeno::Provider) {
             version     => ( $ver // 'latest' ),
             kind        => 'library',
             abi         => $abi,
+            description => $info->description,
+            homepage    => $info->homepage,
+            license     => $info->license,
             options     => $spec->options,
             recipe_hash => "conda:" . ( $ver // 'latest' ),
             builder     => sub ($work) {

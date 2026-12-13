@@ -1,9 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
-#
 class Xeno::Provider::Uv v0.0.1 : isa(Xeno::Provider) {
     use File::Spec ();
-    use HTTP::Tiny     ();
     use Xeno::ABI      ();
     use Xeno::Provider ();
     use Xeno::Receipt  ();
@@ -29,18 +27,14 @@ class Xeno::Provider::Uv v0.0.1 : isa(Xeno::Provider) {
     method info ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
         return undef                     unless $self->available;
-        my $pkg = $spec->name;
-        my $url = "https://pypi.org/pypi/$pkg/json";
-        my $res = $self->http_client->get( $url, { headers => { Accept => 'application/json' } } );
-        return undef unless $res->{success} && defined $res->{content};
-        my $data;
-        try { $data = Xeno::Util::decode_json( $res->{content}, utf8 => true ) } catch ($e) {
-            return undef
-        };
+        my $pkg  = $spec->name;
+        my $url  = "https://pypi.org/pypi/$pkg/json";
+        my $data = $self->get_json( $url, soft_offline => true );
         return undef unless ref($data) eq 'HASH';
         my @vers = keys( ( $data->{releases} // {} )->%* );
         push @vers, $data->{info}{version} if !@vers && defined $data->{info}{version};
         my @compat;
+
         for my $v (@vers) {
             my $matches = false;
             try { $matches = !$spec->has_version || $spec->matches_version($v) } catch ($e) {
@@ -49,15 +43,20 @@ class Xeno::Provider::Uv v0.0.1 : isa(Xeno::Provider) {
         }
         return undef unless @compat;
         my ($best) = sort { Xeno::Version::compare( $b, $a ) } @compat;
-        my $abi = $opts{abi} // Xeno::ABI->host_abi;
+        my $abi    = $opts{abi}        // Xeno::ABI->host_abi;
+        my $info_h = $data->{info}     // {};
+        my $author = $info_h->{author} // $info_h->{author_email};
         return Xeno::Receipt->new(
-            name     => $pkg,
-            version  => $best,
-            kind     => 'binary',
-            source   => 'sandbox',
-            provider => $self->id,
-            abi_key  => $abi->abi_key('binary'),
-            env      => ( $data->{info}{home_page} ? { XENO_HOMEPAGE => $data->{info}{home_page} } : {} )
+            name        => $pkg,
+            version     => $best,
+            kind        => 'binary',
+            source      => 'sandbox',
+            provider    => $self->id,
+            abi_key     => $abi->abi_key('binary'),
+            description => $info_h->{summary},
+            homepage    => $info_h->{home_page} // $info_h->{project_url},
+            license     => $info_h->{license},
+            authors     => [ defined($author) && $author ne '' ? ($author) : () ]
         );
     }
 
@@ -74,6 +73,10 @@ class Xeno::Provider::Uv v0.0.1 : isa(Xeno::Provider) {
             abi         => $abi,
             options     => $spec->options,
             recipe_hash => "pypi:$ver",
+            description => $info->description,
+            homepage    => $info->homepage,
+            license     => $info->license,
+            authors     => [ $info->authors ],
             builder     => sub ($work) {
                 my $stage_dir = $work->{stage};
                 my $is_win    = $abi->is_windows;

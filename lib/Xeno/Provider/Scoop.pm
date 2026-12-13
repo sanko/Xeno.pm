@@ -62,13 +62,15 @@ class Xeno::Provider::Scoop v0.0.1 : isa(Xeno::Provider) {
         my $root = $self->scoop_root;
         my $dir  = defined($root) ? File::Spec->catdir( $root, 'apps', $spec->name, 'current' ) : undef;
         return Xeno::Receipt->new(
-            name     => $spec->name,
-            version  => $ver,
-            kind     => 'binary',
-            source   => 'sandbox',
-            provider => $self->id,
-            prefix   => ( defined($dir) && -d $dir ? $dir                       : undef ),
-            env      => ( $home                    ? { XENO_HOMEPAGE => $home } : {} )
+            name        => $spec->name,
+            version     => $ver,
+            kind        => 'binary',
+            source      => 'sandbox',
+            provider    => $self->id,
+            prefix      => ( defined($dir) && -d $dir ? $dir : undef ),
+            description => $desc,
+            homepage    => $home,
+            license     => $license
         );
     }
 
@@ -99,13 +101,15 @@ class Xeno::Provider::Scoop v0.0.1 : isa(Xeno::Provider) {
         push @bin_dirs, $app_dir if defined $app_dir && -d $app_dir;
         push @bin_dirs, $shims   if defined $shims   && -d $shims;
         return Xeno::Receipt->new(
-            name     => $spec->name,
-            version  => $info->version,
-            kind     => 'binary',
-            source   => 'sandbox',
-            provider => $self->id,
-            prefix   => $app_dir,
-            bin_dirs => \@bin_dirs
+            name        => $spec->name,
+            version     => $ver,
+            kind        => 'binary',
+            source      => 'sandbox',
+            provider    => $self->id,
+            prefix      => ( defined($dir) && -d $dir ? $dir : undef ),
+            description => $desc,
+            homepage    => $home,
+            license     => $license
         );
     }
 };

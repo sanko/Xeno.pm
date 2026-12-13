@@ -19,6 +19,7 @@ class Xeno::Recipe v0.0.1 {
     field $description        : param : reader = '';
     field $homepage           : param : reader = undef;
     field $license            : param : reader = undef;
+    field $authors            : param = [];
     field $kind               : param : reader = 'library';
     field $github             : param : reader = undef;
     field $git_url            : param : reader = undef;
@@ -186,35 +187,15 @@ class Xeno::Recipe v0.0.1 {
     }
 
     sub default_repo_dir ($class) {
-        if ( defined $ENV{XENO_CACHE} && $ENV{XENO_CACHE} ne '' ) {
-            return File::Spec->catdir( $ENV{XENO_CACHE}, 'repos', 'default' );
-        }
-        if ( Xeno::Util::is_windows_os($^O) ) {
-            my $base = $ENV{LOCALAPPDATA} // $ENV{USERPROFILE};
-            return
-                defined($base) &&
-                $base ne '' ? File::Spec->catdir( $base, 'xeno', 'cache', 'repos', 'default' ) :
-                File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'repos', 'default' );
-        }
-        my $xdg = $ENV{XENO_CACHE_HOME};
-        return
-            defined($xdg) &&
-            $xdg ne '' ? File::Spec->catdir( $xdg, 'xeno', 'repos', 'default' ) :
-            ( defined( $ENV{HOME} ) &&
-                $ENV{HOME} ne '' ? File::Spec->catdir( $ENV{HOME}, '.cache', 'xeno', 'repos', 'default' ) :
-                File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'repos', 'default' ) );
+        return File::Spec->catdir( Xeno::Util::default_cache_dir(), 'repos', 'default' );
     }
 
     sub sync_repo ( $class, %opts ) {
-        my $url      = $opts{url}      // $ENV{XENO_REPO_URL} // 'https://github.com/sanko/xeno-recipes.git';
+        require Xeno::Repo;
         my $repo_dir = $opts{repo_dir} // $class->default_repo_dir;
-        my $fetcher  = $opts{fetcher}  // Xeno::Fetch->new;
-        if ( -d File::Spec->catdir( $repo_dir, '.git' ) ) {
-            $fetcher->run_git( $repo_dir, 'pull', '--ff-only', '--quiet' );
-        }
-        else {
-            $fetcher->checkout_git( $url, $repo_dir, depth => 1 );
-        }
+        my $url      = $opts{url} // $ENV{XENO_REPO_URL} // 'https://github.com/xenofiles/recipes.git';
+        my $repo     = Xeno::Repo->new( repos => [ { name => 'default', url => $url } ] );
+        $repo->sync_repo( { name => 'default', url => $url }, %opts, update => true );
         return $repo_dir;
     }
 
@@ -281,13 +262,18 @@ class Xeno::Recipe v0.0.1 {
         {
             no strict 'refs';
             no warnings 'redefine';
-            *{"${pkg}::name"}           = sub ( $v = undef ) { $CURRENT_DEF->{name}        = $v if defined $v; $CURRENT_DEF->{name} };
-            *{"${pkg}::description"}    = sub ( $v = undef ) { $CURRENT_DEF->{description} = $v if defined $v; $CURRENT_DEF->{description} };
-            *{"${pkg}::homepage"}       = sub ( $v = undef ) { $CURRENT_DEF->{homepage}    = $v if defined $v; $CURRENT_DEF->{homepage} };
-            *{"${pkg}::license"}        = sub ( $v = undef ) { $CURRENT_DEF->{license}     = $v if defined $v; $CURRENT_DEF->{license} };
-            *{"${pkg}::kind"}           = sub ( $v = undef ) { $CURRENT_DEF->{kind}        = $v if defined $v; $CURRENT_DEF->{kind} };
-            *{"${pkg}::github"}         = sub ( $v = undef ) { $CURRENT_DEF->{github}      = $v if defined $v; $CURRENT_DEF->{github} };
-            *{"${pkg}::git_url"}        = sub ( $v = undef ) { $CURRENT_DEF->{git_url}     = $v if defined $v; $CURRENT_DEF->{git_url} };
+            *{"${pkg}::name"}        = sub ( $v = undef ) { $CURRENT_DEF->{name}        = $v if defined $v; $CURRENT_DEF->{name} };
+            *{"${pkg}::description"} = sub ( $v = undef ) { $CURRENT_DEF->{description} = $v if defined $v; $CURRENT_DEF->{description} };
+            *{"${pkg}::homepage"}    = sub ( $v = undef ) { $CURRENT_DEF->{homepage}    = $v if defined $v; $CURRENT_DEF->{homepage} };
+            *{"${pkg}::license"}     = sub ( $v = undef ) { $CURRENT_DEF->{license}     = $v if defined $v; $CURRENT_DEF->{license} };
+            *{"${pkg}::authors"}     = sub (@vals) {
+                push @{ $CURRENT_DEF->{authors} }, map { ref($_) eq 'ARRAY' ? @$_ : $_ } @vals if @vals;
+                return @{ $CURRENT_DEF->{authors} };
+            };
+            *{"${pkg}::author"}         = *{"${pkg}::authors"};
+            *{"${pkg}::kind"}           = sub ( $v = undef ) { $CURRENT_DEF->{kind}    = $v if defined $v; $CURRENT_DEF->{kind} };
+            *{"${pkg}::github"}         = sub ( $v = undef ) { $CURRENT_DEF->{github}  = $v if defined $v; $CURRENT_DEF->{github} };
+            *{"${pkg}::git_url"}        = sub ( $v = undef ) { $CURRENT_DEF->{git_url} = $v if defined $v; $CURRENT_DEF->{git_url} };
             *{"${pkg}::github_release"} = sub ( $fn, %o ) { return { github_release => $fn, %o } };
             *{"${pkg}::github_archive"} = sub (%o) { return { github_archive => ( $o{tag} // '$(version)' ), strip_components => 1, %o } };
             *{"${pkg}::driver"}         = sub ( $d = undef, @args ) {
@@ -470,6 +456,7 @@ class Xeno::Recipe v0.0.1 {
             description        => $def->{description},
             homepage           => $def->{homepage},
             license            => $def->{license},
+            authors            => $def->{authors},
             kind               => $def->{kind},
             github             => $def->{github},
             git_url            => $def->{git_url},
@@ -498,6 +485,7 @@ class Xeno::Recipe v0.0.1 {
             test_hook          => $def->{test_hook}
         );
     }
+    method authors()              { $authors->@* }
     method options_spec ()        { +{ $options_spec->%* } }
     method available_versions ()  { $version_order->@* }
     method declared_versions ()   { $version_order->@* }
@@ -787,6 +775,7 @@ class Xeno::Recipe v0.0.1 {
             recipe             => $self,
             context            => $ctx,
             version            => $ver,
+            authors            => [ $authors->@* ],
             recipe_hash        => $eff_hash,
             driver             => $eff_driver,
             driver_args        => $eff_drv_args,

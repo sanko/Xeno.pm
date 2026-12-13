@@ -517,16 +517,21 @@ class Xeno::CLI v0.0.1 {
             my $r    = $info->{receipt};
             my $name = $info->{name} // ( $r ? $r->{name} : "$spec" );
             $self->_out("require($name):");
-            $self->_out("  -> description: $info->{description}") if defined $info->{description} && $info->{description} ne '';
-            $self->_out( "  -> version:     " . ( $info->{version} // ( $r ? $r->{version} : '-' ) ) );
-            $self->_out("  -> license:     $info->{license}")  if defined $info->{license};
-            $self->_out("  -> homepage:    $info->{homepage}") if defined $info->{homepage};
+            my $desc = $info->{description} // ( $r ? $r->{description} : undef );
+            $self->_out("  -> description: $desc") if defined $desc && $desc ne '';
+            my @auths = ( $info->{authors} && $info->{authors}->@* ) ? $info->{authors}->@* : ( $r && $r->{authors} ? $r->{authors}->@* : () );
+            $self->_out( "  -> authors:     " . join( ', ', @auths ) ) if @auths;
+            my $lic = $info->{license} // ( $r ? $r->{license} : undef );
+            $self->_out("  -> license:     $lic") if defined $lic && $lic ne '';
+            my $hp = $info->{homepage} // ( $r ? $r->{homepage} : undef );
+            $self->_out("  -> homepage:    $hp") if defined $hp && $hp ne '';
+            $self->_out( "  -> version:     " . ( $info->{version}  // ( $r ? $r->{version} : '-' ) ) );
             $self->_out( "  -> provider:    " . ( $info->{provider} // '-' ) );
             $self->_out( "  -> installed:   " . ( $info->{installed} ? 'yes' : 'no' ) );
-            $self->_out("  -> driver:      $info->{driver}")     if defined $info->{driver};
-            $self->_out("  -> installdir:  $info->{installdir}") if defined $info->{installdir};
-            $self->_out("  -> digest:      $r->{digest}")        if $r && defined $r->{digest};
-            $self->_out("  -> recipe:      $info->{file}")       if defined $info->{file};
+            $self->_out( "  -> driver:      " . $info->{driver} )     if defined $info->{driver};
+            $self->_out( "  -> installdir:  " . $info->{installdir} ) if defined $info->{installdir};
+            $self->_out( "  -> digest:      " . $r->{digest} )        if $r && defined $r->{digest};
+            $self->_out( "  -> recipe:      " . $info->{file} )       if defined $info->{file};
             my $src_info = ref( $info->{source_info} ) eq 'HASH' ? $info->{source_info} : undef;
 
             if ( $src_info && defined $src_info->{url} ) {

@@ -11,32 +11,15 @@ class Xeno::Fetch v0.0.1 {
     use Xeno::Util            qw[find_bin];
     #
     field $download_dir : param : reader = undef;
+    field $user_agent   : param : reader = sprintf( 'Xeno/%s (Perl v%vd; %s) ', ( $Xeno::VERSION // '0.0.1' ), $^V, $^O );
+    field $offline      : param : reader = undef;
     field $http_client  : param = undef;
-    field $offline      : param = undef;
     field $os           : param = $^O;
     field $git_bin      : param : reader = undef;
     field $_git_is_win_on_cygwin = false;
     #
     my $TMP_SEQ = 0;
-    my sub default_download_dir () {
-        if ( defined $ENV{XENO_CACHE} && $ENV{XENO_CACHE} ne '' ) {
-            return File::Spec->catdir( $ENV{XENO_CACHE}, 'downloads' );
-        }
-        if ( Xeno::Util::is_windows_os($^O) ) {
-            my $base = $ENV{LOCALAPPDATA} // $ENV{USERPROFILE};
-            return
-                defined($base) &&
-                $base ne '' ? File::Spec->catdir( $base, 'xeno', 'cache', 'downloads' ) :
-                File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'downloads' );
-        }
-        my $xdg = $ENV{XENO_CACHE_HOME};
-        return
-            defined($xdg) &&
-            $xdg ne '' ? File::Spec->catdir( $xdg, 'xeno', 'downloads' ) :
-            ( defined( $ENV{HOME} ) &&
-                $ENV{HOME} ne '' ? File::Spec->catdir( $ENV{HOME}, '.cache', 'xeno', 'downloads' ) :
-                File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'downloads' ) );
-    }
+    my sub default_download_dir () { File::Spec->catdir( Xeno::Util::default_cache_dir(), 'downloads' ) }
     my sub decode_file_uri ( $uri, $target_os = $^O ) {
         my $p = $uri;
         $p =~ s{\Afile://(?:localhost)?}{}i;
@@ -139,7 +122,7 @@ class Xeno::Fetch v0.0.1 {
             }
             else {
                 die "Cannot download '$url' in offline mode\n" if $offline && !defined($http_client);
-                my $client = $http_client // HTTP::Tiny->new( verify_SSL => 1, timeout => 30 );
+                my $client = $self->client( timeout => 30 );
                 my $res    = $client->mirror( $url, $tmp );
                 if ( !$res->{success} ) {
 
@@ -195,16 +178,7 @@ class Xeno::Fetch v0.0.1 {
     method capture_git ( $dir, @args ) {
         my $bin = $git_bin // return ( '', -1 );
         my @cmd = ( defined $dir ? ( $bin, '-C', $self->_git_path($dir), @args ) : ( $bin, @args ) );
-        open my $old_err, '>&', \*STDERR;
-        open STDERR,      '>',  File::Spec->devnull;
-        my $ok = open my $fh, '-|', @cmd;
-        open STDERR, '>&', $old_err if $old_err;
-        close $old_err if $old_err;
-        return ( '', -1 ) unless $ok;
-        local $/;
-        my $out = <$fh> // '';
-        close $fh;
-        return ( trim($out), $? >> 8 );
+        return Xeno::Util::capture_cmd(@cmd);
     }
 
     method git_head_commit ($dir) {
@@ -382,6 +356,67 @@ class Xeno::Fetch v0.0.1 {
         my $archive = $self->fetch( $url, sha256 => $opts{sha256}, filename => $opts{filename} );
         return $self->extract( $archive, $dest_dir, strip_components => $opts{strip_components} // 0, format => $opts{format} );
     }
+
+    method _get_via_os_tool ($url) {
+        if ( my $curl = find_bin( 'curl', $os ) ) {
+            my ( $out, $rc ) = Xeno::Util::capture_cmd( $curl, '-fsSL', '-A', $user_agent, $url );
+            return ( true, $out ) if $rc == 0;
+        }
+        if ( my $wget = find_bin( 'wget', $os ) ) {
+            my ( $out, $rc ) = Xeno::Util::capture_cmd( $wget, '-q', '-O-', '-U', $user_agent, $url );
+            return ( true, $out ) if $rc == 0;
+        }
+        if ( my $fetch = find_bin( 'fetch', $os ) ) {
+            my ( $out, $rc ) = Xeno::Util::capture_cmd( $fetch, '-q', '-o', '-', $url );
+            return ( true, $out ) if $rc == 0;
+        }
+        if ( Xeno::Util::is_windows_os($os) ) {
+            if ( my $ps = find_bin( 'powershell', $os ) ) {
+                ( my $u_esc = $url ) =~ s/'/''/g;
+                my ( $out, $rc )
+                    = Xeno::Util::capture_cmd( $ps, '-NoProfile', '-Command', "(Invoke-WebRequest -UseBasicParsing -Uri '$u_esc').Content" );
+                return ( true, $out ) if $rc == 0;
+            }
+        }
+        return ( false, undef );
     }
-    #
-    1;
+
+    method client (%opts) {
+        return $http_client //= HTTP::Tiny->new( verify_SSL => 1, timeout => ( $opts{timeout} // 30 ), agent => $user_agent );
+    }
+
+    method get ( $url, %opts ) {
+        die "URL must be non-empty\n" unless defined $url && $url =~ /\S/;
+        if ( $offline && !defined($http_client) ) {
+            return { success => false, status => 599, reason => 'Offline mode', content => '' } if $opts{soft_offline};
+            die "Cannot fetch '$url' in offline mode\n";
+        }
+        my %headers = ( 'User-Agent' => $user_agent, %{ $opts{headers} // {} } );
+        my $res     = $self->client(%opts)->get( $url, { headers => \%headers } );
+        if ( !$res->{success} ) {
+            my $is_ssl_gap = ( $res->{status} // 0 ) == 599 && ( $res->{content} // '' ) =~ /IO::Socket::SSL|SSL/i;
+            if ( !defined($http_client) && $is_ssl_gap ) {
+                my ( $ok, $body ) = $self->_get_via_os_tool($url);
+                return { success => true, status => 200, reason => 'OK', content => $body } if $ok;
+            }
+        }
+        return $res;
+    }
+
+    method get_json ( $url, %opts ) {
+        my %headers = ( Accept => 'application/json', %{ $opts{headers} // {} } );
+        my $res     = $self->get( $url, %opts, headers => \%headers );
+        if ( !$res->{success} || !defined $res->{content} || $res->{content} !~ /\S/ ) {
+            die "HTTP request failed for '$url': HTTP " . ( $res->{status} // '?' ) . ' ' . ( $res->{reason} // '' ) . "\n" if $opts{die_on_error};
+            return undef;
+        }
+        my $data;
+        try { $data = Xeno::Util::decode_json( $res->{content}, utf8 => ( $opts{utf8} // true ) ) } catch ($e) {
+            die "Failed to decode JSON from '$url': $e\n" if $opts{die_on_error};
+            return undef;
+        };
+        return $data;
+    }
+};
+#
+1;

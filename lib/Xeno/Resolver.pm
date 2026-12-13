@@ -50,47 +50,14 @@ class Xeno::Resolver v0.0.1 {
     }
 
     method known_providers () {
-        return qw(
-            recipe dist xrepo vcpkg conda conan scoop github
-            cargo go uv npm nuget nix
-            cmake alien pkgconfig system
-            apt brew pacman dnf yum apk zypper winget pkg
-        );
+        return Xeno::Provider->known_ids;
     }
 
     method get_provider ($id) {
         my $key = lc($id);
         return $providers_map->{$key} if exists $providers_map->{$key};
-        my %prov_classes = (
-            alien      => 'Xeno::Provider::Alien',
-            xrepo      => 'Xeno::Provider::xrepo',
-            github     => 'Xeno::Provider::Github',
-            cargo      => 'Xeno::Provider::Cargo',
-            go         => 'Xeno::Provider::Go',
-            uv         => 'Xeno::Provider::Uv',
-            pip        => 'Xeno::Provider::Uv',
-            npm        => 'Xeno::Provider::Npm',
-            bun        => 'Xeno::Provider::Npm',
-            nuget      => 'Xeno::Provider::Nuget',
-            vcpkg      => 'Xeno::Provider::Vcpkg',
-            conan      => 'Xeno::Provider::Conan',
-            conda      => 'Xeno::Provider::Conda',
-            micromamba => 'Xeno::Provider::Conda',
-            mamba      => 'Xeno::Provider::Conda',
-            scoop      => 'Xeno::Provider::Scoop',
-            nix        => 'Xeno::Provider::Nix',
-            apt        => 'Xeno::Provider::Apt',
-            brew       => 'Xeno::Provider::Brew',
-            dnf        => 'Xeno::Provider::Dnf',
-            yum        => 'Xeno::Provider::Yum',
-            pacman     => 'Xeno::Provider::Pacman',
-            apk        => 'Xeno::Provider::Apk',
-            zypper     => 'Xeno::Provider::Zypper',
-            pkg        => 'Xeno::Provider::Pkg',
-            winget     => 'Xeno::Provider::Winget'
-        );
-        my $cls = $prov_classes{$key} // die "Unknown provider '$id'\n";
-        load_module($cls);
+        my $cls = Xeno::Provider->class_for($key) // die "Unknown provider '$id'\n";
+        builtin::load_module($cls);
         return $providers_map->{$key} = $cls->new( store => $store );
     }
 
@@ -244,21 +211,49 @@ class Xeno::Resolver v0.0.1 {
         my $prov = $spec->provider;
         my $kind = $opts{kind} // 'library';
 
-        #  Explicit read-only probe providers
+        # 1. Explicit read-only probe providers (plus MetaCPAN lookup for alien::)
         if ( defined $prov && $PROBE_PROVS{$prov} ) {
             my $probe   = $self->_make_probe($abi);
             my $receipt = $probe->probe( $spec, kind => $kind, allow_unverified_options => true );
-            die "Provider '${prov}::' could not locate compatible '$spec' for ABI '$abi'\n" unless defined $receipt;
             return {
-                name      => $name,
-                version   => $receipt->version,
-                kind      => $receipt->kind,
-                source    => 'system',
-                provider  => $receipt->provider,
-                installed => true,
-                receipt   => $receipt->to_hash,
-                abi       => $abi->to_hash
-            };
+                name        => $name,
+                version     => $receipt->version,
+                kind        => $receipt->kind,
+                source      => 'system',
+                provider    => $receipt->provider,
+                installed   => true,
+                receipt     => $receipt->to_hash,
+                abi         => $abi->to_hash,
+                description => $receipt->description,
+                homepage    => $receipt->homepage,
+                license     => $receipt->license,
+                authors     => [ $receipt->authors ]
+                }
+                if defined $receipt;
+            if ( $prov eq 'alien' ) {
+                my $ap = eval { $self->get_provider('alien') };
+                if ( defined $ap && ( my $ar = $ap->info( $spec, abi => $abi, %opts ) ) ) {
+                    my $stored  = $self->_find_store_match( $name, $abi, $spec->version, $spec->options );
+                    my $is_inst = ( defined $stored && ( $stored->provider // '' ) eq 'alien' ) ? true : false;
+                    $ar = $stored if $is_inst;
+                    return {
+                        name        => $ar->name,
+                        version     => $ar->version,
+                        description => $ar->description,
+                        homepage    => $ar->homepage,
+                        license     => $ar->license,
+                        authors     => [ $ar->authors ],
+                        kind        => $ar->kind,
+                        source      => $ar->source,
+                        provider    => 'alien',
+                        installed   => $is_inst,
+                        receipt     => $ar->to_hash,
+                        abi         => $abi->to_hash,
+                        installdir  => $ar->prefix
+                    };
+                }
+            }
+            die "Provider '${prov}::' could not locate compatible '$spec' for ABI '$abi'\n";
         }
 
         # Explicit external sandbox providers or system package managers
@@ -277,15 +272,19 @@ class Xeno::Resolver v0.0.1 {
                 $receipt      = $stored;
             }
             return {
-                name       => $receipt->name,
-                version    => $receipt->version,
-                kind       => $receipt->kind,
-                source     => $receipt->source,
-                provider   => $prov,
-                installed  => $is_installed,
-                receipt    => $receipt->to_hash,
-                abi        => $abi->to_hash,
-                installdir => $receipt->prefix
+                name        => $receipt->name,
+                version     => $receipt->version,
+                kind        => $receipt->kind,
+                source      => $receipt->source,
+                provider    => $prov,
+                installed   => $is_installed,
+                receipt     => $receipt->to_hash,
+                abi         => $abi->to_hash,
+                installdir  => $receipt->prefix,
+                description => $receipt->description,
+                homepage    => $receipt->homepage,
+                license     => $receipt->license,
+                authors     => [ $receipt->authors ]
             };
         }
 
@@ -334,6 +333,7 @@ class Xeno::Resolver v0.0.1 {
                 description        => $recipe->description,
                 homepage           => $recipe->homepage,
                 license            => $recipe->license,
+                authors            => [ $recipe->authors ],
                 kind               => $recipe->kind,
                 provider           => ( $prov // 'recipe' ),
                 installed          => $is_installed ? true                                               : false,

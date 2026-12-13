@@ -87,6 +87,9 @@ class Xeno::Provider::Conan v0.0.1 : isa(Xeno::Provider) {
         return $self->install_staged(
             name        => $spec->name,
             version     => $ver,
+            description => $info->description,
+            homepage    => $info->homepage,
+            license     => $info->license,
             kind        => 'library',
             abi         => $abi,
             options     => $spec->options,

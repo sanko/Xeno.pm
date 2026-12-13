@@ -9,11 +9,13 @@ class Xeno::Provider v0.0.1 {
     field $bin_path    : param : reader = undef;
     field $store       : param : reader = undef;
     field $fetch       : param : reader = undef;
-    field $http_client : param : reader = undef;
+    field $http_client : param = undef;
     ADJUST {
-        $store       //= do { require Xeno::Store; Xeno::Store->new };
-        $fetch       //= do { require Xeno::Fetch; Xeno::Fetch->new };
-        $http_client //= do { require HTTP::Tiny;  HTTP::Tiny->new( verify_SSL => 1, timeout => 20 ) };
+        $store //= do { require Xeno::Store; Xeno::Store->new };
+        $fetch //= do {
+            require Xeno::Fetch;
+            Xeno::Fetch->new( defined($http_client) ? ( http_client => $http_client ) : () );
+        };
     }
     #
     my sub norm_os_name ($raw) {
@@ -21,6 +23,254 @@ class Xeno::Provider v0.0.1 {
         return 'windows' if $o eq 'mswin32' || $o eq 'win32';
         return 'macosx'  if $o eq 'darwin';
         return $o;
+    }
+
+    # Single source of truth for every provider's metadata, capabilities, and class
+    my @REGISTRY = (
+        { id => 'recipe', name => 'recipe', kind => 'sandbox', mode => 'native', system_mutating => false, supports_cross => true, os => ['all'] },
+        { id => 'dist',   name => 'dist',   kind => 'sandbox', mode => 'native', system_mutating => false, supports_cross => true, os => ['all'] },
+        {   id              => 'github',
+            name            => 'github',
+            class           => 'Xeno::Provider::Github',
+            kind            => 'sandbox',
+            mode            => 'native',
+            system_mutating => false,
+            supports_cross  => true,
+            os              => ['all']
+        },
+        {   id              => 'xrepo',
+            name            => 'xrepo',
+            class           => 'Xeno::Provider::xrepo',
+            kind            => 'sandbox',
+            mode            => 'cli',
+            system_mutating => false,
+            supports_cross  => true,
+            os              => ['all'],
+            aliases         => ['xmake']
+        },
+        {   id              => 'vcpkg',
+            name            => 'vcpkg',
+            class           => 'Xeno::Provider::Vcpkg',
+            kind            => 'sandbox',
+            mode            => 'cli',
+            system_mutating => false,
+            supports_cross  => true,
+            os              => ['all']
+        },
+        {   id              => 'conan',
+            name            => 'conan',
+            class           => 'Xeno::Provider::Conan',
+            kind            => 'sandbox',
+            mode            => 'cli',
+            system_mutating => false,
+            supports_cross  => true,
+            os              => ['all']
+        },
+        {   id              => 'conda',
+            name            => 'conda',
+            class           => 'Xeno::Provider::Conda',
+            kind            => 'sandbox',
+            mode            => 'cli',
+            system_mutating => false,
+            supports_cross  => true,
+            os              => ['all'],
+            aliases         => [qw(micromamba mamba)]
+        },
+        {   id              => 'scoop',
+            name            => 'scoop',
+            class           => 'Xeno::Provider::Scoop',
+            kind            => 'sandbox',
+            mode            => 'cli',
+            system_mutating => false,
+            supports_cross  => false,
+            os              => ['windows']
+        },
+        {   id              => 'cargo',
+            name            => 'cargo',
+            class           => 'Xeno::Provider::Cargo',
+            kind            => 'sandbox',
+            mode            => 'cli',
+            system_mutating => false,
+            supports_cross  => true,
+            os              => ['all']
+        },
+        {   id              => 'go',
+            name            => 'go',
+            class           => 'Xeno::Provider::Go',
+            kind            => 'sandbox',
+            mode            => 'cli',
+            system_mutating => false,
+            supports_cross  => true,
+            os              => ['all']
+        },
+        {   id              => 'uv',
+            name            => 'uv',
+            class           => 'Xeno::Provider::Uv',
+            kind            => 'sandbox',
+            mode            => 'cli',
+            system_mutating => false,
+            supports_cross  => false,
+            os              => ['all'],
+            aliases         => ['pip']
+        },
+        {   id              => 'npm',
+            name            => 'npm',
+            class           => 'Xeno::Provider::Npm',
+            kind            => 'sandbox',
+            mode            => 'cli',
+            system_mutating => false,
+            supports_cross  => false,
+            os              => ['all'],
+            aliases         => ['bun']
+        },
+        {   id              => 'nuget',
+            name            => 'nuget',
+            class           => 'Xeno::Provider::Nuget',
+            kind            => 'sandbox',
+            mode            => 'native',
+            system_mutating => false,
+            supports_cross  => true,
+            os              => ['all']
+        },
+        {   id              => 'nix',
+            name            => 'nix',
+            class           => 'Xeno::Provider::Nix',
+            kind            => 'sandbox',
+            mode            => 'cli',
+            system_mutating => false,
+            supports_cross  => false,
+            os              => [qw(linux macosx)]
+        },
+        {   id              => 'pkgconfig',
+            name            => 'pkgconfig',
+            kind            => 'probe',
+            mode            => 'native',
+            system_mutating => false,
+            supports_cross  => true,
+            os              => ['all']
+        },
+        { id => 'cmake', name => 'cmake', kind => 'probe', mode => 'native', system_mutating => false, supports_cross => true, os => ['all'] },
+        {   id              => 'alien',
+            name            => 'alien',
+            class           => 'Xeno::Provider::Alien',
+            kind            => 'probe',
+            mode            => 'native',
+            system_mutating => false,
+            supports_cross  => false,
+            os              => ['all']
+        },
+        { id => 'system', name => 'system', kind => 'probe', mode => 'native', system_mutating => false, supports_cross => true, os => ['all'] },
+        {   id              => 'apt',
+            name            => 'apt',
+            class           => 'Xeno::Provider::Apt',
+            kind            => 'system',
+            mode            => 'cli',
+            system_mutating => true,
+            supports_cross  => false,
+            os              => [qw(linux android)]
+        },
+        {   id              => 'pacman',
+            name            => 'pacman',
+            class           => 'Xeno::Provider::Pacman',
+            kind            => 'system',
+            mode            => 'cli',
+            system_mutating => true,
+            supports_cross  => false,
+            os              => [qw(linux windows)]
+        },
+        {   id              => 'brew',
+            name            => 'brew',
+            class           => 'Xeno::Provider::Brew',
+            kind            => 'system',
+            mode            => 'cli',
+            system_mutating => true,
+            supports_cross  => false,
+            os              => [qw(macosx linux)]
+        },
+        {   id              => 'dnf',
+            name            => 'dnf',
+            class           => 'Xeno::Provider::Dnf',
+            kind            => 'system',
+            mode            => 'cli',
+            system_mutating => true,
+            supports_cross  => false,
+            os              => ['linux']
+        },
+        {   id              => 'yum',
+            name            => 'yum',
+            class           => 'Xeno::Provider::Yum',
+            kind            => 'system',
+            mode            => 'cli',
+            system_mutating => true,
+            supports_cross  => false,
+            os              => ['linux']
+        },
+        {   id              => 'apk',
+            name            => 'apk',
+            class           => 'Xeno::Provider::Apk',
+            kind            => 'system',
+            mode            => 'cli',
+            system_mutating => true,
+            supports_cross  => false,
+            os              => ['linux']
+        },
+        {   id              => 'zypper',
+            name            => 'zypper',
+            class           => 'Xeno::Provider::Zypper',
+            kind            => 'system',
+            mode            => 'cli',
+            system_mutating => true,
+            supports_cross  => false,
+            os              => ['linux']
+        },
+        {   id              => 'winget',
+            name            => 'winget',
+            class           => 'Xeno::Provider::Winget',
+            kind            => 'system',
+            mode            => 'cli',
+            system_mutating => true,
+            supports_cross  => false,
+            os              => ['windows']
+        },
+        {   id              => 'pkg',
+            name            => 'pkg',
+            class           => 'Xeno::Provider::Pkg',
+            kind            => 'system',
+            mode            => 'cli',
+            system_mutating => true,
+            supports_cross  => false,
+            os              => [qw(freebsd dragonfly)]
+        }
+    );
+    my %BY_ID = do {
+        my %m;
+        for my $entry (@REGISTRY) {
+            $m{ $entry->{id} } = $entry;
+            for my $al ( ( $entry->{aliases} // [] )->@* ) {
+                $m{$al} = $entry;
+            }
+        }
+        %m;
+    };
+
+    sub registry ($class) {
+        return map { +{ $_->%* } } @REGISTRY;
+    }
+
+    sub known_ids ($class) {
+        return map { $_->{id} } @REGISTRY;
+    }
+
+    sub meta_for ( $class, $id ) {
+        return undef unless defined $id;
+        my $e = $BY_ID{ lc($id) } // return undef;
+        return +{ $e->%* };
+    }
+
+    sub class_for ( $class, $id ) {
+        return undef unless defined $id;
+        my $e = $BY_ID{ lc($id) } // return undef;
+        return $e->{class};
     }
     #
     method id ()                 { die "Provider subclass must implement id()\n" }
@@ -31,33 +281,28 @@ class Xeno::Provider v0.0.1 {
     method info    ( $spec, %opts )  {undef}
     method install ( $spec, %opts )  { die $self->id . " does not implement install()\n" }
     #
+    method http_client () { $fetch->client }
+    method get      ( $url, %opts ) { $fetch->get( $url, %opts ) }
+    method get_json ( $url, %opts ) { $fetch->get_json( $url, %opts ) }
+
     method find_bin ($bin) {
         return $bin_path if defined $bin_path && $bin_path ne '';
         return Xeno::Util::find_bin( $bin, $^O );
     }
-    #
+
     method capture (@cmd) {
         if ( ref($cmd_runner) eq 'CODE' ) {
             return $cmd_runner->( 'capture', \@cmd );
         }
-        open my $old_err, '>&', \*STDERR;
-        open STDERR,      '>',  File::Spec->devnull;
-        my $ok = open my $fh, '-|', @cmd;
-        open STDERR, '>&', $old_err if $old_err;
-        return ( '', -1 ) unless $ok;
-        local $/;
-        my $out = <$fh> // '';
-        close $fh;
-        return ( $out, $? >> 8 );
+        return Xeno::Util::capture_cmd(@cmd);
     }
-    #
+
     method run_cmd (@cmd) {
         if ( ref($cmd_runner) eq 'CODE' ) {
             return $cmd_runner->( 'run', \@cmd );
         }
         return system(@cmd) == 0;
     }
-    #
     method supported_oses () { () }
 
     method supports_os ( $target_os = undef ) {
@@ -67,18 +312,15 @@ class Xeno::Provider v0.0.1 {
         return ( grep { $_ eq $check } @allowed ) ? true : false;
     }
 
-    # --- Shared helpers for concrete providers -----------------------------
     method trim_text ($s) {
         return undef unless defined $s;
         $s =~ s/\A\s+|\s+\z//gr;
     }
 
-    # Run a system package manager through sudo when not already root.
     method sudo_prefix () {
         return $> == 0 ? () : ( $self->find_bin('sudo') // () );
     }
 
-    # First executable that exists on PATH from a preference list.
     method find_tool (@names) {
         for my $name (@names) {
             my $bin = $self->find_bin($name);
@@ -99,9 +341,6 @@ class Xeno::Provider v0.0.1 {
         return Xeno::Receipt->new(%args);
     }
 
-    # Stage a sandboxed install and promote it into the store.
-    # %args: name, version, kind, abi, provider, recipe_hash, options,
-    #        builder => sub ($work) { ... returns receipt field hashref ... }
     method install_staged (%args) {
         require Xeno::ABI;
         require Xeno::Receipt;
@@ -140,7 +379,10 @@ class Xeno::Provider v0.0.1 {
             prefix      => $stage,
             recipe_hash => $recipe_hash,
             options     => $options,
-            %$fields
+            ( defined $args{description} ? ( description => $args{description} ) : () ),
+            ( defined $args{homepage}    ? ( homepage    => $args{homepage} ) : () ), ( defined $args{license} ? ( license => $args{license} ) : () ),
+            ( ref( $args{authors} ) eq 'ARRAY' ? ( authors  => $args{authors} )  : () ),
+            ( ref( $args{metadata} ) eq 'HASH' ? ( metadata => $args{metadata} ) : () ), %$fields
         );
         return $self->store->promote( $stage, $receipt );
     }

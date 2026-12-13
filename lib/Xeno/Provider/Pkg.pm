@@ -27,17 +27,21 @@ class Xeno::Provider::Pkg v0.0.1 : isa(Xeno::Provider::System) {
     }
 
     method _parse_info ( $out, $spec ) {
+        my ( $ver, $home );
         if ( $out !~ /^\s*Version\s*:/m && $out =~ /\A([^|\r\n]+)(?:\|([^\r\n]*))?/ ) {
-            my ( $ver, $home ) = ( $1, $2 );
+            ( $ver, $home ) = ( $1, $2 );
             $ver = normalize_freebsd_ver($ver);
             return undef unless defined $ver && $ver ne '';
-            return { version => $ver, env => ( $home && $home =~ /\S/ ? { XENO_HOMEPAGE => $home } : {} ) };
         }
-        my ($ver) = $out =~ /^\s*Version\s*:\s*(\S+)/m;
-        return undef unless defined $ver;
-        my ($home) = $out =~ /^\s*WWW\s*:\s*(\S+)/m;
-        $ver = normalize_freebsd_ver($ver) // $ver;
-        return { version => $ver, env => ( $home ? { XENO_HOMEPAGE => $home } : {} ) };
+        else {
+            ($ver) = $out =~ /^\s*Version\s*:\s*(\S+)/m;
+            return undef unless defined $ver;
+            ($home) = $out =~ /^\s*WWW\s*:\s*(\S+)/m;
+            $ver = normalize_freebsd_ver($ver) // $ver;
+        }
+        my ($desc) = $out =~ /^\s*Comment\s*:\s*(.+)/m;
+        my ($lic)  = $out =~ /^\s*Licenses\s*:\s*(.+)/m;
+        return { version => $ver, description => $desc, homepage => $home, license => $lic, env => ( $home ? { XENO_HOMEPAGE => $home } : {} ) };
     }
     method _install_bin  ($spec) { $self->find_bin('pkg') }
     method _install_argv ($spec) { ( 'install', '-y', $spec->name ) }

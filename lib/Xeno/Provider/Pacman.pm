@@ -20,14 +20,18 @@ class Xeno::Provider::Pacman v0.0.1 : isa(Xeno::Provider::System) {
     }
 
     method _parse_info ( $out, $spec ) {
-        if ( my ($ver) = $out =~ /^\s*Version\s*:\s*(\S+)/m ) {
-            return { version => $ver };
+        my $ver;
+        if ( my ($v) = $out =~ /^\s*Version\s*:\s*(\S+)/m ) {
+            $ver = $v;
         }
-        my $pkg = $spec->name;
-        if ( my ($ver) = $out =~ /^\Q$pkg\E\s+(\S+)/m ) {
-            return { version => $ver };
+        elsif ( my ($v2) = $out =~ /^\Q@{[ $spec->name ]}\E\s+(\S+)/m ) {
+            $ver = $v2;
         }
-        return undef;
+        return undef unless defined $ver;
+        my ($desc) = $out =~ /^\s*Description\s*:\s*(.+)/m;
+        my ($home) = $out =~ /^\s*URL\s*:\s*(\S+)/m;
+        my ($lic)  = $out =~ /^\s*Licenses\s*:\s*(.+)/m;
+        return { version => $ver, description => $desc, homepage => $home, license => $lic };
     }
     method _install_bin  ($spec) { $self->find_bin('pacman') }
     method _install_argv ($spec) { ( '-S', '--noconfirm', $spec->name ) }

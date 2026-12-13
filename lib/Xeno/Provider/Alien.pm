@@ -3,7 +3,6 @@ use experimental qw[class builtin];
 class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
     use Config qw[%Config];
     use File::Spec     ();
-    use HTTP::Tiny     ();
     use Xeno::ABI      ();
     use Xeno::Provider ();
     use Xeno::Receipt  ();
@@ -13,12 +12,8 @@ class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
     my $METACPAN_SEARCH_URL
         = 'https://fastapi.metacpan.org/v1/release/_search' .
         '?q=status:latest+AND+distribution:Alien-*' .
-        '&_source=distribution,version,abstract&size=500';
+        '&_source=distribution,version,abstract,author,license,resources&size=500';
     field $include_inc : param = true;
-    field $offline     : param = undef;
-    ADJUST {
-        $offline //= ( $ENV{XENO_OFFLINE} ? true : false );
-    }
     method id ()                 {'alien'}
     method is_system_mutating () {false}
     method supports_cross ()     {false}
@@ -38,12 +33,8 @@ class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
         for ( my $i = 0; $i < $len; $i++ ) {
             my $ch = substr( $str, $i, 1 );
             if ( defined $quote ) {
-                if ( $ch eq $quote ) {
-                    $quote = undef;
-                }
-                else {
-                    $cur .= $ch;
-                }
+                if ( $ch eq $quote ) { $quote = undef }
+                else                 { $cur .= $ch }
                 $in_tok = true;
             }
             elsif ( $ch eq '"' || $ch eq "'" ) {
@@ -218,41 +209,22 @@ class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
                 push @hits, $h;
             }
         }
-        if ( !$offline && !$opts{local_only} ) {
-            my $res = $self->http_client->get(
-                $METACPAN_SEARCH_URL,
-                {   headers => {
-                        'Accept'     => 'application/json',
-                        'User-Agent' => sprintf( 'Xeno %s (Perl v%vd)', $Xeno::VERSION // our $VERSION // '0.0.1', $^V )
-                    }
-                }
-            );
-            if ( $res->{success} && defined $res->{content} ) {
-                my $data;
-                try { $data = Xeno::Util::decode_json( $res->{content}, utf8 => true ) } catch ($e) {
-                    $data = undef
-                };
-                if ( ref($data) eq 'HASH' && ref( $data->{hits} ) eq 'HASH' && ref( $data->{hits}{hits} ) eq 'ARRAY' ) {
-                    for my $entry ( $data->{hits}{hits}->@* ) {
-                        my $src  = $entry->{_source} // $entry->{fields} // next;
-                        my $dist = ref( $src->{distribution} ) eq 'ARRAY' ? $src->{distribution}[0] : $src->{distribution};
-                        my $ver  = ref( $src->{version} ) eq 'ARRAY'      ? $src->{version}[0]      : $src->{version};
-                        my $abs  = ref( $src->{abstract} ) eq 'ARRAY'     ? $src->{abstract}[0]     : $src->{abstract};
-                        next unless defined $dist && $dist =~ /\AAlien-(.+)\z/;
-                        my $short = $1;
-                        next if $short eq 'Base'        || $short eq 'Build';
-                        my $matched = ( $short =~ $re ) || ( !$is_glob && defined($abs) && $abs =~ $re );
-                        next unless $matched;
-                        next if $seen{ lc($short) }++;
-                        push @hits,
-                            {
-                            name        => $short,
-                            version     => defined($ver) ? "$ver" : undef,
-                            description => $abs,
-                            provider    => $self->id,
-                            repo        => 'metacpan'
-                            };
-                    }
+        if ( !$self->fetch->offline && !$opts{local_only} ) {
+            my $data = $self->get_json( $METACPAN_SEARCH_URL, soft_offline => true );
+            if ( ref($data) eq 'HASH' && ref( $data->{hits} ) eq 'HASH' && ref( $data->{hits}{hits} ) eq 'ARRAY' ) {
+                for my $entry ( $data->{hits}{hits}->@* ) {
+                    my $src  = $entry->{_source} // $entry->{fields} // next;
+                    my $dist = ref( $src->{distribution} ) eq 'ARRAY' ? $src->{distribution}[0] : $src->{distribution};
+                    my $ver  = ref( $src->{version} ) eq 'ARRAY'      ? $src->{version}[0]      : $src->{version};
+                    my $abs  = ref( $src->{abstract} ) eq 'ARRAY'     ? $src->{abstract}[0]     : $src->{abstract};
+                    next unless defined $dist && $dist =~ /\AAlien-(.+)\z/;
+                    my $short = $1;
+                    next if $short eq 'Base'        || $short eq 'Build';
+                    my $matched = ( $short =~ $re ) || ( !$is_glob && defined($abs) && $abs =~ $re );
+                    next unless $matched;
+                    next if $seen{ lc($short) }++;
+                    push @hits,
+                        { name => $short, version => defined($ver) ? "$ver" : undef, description => $abs, provider => $self->id, repo => 'metacpan' };
                 }
             }
         }
@@ -260,29 +232,68 @@ class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
     }
 
     method _query_metacpan_dist ($spec) {
-        return undef if $offline;
+        return undef if $self->fetch->offline;
         ( my $short = $spec->name )    =~ s/\AAlien(?:::|-)//i;
         ( my $dist  = "Alien-$short" ) =~ s/::/-/g;
-        my $url = "https://fastapi.metacpan.org/v1/release/_search?q=distribution:$dist&_source=distribution,version,abstract&size=50";
-        my $res = $self->http_client->get( $url, { headers => { Accept => 'application/json' } } );
-        return undef unless $res->{success} && defined $res->{content};
-        my $data;
-        try { $data = Xeno::Util::decode_json( $res->{content}, utf8 => true ) } catch ($e) {
-            return undef
+        my $fetch_versions = sub ($target_dist) {
+            my $url
+                = "https://fastapi.metacpan.org/v1/release/_search?q=distribution:$target_dist&_source=distribution,version,abstract,author,license,resources&size=50";
+            my $data = $self->get_json($url);
+            return () unless ref($data) eq 'HASH' && ref( $data->{hits} ) eq 'HASH' && ref( $data->{hits}{hits} ) eq 'ARRAY';
+            return $data->{hits}{hits}->@*;
         };
-        return undef unless ref($data) eq 'HASH' && ref( $data->{hits} ) eq 'HASH' && ref( $data->{hits}{hits} ) eq 'ARRAY';
+        my $actual_dist = $dist;
+        my @hits        = $fetch_versions->($dist);
+        if ( !@hits ) {
+            state $catalog_cache;
+            if ( !defined $catalog_cache ) {
+                my $data = $self->get_json($METACPAN_SEARCH_URL);
+                $catalog_cache = $data->{hits}{hits} if ref($data) eq 'HASH' && ref( $data->{hits} ) eq 'HASH';
+            }
+            if ( ref($catalog_cache) eq 'ARRAY' ) {
+                my $want_lc = lc($dist);
+                for my $entry (@$catalog_cache) {
+                    my $src = $entry->{_source} // next;
+                    my $d   = ref( $src->{distribution} ) eq 'ARRAY' ? $src->{distribution}[0] : $src->{distribution};
+                    next unless defined $d && lc($d) eq $want_lc;
+                    $actual_dist = $d;
+                    @hits        = $spec->has_version ? $fetch_versions->($actual_dist) : ($entry);
+                    last;
+                }
+            }
+        }
+        return undef unless @hits;
         my @vers;
-        for my $entry ( $data->{hits}{hits}->@* ) {
-            my $v  = $entry->{_source}{version} // next;
+        my %best_src;
+        for my $entry (@hits) {
+            my $s = $entry->{_source} // {};
+            my $v = $s->{version}     // next;
+            $v = $v->[0] if ref($v) eq 'ARRAY';
             my $ok = false;
             try { $ok = !$spec->has_version || $spec->matches_version("$v") } catch ($e) {
                 $ok = false
             };
-            push @vers, "$v" if $ok;
+            if ($ok) {
+                push @vers, "$v";
+                $best_src{"$v"} = $s;
+            }
         }
         return undef unless @vers;
         my ($best) = sort { Xeno::Version::compare( $b, $a ) } @vers;
-        return { dist => $dist, module => "Alien::$short", version => $best };
+        ( my $actual_mod = $actual_dist ) =~ s/-/::/g;
+        my $top_src = $best_src{$best} // {};
+        my $lic     = ref( $top_src->{license} ) eq 'ARRAY' ? $top_src->{license}[0] : $top_src->{license};
+        my $hp      = $top_src->{resources}{homepage} // "https://metacpan.org/dist/$actual_dist";
+        return {
+            dist        => $actual_dist,
+            module      => $actual_mod,
+            version     => $best,
+            description => $top_src->{abstract},
+            homepage    => $hp,
+            license     => $lic,
+            authors     =>
+                [ ref( $top_src->{author} ) eq 'ARRAY' ? $top_src->{author}->@* : ( defined( $top_src->{author} ) ? ( $top_src->{author} ) : () ) ]
+        };
     }
 
     method info ( $spec, %opts ) {
@@ -294,13 +305,17 @@ class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
         if ( !$opts{local_only} && ( my $mc = $self->_query_metacpan_dist($spec) ) ) {
             my $abi = $opts{abi} // Xeno::ABI->host_abi;
             return Xeno::Receipt->new(
-                name     => $spec->name,
-                version  => $mc->{version},
-                kind     => 'library',
-                source   => 'sandbox',
-                provider => $self->id,
-                abi_key  => $abi->abi_key('library'),
-                env      => { XENO_ALIEN_MODULE => $mc->{module}, XENO_ALIEN_DIST => $mc->{dist} }
+                name        => $spec->name,
+                version     => $mc->{version},
+                kind        => 'library',
+                source      => 'sandbox',
+                provider    => $self->id,
+                abi_key     => $abi->abi_key('library'),
+                description => $mc->{description},
+                homepage    => $mc->{homepage},
+                license     => $mc->{license},
+                authors     => $mc->{authors},
+                metadata    => { alien_module => $mc->{module}, alien_dist => $mc->{dist} }
             );
         }
         return undef;
@@ -309,20 +324,16 @@ class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
     method install ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
         my $abi = $opts{abi} // Xeno::ABI->host_abi;
-
-        # Reuse already-installed Alien::* module in @INC when compatible
         if ( my $mod = resolve_alien_module( $spec->name ) ) {
             my $r = $self->_receipt_from_module( $mod, $spec, %opts, abi => $abi );
             return $r if defined $r;
         }
-
-        # Stage via cpanm into an isolated local::lib inside Xeno's store
         my $cpanm = $self->cpanm_bin // die "Alien module for '" . $spec->to_string . "' is not installed and 'cpanm' is not available on PATH\n";
         ( my $short = $spec->name ) =~ s/\AAlien(?:::|-)//i;
-        my $mod     = "Alien::$short";
         my $info    = $self->info( $spec, %opts, abi => $abi );
-        my $ver     = defined($info) ? $info->version : undef;
-        my $pkg_arg = defined($ver)  ? "$mod\@$ver"   : $mod;
+        my $mod     = ( defined($info) && $info->metadata->{alien_module} ) ? $info->metadata->{alien_module} : "Alien::$short";
+        my $ver     = defined($info)                                        ? $info->version                  : undef;
+        my $pkg_arg = defined($ver)                                         ? "$mod\@$ver"                    : $mod;
         return $self->install_staged(
             name        => $spec->name,
             version     => ( $ver // '0.0.0' ),
@@ -330,7 +341,11 @@ class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
             abi         => $abi,
             options     => $spec->options,
             recipe_hash => "alien:$mod:" . ( $ver // 'latest' ),
-            builder     => sub ($work) {
+            ( defined($info) && defined( $info->description ) ? ( description => $info->description ) : () ),
+            ( defined($info) && defined( $info->homepage )    ? ( homepage    => $info->homepage )    : () ),
+            ( defined($info) && defined( $info->license )     ? ( license     => $info->license )     : () ),
+            ( defined($info) && ( $info->authors )            ? ( authors     => [ $info->authors ] ) : () ),
+            builder => sub ($work) {
                 my $stage = $work->{stage};
                 my $p5lib = File::Spec->catdir( $stage, 'lib', 'perl5' );
                 $self->run_cmd( $cpanm, '--notest', '-L', $stage, $pkg_arg ) or die "cpanm failed to install '$pkg_arg'\n";

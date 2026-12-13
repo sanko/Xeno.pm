@@ -81,16 +81,7 @@ class Xeno::Build::Context {
     method policy ($k)   { $policies->{$k} }
 
     method is_subhost (@hosts) {
-        my $hos = $host_abi->os;
-        for my $raw (@hosts) {
-            my $h = lc($raw);
-            return true if $h eq 'msys'   && $^O eq 'MSWin32' && ( ( $ENV{MSYSTEM} // '' ) ne '' );
-            return true if $h eq 'cygwin' && $^O eq 'cygwin';
-            return true if $h eq $hos;
-            return true if ( $h eq 'macosx' || $h eq 'macos' ) && $hos eq 'macosx';
-            return true if $host_abi->is_plat($h);
-        }
-        return false;
+        return Xeno::Util::is_subhost( $host_abi, @hosts );
     }
 
     method is_debug () {

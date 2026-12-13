@@ -696,8 +696,8 @@ command, output parser, and install arguments:
 
 =head2 Adding a New Core Build Tool / Driver
 
-1. Create `lib/Xeno/Tool/MyTool.pm` resolving executables with `$ctx->tool_bin('mytool')` so sandboxed `requires_tool`
-  versions override system `PATH`. 2. Dispatch `$d eq 'mytool'` inside `Xeno::Build::run_driver`, and optionally add a
+1. Create `lib/Xeno/Tool/MyTool.pm` resolving executables with `$ctx->tool_bin('mytool')` so sandboxed `requires_tool` 
+ versions override system `PATH`. 2. Dispatch `$d eq 'mytool'` inside `Xeno::Build::run_driver`, and optionally add a
 detection rule in    `Xeno::Build::detect_driver` (e.g., checking for `SConstruct` or `BUILD.bazel`). 3. Add a
 convenience wrapper on `Xeno::Build::Context` if desired (mirroring `cmake_install` / `meson_install`).
 

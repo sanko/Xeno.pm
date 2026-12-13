@@ -29,7 +29,7 @@ class Xeno::Provider::Brew v0.0.1 : isa(Xeno::Provider::System) {
         my $entry = ( $data->{formulae} // [] )->[0] // ( $data->{casks} // [] )->[0] // return undef;
         my $ver   = $entry->{versions}{stable} // $entry->{version};
         return undef unless defined $ver && $ver =~ /\S/;
-        return { version => $ver };
+        return { version => $ver, description => $entry->{desc}, homepage => $entry->{homepage}, license => $entry->{license} };
     }
 
     method search ( $query, %opts ) {

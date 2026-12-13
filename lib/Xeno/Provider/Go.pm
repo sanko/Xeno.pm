@@ -34,7 +34,8 @@ class Xeno::Provider::Go v0.0.1 : isa(Xeno::Provider) {
                 source   => 'sandbox',
                 provider => $self->id,
                 abi_key  => $abi->abi_key('binary'),
-                env      => { XENO_GO_TAG => $spec->version->git_ref }
+                homepage => "https://$mod",
+                metadata => { go_tag => $spec->version->git_ref }
             );
         }
         my ( $out, $rc ) = $self->capture( $bin, 'list', '-m', '-versions', $mod );
@@ -64,7 +65,8 @@ class Xeno::Provider::Go v0.0.1 : isa(Xeno::Provider) {
             source   => 'sandbox',
             provider => $self->id,
             abi_key  => $abi->abi_key('binary'),
-            env      => { XENO_GO_TAG => $best->{raw} }
+            homepage => "https://$mod",
+            metadata => { go_tag => $best->{raw} }
         );
     }
 
@@ -74,7 +76,7 @@ class Xeno::Provider::Go v0.0.1 : isa(Xeno::Provider) {
         my $abi  = $opts{abi}            // Xeno::ABI->host_abi;
         my $host = Xeno::ABI->host_abi;
         my $info = $self->info( $spec, %opts, abi => $abi ) // die "Go module '" . $spec->to_string . "' not found\n";
-        my $tag  = $info->env->{XENO_GO_TAG}                // ( 'v' . $info->version );
+        my $tag  = $info->metadata->{go_tag} // $info->env->{XENO_GO_TAG} // ( 'v' . $info->version );
         return $self->install_staged(
             name        => $spec->name,
             version     => $info->version,
@@ -82,6 +84,8 @@ class Xeno::Provider::Go v0.0.1 : isa(Xeno::Provider) {
             abi         => $abi,
             options     => $spec->options,
             recipe_hash => "go:$tag",
+            homepage    => $info->homepage,
+            metadata    => { go_tag => $tag },
             builder     => sub ($work) {
                 my $stage_dir = $work->{stage};
                 my $bin_dir   = File::Spec->catdir( $stage_dir, 'bin' );

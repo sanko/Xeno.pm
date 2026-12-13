@@ -91,9 +91,8 @@ Returns the process-wide default `Xeno` singleton used when calling class method
 
 ## `store( )` / `target_abi( )` / `host_abi( )` / `perl_abi( ... )` / `no_system( )` / `repo( )`
 
-Accessors and ABI helpers. `Xeno->perl_abi` delegates to ["perl\_abi( \[...\] )" in Xeno::ABI](https://metacpan.org/pod/Xeno%3A%3AABI#perl_abi); use
-["host\_abi( \[...\] )" in Xeno::ABI](https://metacpan.org/pod/Xeno%3A%3AABI#host_abi) when querying the host ABI without an instance. `repo()` lazily constructs a
-[Xeno::Repo](https://metacpan.org/pod/Xeno%3A%3ARepo) registry manager.
+Accessors and ABI helpers. `Xeno->perl_abi` delegates to ["perl\_abi( \[...\] )" in Xeno::ABI](https://metacpan.org/pod/Xeno%3A%3AABI#perl_abi); use ["host\_abi(
+\[...\] )" in Xeno::ABI](https://metacpan.org/pod/Xeno%3A%3AABI#host_abi) when querying the host ABI without an instance. `repo()` lazily constructs a [Xeno::Repo](https://metacpan.org/pod/Xeno%3A%3ARepo) registry manager.
 
 # METHODS AND DSL FUNCTIONS
 

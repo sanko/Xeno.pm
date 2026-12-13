@@ -10,6 +10,11 @@ class Xeno::Receipt v0.0.1 {
     field $schema_version : param : reader = 1;
     field $name              : param : reader;
     field $version           : param : reader = undef;
+    field $description       : param : reader = undef;
+    field $homepage          : param : reader = undef;
+    field $license           : param : reader = undef;
+    field $authors           : param = [];
+    field $metadata          : param = {};
     field $kind              : param : reader = 'library';
     field $source            : param : reader = 'sandbox';
     field $provider          : param : reader = 'recipe';
@@ -86,6 +91,9 @@ class Xeno::Receipt v0.0.1 {
         die "Receipt 'name' must be a non-empty string\n" unless defined $name   && $name =~ /\S/;
         die "Invalid receipt kind '$kind'\n"              unless defined $kind   && $VALID_KINDS{$kind};
         die "Invalid receipt source '$source'\n"          unless defined $source && $VALID_SOURCES{$source};
+        $authors = copy_list( $authors, 'authors' );
+        die "Receipt field 'metadata' must be a HASH ref\n" unless ref($metadata) eq 'HASH';
+        $metadata          = { $metadata->%* };
         $provider          = lc($provider) if defined $provider;
         $bin_dirs          = copy_list( $bin_dirs,          'bin_dirs' );
         $include_dirs      = copy_list( $include_dirs,      'include_dirs' );
@@ -121,10 +129,12 @@ class Xeno::Receipt v0.0.1 {
     method shared_libs ()       { $shared_libs->@* }
     method static_libs ()       { $static_libs->@* }
     method dependencies ()      { $dependencies->@* }
+    method authors ()           { $authors->@* }
 
     # Hash accessors
-    method options () { +{ $options->%* } }
-    method env ()     { copy_env($env) }
+    method options ()  { +{ $options->%* } }
+    method env ()      { copy_env($env) }
+    method metadata () { +{ $metadata->%* } }
 
     # FFI helpers
     method ffi_libs ()           { $shared_libs->@* }

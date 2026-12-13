@@ -22,7 +22,10 @@ class Xeno::Provider::Apt v0.0.1 : isa(Xeno::Provider::System) {
     method _parse_info ( $out, $spec ) {
         my ($ver) = $out =~ /^\s*Version\s*:\s*(\S+)/m;
         return undef unless defined $ver;
-        return { version => $ver };
+        my ($desc) = $out =~ /^\s*Description(?:-[a-z]+)?\s*:\s*(.+)/m;
+        my ($home) = $out =~ /^\s*Homepage\s*:\s*(\S+)/m;
+        my ($auth) = $out =~ /^\s*Maintainer\s*:\s*(.+)/m;
+        return { version => $ver, description => $desc, homepage => $home, authors => ( defined($auth) && $auth ne '' ? [$auth] : [] ) };
     }
     method _install_bin  ($spec) { $self->find_bin('apt-get') }
     method _install_argv ($spec) { ( 'install', '-y', $spec->name ) }

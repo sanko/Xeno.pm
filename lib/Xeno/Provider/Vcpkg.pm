@@ -35,17 +35,18 @@ class Xeno::Provider::Vcpkg v0.0.1 : isa(Xeno::Provider) {
         my $bin = $self->find_bin('vcpkg') // return undef;
         my ( $out, $rc ) = $self->capture( $bin, 'search', $spec->name );
         return undef if $rc != 0 || $out !~ /\S/;
-        my ($ver) = $out =~ /\A\Q@{[$spec->name]}\E\s+(\S+)/m;
+        my ( $ver, $desc ) = $out =~ /\A\Q@{[$spec->name]}\E\s+(\S+)(?:\s+(.+))?/m;
         return undef unless defined $ver;
         return undef if $spec->has_version && !$spec->matches_version($ver);
         my $abi = $opts{abi} // Xeno::ABI->host_abi;
         return Xeno::Receipt->new(
-            name     => $spec->name,
-            version  => $ver,
-            kind     => 'library',
-            source   => 'sandbox',
-            provider => $self->id,
-            abi_key  => $abi->abi_key('library')
+            name        => $spec->name,
+            version     => $ver,
+            kind        => 'library',
+            source      => 'sandbox',
+            provider    => $self->id,
+            abi_key     => $abi->abi_key('library'),
+            description => $desc
         );
     }
 
@@ -53,7 +54,7 @@ class Xeno::Provider::Vcpkg v0.0.1 : isa(Xeno::Provider) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
         my $bin  = $self->find_bin('vcpkg') // die "Provider 'vcpkg' is not available\n";
         my $abi  = $opts{abi}               // Xeno::ABI->host_abi;
-        my $info = $self->info( $spec, %opts, abi => $abi )
+        my $info = $self->info( $spec, %opts, abi => $abi, description => $info->description )
             // die "Package '" . $spec->to_string . "' is unavailable or fails version constraint in vcpkg\n";
         my $triplet = vcpkg_triplet( $spec, $abi );
         $self->run_cmd( $bin, 'install', $triplet ) or die "vcpkg failed to install '" . $spec->name . "'\n";

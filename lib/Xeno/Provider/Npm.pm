@@ -1,11 +1,9 @@
 use v5.40;
 use experimental qw[class builtin];
-#
 class Xeno::Provider::Npm v0.0.1 : isa(Xeno::Provider) {
     use File::Basename qw[basename];
     use File::Path     qw[make_path];
     use File::Spec     ();
-    use HTTP::Tiny     ();
     use Xeno::ABI      ();
     use Xeno::Provider ();
     use Xeno::Receipt  ();
@@ -25,8 +23,17 @@ class Xeno::Provider::Npm v0.0.1 : isa(Xeno::Provider) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
         my $bin = $self->node_pm_bin // return undef;
         my $pkg = $spec->name;
-        my @vers;
-        if ( basename($bin) !~ /\Abun/i ) {
+        my ( @vers, $desc, $home, $license, $author );
+        my $data = $self->get_json( "https://registry.npmjs.org/$pkg", soft_offline => true );
+        if ( ref($data) eq 'HASH' ) {
+            @vers    = keys( ( $data->{versions} // {} )->%* );
+            $desc    = $data->{description};
+            $home    = $data->{homepage};
+            $license = $data->{license};
+            my $aut = $data->{author};
+            $author = ref($aut) eq 'HASH' ? $aut->{name} : $aut;
+        }
+        if ( !@vers && basename($bin) !~ /\Abun/i ) {
             my ( $out, $rc ) = $self->capture( $bin, 'view', $pkg, 'versions', '--json' );
             if ( $rc == 0 && $out =~ /\S/ ) {
                 my $decoded;
@@ -39,16 +46,6 @@ class Xeno::Provider::Npm v0.0.1 : isa(Xeno::Provider) {
                 elsif ( defined $decoded && !ref($decoded) ) {
                     @vers = ($decoded);
                 }
-            }
-        }
-        if ( !@vers ) {
-            my $res = $self->http_client->get( "https://registry.npmjs.org/$pkg", { headers => { Accept => 'application/json' } } );
-            if ( $res->{success} && defined $res->{content} ) {
-                my $data;
-                try { $data = Xeno::Util::decode_json( $res->{content}, utf8 => true ) } catch ($e) {
-                    $data = undef
-                };
-                @vers = keys( ( $data->{versions} // {} )->%* ) if ref($data) eq 'HASH';
             }
         }
         return undef unless @vers;
@@ -64,12 +61,16 @@ class Xeno::Provider::Npm v0.0.1 : isa(Xeno::Provider) {
         my ($best) = sort { Xeno::Version::compare( $b, $a ) } @compat;
         my $abi = $opts{abi} // Xeno::ABI->host_abi;
         return Xeno::Receipt->new(
-            name     => $pkg,
-            version  => $best,
-            kind     => 'binary',
-            source   => 'sandbox',
-            provider => $self->id,
-            abi_key  => $abi->abi_key('binary')
+            name        => $pkg,
+            version     => $best,
+            kind        => 'binary',
+            source      => 'sandbox',
+            provider    => $self->id,
+            abi_key     => $abi->abi_key('binary'),
+            description => $desc,
+            homepage    => $home,
+            license     => $license,
+            authors     => [ defined($author) && $author ne '' ? ($author) : () ]
         );
     }
 
@@ -86,6 +87,10 @@ class Xeno::Provider::Npm v0.0.1 : isa(Xeno::Provider) {
             abi         => $abi,
             options     => $spec->options,
             recipe_hash => "npm:$ver",
+            description => $info->description,
+            homepage    => $info->homepage,
+            license     => $info->license,
+            authors     => [ $info->authors ],
             builder     => sub ($work) {
                 my $stage_dir = $work->{stage};
                 make_path($stage_dir);
