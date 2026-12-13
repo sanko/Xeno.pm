@@ -1,4 +1,3 @@
-#!/usr/bin/env perl
 use v5.40;
 use File::Spec ();
 use File::Temp qw[tempdir];
@@ -6,6 +5,7 @@ use Test2::V1 -ipP;
 use blib;
 use Xeno;
 use Xeno::Util qw[ensure_dir write_text write_bytes write_json];
+#
 subtest 'Namespace hygiene & caller(0) -e one-liner auto-export' => sub {
     ok( !main->can('install'),                        'use Xeno in a .t/.pl/.pm file does NOT pollute caller namespace' );
     ok( Xeno->can('install') && Xeno->can('xs_args'), 'class methods exist on Xeno' );
@@ -24,21 +24,21 @@ subtest 'Xeno->install, receipt with /components, xs_args, and activate_env' => 
     my $recipe_dir = File::Spec->catdir( $tmp, 'recipes' );
     my $store_dir  = File::Spec->catdir( $tmp, 'store' );
     ensure_dir($recipe_dir);
-    write_text( File::Spec->catfile( $recipe_dir, 'boost.pl' ), <<'END' );
-use File::Spec::Functions ();
-name 'boost';
-version '1.84.0' => {};
-build sub ($ctx) {
-    my $inc = File::Spec::Functions::catdir( $ctx->stage_dir, 'include' );
-    my $bin = File::Spec::Functions::catdir( $ctx->stage_dir, 'bin' );
-    Xeno::Util::ensure_dir($inc);
-    Xeno::Util::ensure_dir($bin);
-    Xeno::Util::write_text( File::Spec::Functions::catfile( $inc, 'boost.hpp' ), "// boost\n" );
-};
-on_load sub ($ctx) {
-    $ctx->add_libs('boost_system', 'boost_filesystem');
-};
-END
+    write_text( File::Spec->catfile( $recipe_dir, 'boost.pl' ), <<~'END' );
+        use File::Spec::Functions;
+        name 'boost';
+        version '1.84.0' => {};
+        build sub ($ctx) {
+            my $inc = File::Spec::Functions::catdir( $ctx->stage_dir, 'include' );
+            my $bin = File::Spec::Functions::catdir( $ctx->stage_dir, 'bin' );
+            Xeno::Util::ensure_dir($inc);
+            Xeno::Util::ensure_dir($bin);
+            Xeno::Util::write_text( File::Spec::Functions::catfile( $inc, 'boost.hpp' ), "// boost\n" );
+        };
+        on_load sub ($ctx) {
+            $ctx->add_libs('boost_system', 'boost_filesystem');
+        };
+        END
     my $xeno = Xeno->new(
         store       => Xeno::Store->new( root_dir => $store_dir ),
         target_abi  => Xeno::ABI->perl_abi,
@@ -85,17 +85,17 @@ subtest 'xs_args_from_meta (META.json x_xeno) & providers()' => sub {
     my $rec_dir   = File::Spec->catdir( $dist_dir, 'recipes', 'd' );
     my $store_dir = File::Spec->catdir( $tmp,      'store' );
     ensure_dir($rec_dir);
-    write_text( File::Spec->catfile( $rec_dir, 'demolib.pl' ), <<'END' );
-use File::Spec::Functions ();
-name 'demolib';
-version '1.2.0' => {};
-build sub ($ctx) {
-    my $inc = File::Spec::Functions::catdir( $ctx->stage_dir, 'include' );
-    Xeno::Util::ensure_dir($inc);
-    Xeno::Util::write_text( File::Spec::Functions::catfile( $inc, 'demo.h' ), "/* demo */\n" );
-};
-on_load sub ($ctx) { $ctx->add_libs('demo'); };
-END
+    write_text( File::Spec->catfile( $rec_dir, 'demolib.pl' ), <<~'END' );
+        use File::Spec::Functions;
+        name 'demolib';
+        version '1.2.0' => {};
+        build sub ($ctx) {
+            my $inc = File::Spec::Functions::catdir( $ctx->stage_dir, 'include' );
+            Xeno::Util::ensure_dir($inc);
+            Xeno::Util::write_text( File::Spec::Functions::catfile( $inc, 'demo.h' ), "/* demo */\n" );
+        };
+        on_load sub ($ctx) { $ctx->add_libs('demo'); };
+        END
     my $meta_path = File::Spec->catfile( $dist_dir, 'META.json' );
     write_json( $meta_path,
         { name => 'My-Demo', version => '0.01', x_xeno => { schema_version => 1, recipes_dir => 'recipes', requires => ['dist::demolib@^1.0'] } } );
@@ -115,4 +115,5 @@ END
     my @all_provs = Xeno->providers( all => true );
     ok( ( grep { $_->{name} eq 'apt' } @all_provs ), 'all => true includes apt regardless of OS' );
 };
+#
 done_testing;

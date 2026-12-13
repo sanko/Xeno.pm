@@ -392,7 +392,16 @@ class Xeno::Fetch v0.0.1 {
             die "Cannot fetch '$url' in offline mode\n";
         }
         my %headers = ( 'User-Agent' => $user_agent, %{ $opts{headers} // {} } );
-        my $res     = $self->client(%opts)->get( $url, { headers => \%headers } );
+        my $client  = $self->client(%opts);
+
+        # Support mock clients that only implement get($url) with 2 arguments
+        my $res = eval { $client->get( $url, { headers => \%headers } ) };
+        if ( my $err = $@ ) {
+            if ( $err =~ /Too many arguments/ ) {
+                $res = eval { $client->get($url) };
+            }
+            die $err if !defined $res;
+        }
         if ( !$res->{success} ) {
             my $is_ssl_gap = ( $res->{status} // 0 ) == 599 && ( $res->{content} // '' ) =~ /IO::Socket::SSL|SSL/i;
             if ( !defined($http_client) && $is_ssl_gap ) {

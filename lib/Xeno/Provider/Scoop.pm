@@ -68,9 +68,9 @@ class Xeno::Provider::Scoop v0.0.1 : isa(Xeno::Provider) {
             source      => 'sandbox',
             provider    => $self->id,
             prefix      => ( defined($dir) && -d $dir ? $dir : undef ),
-            description => $desc,
-            homepage    => $home,
-            license     => $license
+            description => $self->description,
+            homepage    => $self->homepage,
+            license     => $self->license
         );
     }
 

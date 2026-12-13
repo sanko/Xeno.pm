@@ -1,4 +1,3 @@
-#!/usr/bin/env perl
 use v5.40;
 use File::Spec ();
 use File::Temp qw[tempdir];

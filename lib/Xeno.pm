@@ -87,8 +87,7 @@ class Xeno v0.0.1 {
     method _make_resolver (%ov) {
         my $abi                = $ov{abi} // $ov{target_abi} // $target_abi;
         my $effective_repo_dir = exists $ov{repo_dir} ? $ov{repo_dir} : $repo_dir;
-        my $repo_obj
-            = exists $ov{repo} ? $ov{repo} : ( defined($effective_repo_dir) && $effective_repo_dir eq '' ? undef : $repo // Xeno::Repo->new );
+        my $repo_obj = exists $ov{repo} ? $ov{repo} : ( defined($effective_repo_dir) && $effective_repo_dir eq '' ? undef : $repo // $self->repo );
         return Xeno::Resolver->new(
             store              => $store,
             target_abi         => $abi,
@@ -211,15 +210,8 @@ class Xeno v0.0.1 {
     }
 
     sub info ( $first, @rest ) {
-        my ( $self,      @args ) = _dispatch( $first, @rest );
-        my ( $raw_specs, $opts ) = $self->_split_specs_and_opts(@args);
-        die "info() requires at least one spec\n" unless @$raw_specs;
-        my $sp = $raw_specs->[0] isa Xeno::Spec ? $raw_specs->[0] : Xeno::Spec->parse( $raw_specs->[0] );
-        if ( $opts->{with} || $opts->{without} || $opts->{opts} || $opts->{version} || $opts->{provider} || $opts->{components} ) {
-            $sp = $sp->with_overrides( map { exists $opts->{$_} ? ( $_ => $opts->{$_} ) : () } qw[with without opts version provider components] );
-        }
-        my $resolver = $self->_make_resolver(%$opts);
-        return $resolver->info( $sp, %$opts );
+        my ( $self, @args ) = _dispatch( $first, @rest );
+        return scalar $self->receipt(@args);
     }
 
     sub test ( $first, @rest ) {

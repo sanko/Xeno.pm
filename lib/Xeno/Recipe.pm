@@ -59,6 +59,7 @@ class Xeno::Recipe v0.0.1 {
             $homepage //= "https://github.com/$github";
             $git_url  //= "https://github.com/$github.git";
         }
+        $authors = [ ref($authors) eq 'ARRAY' ? $authors->@* : ( defined($authors) ? ($authors) : () ) ];
     }
     my sub coerce_bool ( $val, $opt_name ) {
         return true  if builtin::is_bool($val) && $val;
@@ -240,6 +241,9 @@ class Xeno::Recipe v0.0.1 {
         my $def            = {
             name               => $default_name,
             description        => '',
+            authors            => [],
+            homepage           => undef,
+            license            => undef,
             kind               => 'library',
             options            => {},
             versions           => {},
@@ -456,7 +460,7 @@ class Xeno::Recipe v0.0.1 {
             description        => $def->{description},
             homepage           => $def->{homepage},
             license            => $def->{license},
-            authors            => $def->{authors},
+            authors            => ( $def->{authors} // [] ),
             kind               => $def->{kind},
             github             => $def->{github},
             git_url            => $def->{git_url},
@@ -485,7 +489,11 @@ class Xeno::Recipe v0.0.1 {
             test_hook          => $def->{test_hook}
         );
     }
-    method authors()              { $authors->@* }
+
+    method authors () {
+        return () unless defined $authors && ref($authors) eq 'ARRAY';
+        return $authors->@*;
+    }
     method options_spec ()        { +{ $options_spec->%* } }
     method available_versions ()  { $version_order->@* }
     method declared_versions ()   { $version_order->@* }
@@ -775,7 +783,7 @@ class Xeno::Recipe v0.0.1 {
             recipe             => $self,
             context            => $ctx,
             version            => $ver,
-            authors            => [ $authors->@* ],
+            authors            => [ $self->authors ],
             recipe_hash        => $eff_hash,
             driver             => $eff_driver,
             driver_args        => $eff_drv_args,

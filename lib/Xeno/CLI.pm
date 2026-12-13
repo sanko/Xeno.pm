@@ -392,7 +392,9 @@ class Xeno::CLI v0.0.1 {
         my %install_opts = (
             $spec_opts->%*, ( $locked ? ( locked => true ) : () ), ( defined $lock_file ? ( lockfile => $lock_file ) : () ),
             strict    => $strict,
-            pin_roots => true
+            pin_roots => true,
+            repo      => $eff_ses->repo,
+            store     => $eff_ses->store
         );
         my $resolver = $eff_ses->_make_resolver(%install_opts);
         my $plan     = $locked ? Xeno::Lockfile->read_file($lock_file)->to_plan( $resolver, strict => $strict, target_abi => $resolver->target_abi ) :
@@ -502,7 +504,7 @@ class Xeno::CLI v0.0.1 {
             return 0;
         }
         for my $spec (@targets) {
-            my $info = $eff_ses->info( $spec, $spec_opts->%* );
+            my $info = $eff_ses->_make_resolver( $spec_opts->%* )->info( $spec, $spec_opts->%* );
             if ( $flags->{cflags} || $flags->{ldflags} || $flags->{libs} || $flags->{ffi} || $flags->{bin} || $prefix ) {
                 die "Package '$spec' is not installed yet; run 'xeno install $spec' first\n" unless $info->{installed} && defined $info->{receipt};
                 my $r = Xeno::Receipt->from_hash( $info->{receipt} );
@@ -674,6 +676,7 @@ class Xeno::CLI v0.0.1 {
         $pre->getoptionsfromarray( \@args, 'cache' => \$clean_cache, 'dry-run|n' => \$dry_run );
         if ($clean_cache) {
             my $res = $session->store->clean_cache( dry_run => $dry_run // false );
+            $self->_out( 'Removed ' . scalar( $res->{removed}->@* ) . ' cache director(ies) under ' . $res->{cache_dir} );
             $self->_out("Cleaned package cache ($res->{freed_bytes} bytes freed).");
             return 0;
         }
@@ -856,7 +859,10 @@ class Xeno::CLI v0.0.1 {
         }
         my $total = 0;
         $total += scalar( $_->{results}->@* ) for @groups;
-        return 0 if $total == 0;
+        if ( $total == 0 ) {
+            $self->_out('No packages found.');
+            return 0;
+        }
         $self->_out('The package names:');
         for my $g (@groups) {
             $self->_out("    $g->{query}:");

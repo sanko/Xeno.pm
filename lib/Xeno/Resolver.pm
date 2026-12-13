@@ -120,7 +120,8 @@ class Xeno::Resolver v0.0.1 {
         return $self->repo->find_recipe_file($name);
     }
 
-    method _find_store_match ( $name, $abi, $constraint, $explicit_opts ) {
+    method _find_store_match ( $name, $abi, $constraint, $explicit_opts = {} ) {
+        $explicit_opts //= {};
         my @entries = $store->list_installed($name);
         my @matches;
         for my $entry (@entries) {
@@ -130,7 +131,9 @@ class Xeno::Resolver v0.0.1 {
             if ( defined $constraint ) {
                 next unless defined $r->version && eval { $constraint->satisfies( $r->version ) };
             }
-            my $ropts   = $r->options;
+
+            # Check explicit options against stored receipt options
+            my $ropts   = $r->options // {};
             my $opts_ok = true;
             for my ( $k, $v )( $explicit_opts->%* ) {
                 if ( !exists $ropts->{$k} || !values_equal( $ropts->{$k}, $v ) ) {
@@ -186,15 +189,16 @@ class Xeno::Resolver v0.0.1 {
         return undef;
     }
 
-    method _evaluate_recipe_auto ( $recipe, $abi, $chosen_ver, $con, $exp_opts ) {
+    method _evaluate_recipe_auto ( $recipe, $abi, $chosen_ver, $con, $exp_opts = {} ) {
+        $exp_opts //= {};
         my $eval  = $recipe->evaluate( $abi, host_abi => $host_abi, version => $chosen_ver, constraint => $con, options => $exp_opts );
-        my $ospec = $recipe->options_spec;
-        my $cur   = $eval->{options};
-        my $exp   = $eval->{explicit_options};
+        my $ospec = $recipe->options_spec // {};
+        my $cur   = ( ref($eval) eq 'HASH' ? $eval->{options}          : undef ) // {};
+        my $exp   = ( ref($eval) eq 'HASH' ? $eval->{explicit_options} : undef ) // {};
         my %auto_ov;
         for my $k ( sort keys $ospec->%* ) {
             next unless ( $ospec->{$k}{type} // '' ) eq 'tristate' && ( $cur->{$k} // '' ) eq 'auto' && !$exp->{$k};
-            my ($req) = grep { $_->name eq $k } ( $eval->{requires}->@*, $eval->{recommends}->@* );
+            my ($req) = grep { $_->name eq $k } ( ( $eval->{requires} // [] )->@*, ( $eval->{recommends} // [] )->@* );
             $req //= Xeno::Spec->parse($k);
             my $found = defined( $self->probe_satisfied( $req, $abi ) );
             $auto_ov{$k} = $found ? 'on' : 'off';

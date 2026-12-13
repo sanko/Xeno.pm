@@ -185,7 +185,7 @@ class Xeno::UX v0.0.1 {
     method is_ci()          { ( exists $ENV{CI} || exists $ENV{CONTINUOUS_INTEGRATION} ) ? true : false }
     method is_tty()         { ( -t STDIN && -t STDOUT && !$self->is_ci() )               ? true : false }
     method supports_raw()   { $is_windows                                                ? ( $win32_backend ne 'none' ? true : false ) : $posix_ok }
-    method is_interactive() { ( $self->is_tty() && $self->supports_raw() )               ? true                                        : false }
+    method is_interactive() { ( $self->is_tty() && $self->supports_raw() && !$ENV{XENO_NONINTERACIVE} ) ? true                         : false }
 
     method get_size() {
         my ( $rows, $cols ) = !$is_windows && qx[stty size 2>/dev/null] =~ /^(\d+)\s+(\d+)$/ ? ( $1, $2 ) : ( 24, 80 );
