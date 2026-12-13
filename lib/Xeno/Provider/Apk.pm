@@ -27,14 +27,6 @@ class Xeno::Provider::Apk v0.0.1 : isa(Xeno::Provider::System) {
         my ($lic)  = $out =~ /^\s*license:\s*(.+)/m;
         return { version => $ver, description => $desc, homepage => $home, license => $lic };
     }
-
-    method _parse_info ( $out, $spec ) {
-
-        # Alpine output: pkgname-1.2.3-r0
-        my ($ver) = $out =~ /\b\Q@{[ $spec->name ]}\E-([0-9][A-Za-z0-9._+-]*)\b/i;
-        return undef unless defined $ver;
-        return { version => $ver };
-    }
     method _install_bin  ($spec) { $self->find_bin('apk') }
     method _install_argv ($spec) { ( 'add', $spec->name ) }
 };

@@ -917,8 +917,8 @@ class Xeno::Resolver v0.0.1 {
                         last if $$budget_ref <= 0;
                         $$budget_ref--;
                         my $next_pins = { %$pinned_versions, $d->{key} => $alt };
-                        my $res       = eval { $self->_solve_plan( $root_specs, $next_pins, $budget_ref ) };
-                        return $res if !$@ && defined $res;
+                        my @res       = eval { $self->_solve_plan( $root_specs, $next_pins, $budget_ref ) };
+                        return @res if !$@ && @res;
                     }
                 }
             }

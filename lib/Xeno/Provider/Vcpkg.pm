@@ -1,11 +1,13 @@
 use v5.40;
 use experimental qw[class builtin];
+use lib '../../../lib';
 #
 class Xeno::Provider::Vcpkg v0.0.1 : isa(Xeno::Provider) {
-    use Xeno::ABI ();
-    use Xeno::Provider ();
-    use Xeno::Receipt  ();
-    use Xeno::Spec     ();
+    use Xeno::ABI;
+    use Xeno::Provider;
+    use Xeno::Receipt;
+    use Xeno::Spec;
+    #
     method id ()             {'vcpkg'}
     method supports_cross () {true}
     method available ()      { defined $self->find_bin('vcpkg') }
@@ -54,7 +56,7 @@ class Xeno::Provider::Vcpkg v0.0.1 : isa(Xeno::Provider) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
         my $bin  = $self->find_bin('vcpkg') // die "Provider 'vcpkg' is not available\n";
         my $abi  = $opts{abi}               // Xeno::ABI->host_abi;
-        my $info = $self->info( $spec, %opts, abi => $abi, description => $info->description )
+        my $info = $self->info( $spec, %opts, abi => $abi )
             // die "Package '" . $spec->to_string . "' is unavailable or fails version constraint in vcpkg\n";
         my $triplet = vcpkg_triplet( $spec, $abi );
         $self->run_cmd( $bin, 'install', $triplet ) or die "vcpkg failed to install '" . $spec->name . "'\n";

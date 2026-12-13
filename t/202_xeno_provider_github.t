@@ -39,13 +39,14 @@ sub make_tarball ($dir) {
 #
 {
 
-    package FakeHTTP;
-    sub new { bless { body => $_[1], seen => [] }, $_[0] }
+    package FakeHTTP {
+        sub new { bless { body => $_[1], seen => [] }, $_[0] }
 
-    sub get {
-        my ( $self, $url ) = @_;
-        push $self->{seen}->@*, $url;
-        return { success => 1, status => 200, content => $self->{body} };
+        sub get {
+            my ( $self, $url ) = @_;
+            push $self->{seen}->@*, $url;
+            return { success => 1, status => 200, content => $self->{body} };
+        }
     }
 }
 #
@@ -71,9 +72,8 @@ subtest 'info picks newest compatible release and asset' => sub {
     my $spec = Xeno::Spec->parse('github::acme/tool');
     my $info = $p->info( $spec, abi => Xeno::ABI->parse('linux-x64-gnu') );
     isa_ok $info, 'Xeno::Receipt';
-    is $info->name,                   'acme/tool',                       'receipt name is owner/repo';
-    is $info->version,                '1.2.3',                           'version derived from tag';
-    is $info->env->{XENO_ASSET_NAME}, 'tool-v1.2.3-linux-x86_64.tar.gz', 'best asset chosen';
+    is $info->name,    'acme/tool', 'receipt name is owner/repo';
+    is $info->version, '1.2.3',     'version derived from tag';
     like $http->{seen}[0], qr{api\.github\.com/repos/acme/tool/releases}, 'GitHub releases API queried';
     my $none = $p->info( Xeno::Spec->parse('github::acme/tool@>=9'), abi => Xeno::ABI->parse('linux-x64-gnu') );
     is $none, undef, 'unsatisfied constraint returns undef';

@@ -68,9 +68,9 @@ class Xeno::Provider::Scoop v0.0.1 : isa(Xeno::Provider) {
             source      => 'sandbox',
             provider    => $self->id,
             prefix      => ( defined($dir) && -d $dir ? $dir : undef ),
-            description => $self->description,
-            homepage    => $self->homepage,
-            license     => $self->license
+            description => undef,
+            homepage    => $home,
+            license     => undef
         );
     }
 
@@ -102,14 +102,14 @@ class Xeno::Provider::Scoop v0.0.1 : isa(Xeno::Provider) {
         push @bin_dirs, $shims   if defined $shims   && -d $shims;
         return Xeno::Receipt->new(
             name        => $spec->name,
-            version     => $ver,
+            version     => $info->version,
             kind        => 'binary',
             source      => 'sandbox',
             provider    => $self->id,
-            prefix      => ( defined($dir) && -d $dir ? $dir : undef ),
-            description => $desc,
-            homepage    => $home,
-            license     => $license
+            prefix      => ( defined($app_dir) && -d $app_dir ? $app_dir : undef ),
+            description => $info->description,
+            homepage    => $info->homepage,
+            license     => $info->license
         );
     }
 };

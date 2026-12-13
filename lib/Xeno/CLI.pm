@@ -29,7 +29,7 @@ class Xeno::CLI v0.0.1 {
     method _out (@msg) { print {$stdout} @msg, "\n"; }
     method _err (@msg) { print {$stderr} @msg, "\n"; }
     my sub make_parser () {
-        return Getopt::Long::Parser->new( config => [qw(no_auto_abbrev no_ignore_case pass_through)] );
+        return Getopt::Long::Parser->new( config => [qw[no_auto_abbrev no_ignore_case pass_through]] );
     }
     my sub json_encode ($data) {
         return Xeno::Util::encode_json( $data, pretty => true, utf8 => true );
@@ -55,9 +55,7 @@ class Xeno::CLI v0.0.1 {
             ( my $esc = $v ) =~ s/'/''/g;
             return "\$env:$key = '$esc'";
         }
-        if ( $shell eq 'cmd' ) {
-            return qq{set "$key=$v"};
-        }
+        return qq{set "$key=$v"} if $shell eq 'cmd';
         die "Unsupported shell '$shell'\n";
     }
     my sub parse_spec_opts ($args_ref) {
@@ -224,17 +222,12 @@ class Xeno::CLI v0.0.1 {
             return 2;
         my $cmd = shift @argv // 'help';
         $cmd = lc trim($cmd);
-        if ( $cmd eq 'help' || $cmd eq '--help' || $cmd eq '-h' ) {
-            $self->cmd_help(@argv);
-            return 0;
-        }
-        if ( $cmd eq 'version' || $cmd eq '--version' || $cmd eq '-V' ) {
-            $self->cmd_version();
-            return 0;
-        }
+        return $self->cmd_help(@argv) if $cmd eq 'help'    || $cmd eq '--help'    || $cmd eq '-h';
+        return $self->cmd_version()   if $cmd eq 'version' || $cmd eq '--version' || $cmd eq '-V';
         $ENV{NO_COLOR}    = 1 if defined $color && !$color;
         $ENV{FORCE_COLOR} = 1 if defined $color && $color;
         my $target_abi = $xeno->target_abi;
+
         if ( defined $target_abi_str ) {
             $target_abi = Xeno::ABI->parse($target_abi_str);
         }

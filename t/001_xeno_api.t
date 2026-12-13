@@ -7,17 +7,17 @@ use Xeno;
 use Xeno::Util qw[ensure_dir write_text write_bytes write_json];
 #
 subtest 'Namespace hygiene & caller(0) -e one-liner auto-export' => sub {
-    ok( !main->can('install'),                        'use Xeno in a .t/.pl/.pm file does NOT pollute caller namespace' );
-    ok( Xeno->can('install') && Xeno->can('xs_args'), 'class methods exist on Xeno' );
+    is main->can('install'), F(), 'use Xeno in a .t/.pl/.pm file does NOT pollute caller namespace';
+    ok Xeno->can('install') && Xeno->can('xs_args'), 'class methods exist on Xeno';
 
     # Verify -MXeno -e auto-exports :dsl cleanly in a subprocess
     # Forward the active test @INC cleanly to the child perl process
     my @inc_args = map {qq{-I"$_"}} @INC;
     my $perl_bin = qq{"$^X"};
     my $out      = qx($perl_bin @inc_args -MXeno -e "print defined(&install) && defined(&xs_args) ? 'OK' : 'NO'" 2>&1);
-    is( $out, 'OK', 'perl -MXeno -e auto-exports :dsl functions' );
+    is $out, 'OK', 'perl -MXeno -e auto-exports :dsl functions';
     my $suppressed = qx($perl_bin @inc_args -e "use Xeno (); print defined(&install) ? 'LEAK' : 'CLEAN'" 2>&1);
-    is( $suppressed, 'CLEAN', 'use Xeno () suppresses auto-export even inside -e' );
+    is $suppressed, 'CLEAN', 'use Xeno () suppresses auto-export even inside -e';
 };
 subtest 'Xeno->install, receipt with /components, xs_args, and activate_env' => sub {
     my $tmp        = tempdir( CLEANUP => 1 );
@@ -49,28 +49,26 @@ subtest 'Xeno->install, receipt with /components, xs_args, and activate_env' => 
     );
     my $r = $xeno->install('boost@^1.80');
     isa_ok( $r, 'Xeno::Receipt' );
-    is( $r->version,                        '1.84.0', 'installed boost 1.84.0' );
-    is( scalar( $xeno->store->list_roots ), 1,        'install pinned root' );
+    is $r->version,                        '1.84.0', 'installed boost 1.84.0';
+    is scalar( $xeno->store->list_roots ), 1,        'install pinned root';
     my %xs = $xeno->xs_args('boost@^1.80');
-    like( $xs{INC},     qr/\Q@{[ $r->prefix ]}\E/, 'xs_args INC points into store prefix' );
-    like( $xs{LIBS}[0], qr/boost_filesystem/,      'xs_args LIBS contains boost_filesystem' );
+    like $xs{INC},     qr/\Q@{[ $r->prefix ]}\E/, 'xs_args INC points into store prefix';
+    like $xs{LIBS}[0], qr/boost_filesystem/,      'xs_args LIBS contains boost_filesystem';
     my $info = $xeno->info('boost@^1.80');
-    use Data::Dump;
-    ddx $info;
     isa_ok( $info, 'Xeno::Receipt' );
-    is( $info->version, '1.84.0', 'info() returns the resolved receipt' );
-    like( $xeno->cflags('boost@^1.80'), qr/-I.*include/,      'cflags() renders include flags' );
-    like( $xeno->libs('boost@^1.80'),   qr/boost_filesystem/, 'libs() renders link flags' );
-    ok( !defined $xeno->ffi_libs('boost@^1.80'), 'ffi_libs() is empty for a header-only package' );
+    is $info->version, '1.84.0', 'info() returns the resolved receipt';
+    like $xeno->cflags('boost@^1.80'), qr/-I.*include/,      'cflags() renders include flags';
+    like $xeno->libs('boost@^1.80'),   qr/boost_filesystem/, 'libs() renders link flags';
+    is $xeno->ffi_libs('boost@^1.80'), U(), 'ffi_libs() is empty for a header-only package';
     my $fi = $xeno->fetch_info('boost@^1.80');
     ok( ( ref( $fi->{includedirs} ) eq 'ARRAY' && @{ $fi->{includedirs} } ), 'fetch_info() exposes include dirs' );
     ok( ( ref( $fi->{links} ) eq 'ARRAY'       && @{ $fi->{links} } ),       'fetch_info() exposes link names' );
     my ( $combined, $merged, $delta ) = $xeno->env_for( ['boost@^1.80'], base_env => { PATH => '' } );
     isa_ok( $combined, 'Xeno::Receipt' );
-    ok( exists $delta->{PATH}, 'env_for() reports PATH changes' );
+    is $delta->{PATH}, E(), 'env_for() reports PATH changes';
     my $tested = $xeno->test( 'boost@^1.80', skip_test => 1 );
     isa_ok( $tested, 'Xeno::Receipt' );
-    is( $tested->digest, $r->digest, 'test() rebuilt and returned the same artifact digest' );
+    is $tested->digest, $r->digest, 'test() rebuilt and returned the same artifact digest';
 
     # activate_env mutates %ENV safely under local
     {
@@ -107,8 +105,8 @@ subtest 'xs_args_from_meta (META.json x_xeno) & providers()' => sub {
         repo_dir   => ''
     );
     my %xs = $xeno->xs_args_from_meta($meta_path);
-    like( $xs{INC},     qr/include/, 'xs_args_from_meta resolved dist:: recipe include dir' );
-    like( $xs{LIBS}[0], qr/demo/,    'xs_args_from_meta resolved dist:: recipe lib' );
+    like $xs{INC},     qr[include], 'xs_args_from_meta resolved dist:: recipe include dir';
+    like $xs{LIBS}[0], qr[demo],    'xs_args_from_meta resolved dist:: recipe lib';
     my @win_provs = Xeno->providers( abi => Xeno::ABI->parse('windows-x64-msvc') );
     ok( ( grep { $_->{name} eq 'scoop' } @win_provs ), 'windows providers include scoop' );
     ok( !( grep { $_->{name} eq 'apt' } @win_provs ),  'windows providers exclude apt' );

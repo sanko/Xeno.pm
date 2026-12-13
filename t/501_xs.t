@@ -6,7 +6,7 @@ use DynaLoader ();
 use File::Path qw[make_path];
 use File::Spec ();
 use File::Temp qw[tempdir];
-use lib 'lib';
+use blib;
 use Xeno;
 use Xeno::Store;
 use Xeno::Util ();

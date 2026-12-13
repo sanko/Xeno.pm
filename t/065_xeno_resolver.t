@@ -34,10 +34,10 @@ subtest 'Cross-compile role keying: same pkg as target lib and host tool' => sub
     );
     my $plan        = $res->plan('app');
     my @proto_nodes = grep { $_->{name} eq 'proto' } values $plan->{nodes}->%*;
-    is( scalar(@proto_nodes), 2, 'target and tool proto nodes coexist in one DAG' );
+    is scalar(@proto_nodes), 2, 'target and tool proto nodes coexist in one DAG';
     my %roles = map { $_->{role} => $_->{abi}->os } @proto_nodes;
-    is( $roles{target}, 'linux',   'target proto uses target_abi' );
-    is( $roles{tool},   'windows', 'tool proto uses host_abi' );
+    is $roles{target}, 'linux',   'target proto uses target_abi';
+    is $roles{tool},   'windows', 'tool proto uses host_abi';
 };
 subtest 'tristate auto option probing' => sub {
     write_recipe( 'optlib',   "kind 'library'; version '1.0.0' => {};" );
@@ -58,7 +58,7 @@ BODY
         no_system   => true
     );
     my $p1 = $res->plan('consumer');
-    is( $p1->{nodes}{ $p1->{roots}[0] }{options}{optlib}, 'off', 'auto flips off when optlib absent' );
+    is $p1->{nodes}{ $p1->{roots}[0] }{options}{optlib}, 'off', 'auto flips off when optlib absent';
 
     # Pre-populate optlib in store -> auto should flip on
     my $dig  = $store->compute_digest( name => 'optlib', version => '1.0.0', kind => 'library', abi => $cross_abi );
@@ -75,7 +75,7 @@ BODY
         )
     );
     my $p2 = $res->plan('consumer');
-    is( $p2->{nodes}{ $p2->{roots}[0] }{options}{optlib}, 'on', 'auto flips on when optlib satisfied in store' );
+    is $p2->{nodes}{ $p2->{roots}[0] }{options}{optlib}, 'on', 'auto flips on when optlib satisfied in store';
 };
 subtest 'private => 1 dep excluded from consumer combine closure' => sub {
     write_recipe( 'privdep', "kind 'header_only'; version '1.0.0' => {}; on_load sub (\$ctx) { \$ctx->add_defines('SECRET_PRIV=1') };" );
@@ -84,8 +84,8 @@ subtest 'private => 1 dep excluded from consumer combine closure' => sub {
     my $x = Xeno->new( store => $store, target_abi => $host_abi, host_abi => $host_abi, recipe_dirs => [$rdir], repo_dir => '', no_system => true );
     my $r = $x->install('mid');
     my %defs = map { $_ => 1 } $r->defines;
-    ok( $defs{'PUBLIC_DEP=1'},   'public dependency propagated to consumer receipt' );
-    ok( !$defs{'SECRET_PRIV=1'}, 'private dependency excluded from consumer receipt' );
+    is $defs{'PUBLIC_DEP=1'},  T(), 'public dependency propagated to consumer receipt';
+    is $defs{'SECRET_PRIV=1'}, F(), 'private dependency excluded from consumer receipt';
 };
 subtest 'Soft recommends cycle breaking vs fatal hard cycle' => sub {
     write_recipe( 'hb', "kind 'library'; version '1.0.0' => {}; requires 'ft';" );
@@ -102,7 +102,7 @@ subtest 'Soft recommends cycle breaking vs fatal hard cycle' => sub {
     ok( scalar( @{ $plan->{warnings} } ) >= 1, 'recommends cycle broken with warning' );
     write_recipe( 'cycA', "kind 'library'; version '1.0.0' => {}; requires 'cycB';" );
     write_recipe( 'cycB', "kind 'library'; version '1.0.0' => {}; requires 'cycA';" );
-    like( dies { $res->plan('cycA') }, qr/Dependency cycle detected/, 'hard requires cycle dies' );
+    like dies { $res->plan('cycA') }, qr[Dependency cycle detected], 'hard requires cycle dies';
 };
 subtest 'Conflict-directed backtracking & read-only info()' => sub {
     write_recipe( 'corelib', "kind 'library'; version '1.0.0' => {}; version '2.0.0' => {};" );
@@ -125,10 +125,10 @@ BODY
     );
     my $plan = $res->plan('top');
     my ($plug_node) = grep { $_->{name} eq 'plug' } values $plan->{nodes}->%*;
-    is( $plug_node->{version}, '1.0.0', 'backtracked plug from 2.0.0 to 1.0.0 to satisfy corelib@^1.0' );
+    is $plug_node->{version}, '1.0.0', 'backtracked plug from 2.0.0 to 1.0.0 to satisfy corelib@^1.0';
     my $info = $res->info('top');
-    is( $info->{version},   '1.0.0', 'info() evaluated top without triggering build hook' );
-    is( $info->{installed}, false,   'info() reports installed=false' );
+    is $info->{version},   '1.0.0', 'info() evaluated top without triggering build hook';
+    is $info->{installed}, false,   'info() reports installed=false';
 };
 #
 subtest 'Diamond unification, topological order, and explicit vs default options' => sub {
@@ -164,14 +164,14 @@ subtest 'Diamond unification, topological order, and explicit vs default options
         repo_dir => '' );
     my $plan          = $res->plan('myapp');
     my @ordered_names = map { $plan->{nodes}{$_}{name} } $plan->{order}->@*;
-    is( scalar(@ordered_names), 4,       'diamond deduplicated zlib to 4 total nodes' );
-    is( $ordered_names[0],      'zlib',  'zlib built first' );
-    is( $ordered_names[-1],     'myapp', 'myapp built last' );
+    is scalar(@ordered_names), 4,       'diamond deduplicated zlib to 4 total nodes';
+    is $ordered_names[0],      'zlib',  'zlib built first';
+    is $ordered_names[-1],     'myapp', 'myapp built last';
     my ($znode) = grep { $_->{name} eq 'zlib' } values $plan->{nodes}->%*;
-    is( $znode->{version},         '1.3.1', 'intersected constraint (>=1.2) && (^1.3) selected 1.3.1' );
-    is( $znode->{options}{shared}, false,   'explicit [-shared] from libb overrode liba implicit default' );
-    is( $znode->{action},          'build', 'uninstalled node marked for build' );
-    like( $znode->{digest}, qr/\A[0-9a-f]{64}\z/, 'Merkle digest computed' );
+    is $znode->{version},         '1.3.1', 'intersected constraint (>=1.2) && (^1.3) selected 1.3.1';
+    is $znode->{options}{shared}, false,   'explicit [-shared] from libb overrode liba implicit default';
+    is $znode->{action},          'build', 'uninstalled node marked for build';
+    like $znode->{digest}, qr/\A[0-9a-f]{64}\z/, 'Merkle digest computed';
 
     # Conflicting explicit options (+shared vs -shared) must fail
     write_text( File::Spec->catfile( $recipe_dir, 'libc.pl' ), <<~'END' );
