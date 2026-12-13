@@ -1,0 +1,129 @@
+=pod
+
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::UX - Cross-platform terminal UI, FFI raw-mode engine, and plain-text fallback
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::UX;
+
+    my $ux = Xeno::UX->new;
+
+    if ( $ux->ask_bool('Proceed with build?', true) ) {
+        my $opts = $ux->toggle_tree( 'Features:', [
+            { id => 'ssl', label => 'TLS Support', val => true },
+        ] );
+        $ux->task_add( 'zlib', 'zlib@1.3.1' );
+        $ux->task_update( 'zlib', 'run', '[compiling]' );
+        $ux->task_render();
+        $ux->task_update( 'zlib', 'pass', 'done' );
+        $ux->task_finish();
+    }
+
+=head1 DESCRIPTION
+
+C<Xeno::UX> powers Xeno's interactive terminal widgets, ANSI styling, live multi-line build progress monitor, and
+graceful plain-text / CI fallbacks.
+
+On Windows, C<Xeno::UX> negotiates a three-tier console backend automatically:
+
+=over
+
+=item 1. B<Win32::API> (enables UTF-8 code page 65001, VT100 output mode, and unbuffered console key reads).
+
+=item 2. B<Affix> (loads C<kernel32.dll> directly via FFI if C<Win32::API> is not installed).
+
+=item 3. B<Plain-text fallback> (C<win32_backend eq 'none'>): disables raw ANSI cursor rewriting and runs all
+interactive prompts via cooked C<E<lt>STDINE<gt>> line input.
+
+=back
+
+On Unix, raw mode uses core L<POSIX::Termios>. Signal handlers (C<INT>, C<TERM>, C<HUP>) and top-level C<$SIG{__DIE__}>
+restore cursor visibility, alternate screen buffers, console modes, and code pages automatically.
+
+=head1 CONSTRUCTOR AND ATTRIBUTES
+
+=head2 C<new( ... )>
+
+    my $ux = Xeno::UX->new(
+        ffi_backend    => undef,    # undef (auto), 'win32_api', 'affix', or 'none'
+        no_color       => false,
+        ascii_mode     => false,
+        spinner_frames => \@frames,
+        task_max_logs  => 4,
+    );
+
+=head2 C<win32_backend( )> / C<no_color( )> / C<ascii_mode( )> / C<spinner_frames( )>
+
+Read-only attribute accessors. C<win32_backend> returns C<'win32_api'>, C<'affix'>, or C<'none'>.
+
+=head1 CAPABILITY & TERMINAL METHODS
+
+=head2 C<is_ci( )> / C<is_tty( )> / C<supports_raw( )> / C<is_interactive( )>
+
+C<is_tty> is true when C<STDIN> and C<STDOUT> are terminals and not in CI. C<is_interactive> is true when both
+C<is_tty> and C<supports_raw> hold.
+
+=head2 C<get_size( )> / C<show_cursor( )> / C<hide_cursor( )> / C<enter_alt_screen( )> / C<leave_alt_screen( )>
+
+Terminal geometry and screen-buffer helpers.
+
+=head2 C<enable_raw( )> / C<restore( )> / C<cleanup_process( )> / C<read_key( [$timeout] )>
+
+Raw input engine returning normalized key tokens (C<UP>, C<DOWN>, C<LEFT>, C<RIGHT>, C<ENTER>, C<SPACE>, C<BACKSPACE>,
+C<TAB>, C<ESC>, C<CTRL_C>, or decoded UTF-8 characters).
+
+=head1 STYLING & WIDGETS
+
+=head2 C<bold($s)> / C<dim($s)> / C<rev($s)> / C<red($s)> / C<green($s)> / C<yellow($s)> / C<magenta($s)> / C<cyan($s)> / C<gray($s)>
+
+ANSI styling helpers honoring C<no_color>.
+
+=head2 C<sym( $name )>
+
+Returns Unicode box-drawing/status glyphs or ASCII equivalents when C<ascii_mode> is active (C<branch_item>,
+C<branch_last>, C<branch_vert>, C<branch_none>, C<node_open>, C<node_close>, C<node_leaf>, C<pass_icon>, C<fail_icon>,
+C<wait_icon>, C<rule_char>, C<scroll_up>, C<scroll_down>).
+
+=head2 C<ask_bool( $prompt, [$default] )> / C<ask_string( $prompt, [$default] )> / C<select( $title, @options )>
+
+Interactive prompts with cooked C<E<lt>STDINE<gt>> fallbacks on non-raw TTYs and automatic default return when non-TTY.
+
+=head2 C<toggle_tree( $title, \@items )>
+
+Hierarchical checkbox tree supporting C<children> or flat C<depends_on> parent gating; returns C<< { id => 0|1 } >>.
+
+=head2 C<show_deps( $plan_tree, [$use_alt] )>
+
+Scrollable, collapsible dependency plan viewer with status badges (C<[INSTALL]>, C<[UPGRADE]>, C<[CACHED]>,
+C<[SYSTEM]>) and detail toggle (C<d>), or formatted plain-text table fallback.
+
+=head2 C<task_reset( )> / C<task_add( $id, $label )> / C<task_update( $id, $status, [$detail] )> / C<task_log( $msg )> / C<task_render( )> / C<task_finish( )>
+
+Live multi-line task progress monitor with animated spinners and rolling log tail (linear log output when
+non-interactive).
+
+=head1 ENVIRONMENT
+
+C<NO_COLOR>, C<FORCE_COLOR>, C<CLICOLOR_FORCE>, C<TERM>, C<LANG>, C<LC_ALL>, C<XENO_ASCII>, C<CI>,
+C<CONTINUOUS_INTEGRATION>, C<LINES>, C<COLUMNS>, C<WT_SESSION>.
+
+=head1 SEE ALSO
+
+L<Xeno::CLI>, L<Xeno::Resolver>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

@@ -111,3 +111,28 @@ class Xeno::Provider::Scoop v0.0.1 : isa(Xeno::Provider) {
 };
 #
 1;
+
+=pod
+
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Provider::Scoop - Windows user-space Scoop package provider
+
+=head1 SYNOPSIS
+
+    xeno search scoop::ninja
+    xeno install scoop::ninja
+
+=head1 DESCRIPTION
+
+Non-mutating user-space Windows provider for C<scoop::>. Detects C<scoop> on C<PATH> or under
+C<%USERPROFILE%\scoop\shims\scoop.cmd>, reads manifest JSON via C<scoop cat> (falling back to C<scoop info>), searches
+buckets, and installs into C<%SCOOP%\apps> without administrator rights.
+
+=head1 SEE ALSO
+
+L<Xeno::Provider::Winget>, L<Xeno::Provider>
+
+=cut

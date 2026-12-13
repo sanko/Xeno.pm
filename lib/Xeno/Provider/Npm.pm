@@ -101,6 +101,31 @@ class Xeno::Provider::Npm v0.0.1 : isa(Xeno::Provider) {
             }
         );
     }
-    }
-    #
-    1;
+};
+#
+1;
+
+=pod
+
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Provider::Npm - npm and Bun package provider
+
+=head1 SYNOPSIS
+
+    xeno install npm::typescript@^5.0
+    xeno install bun::prettier
+
+=head1 DESCRIPTION
+
+Sandboxed provider for C<npm::> and C<bun::>. Discovers versions via C<npm view ... versions --json> (with
+C<registry.npmjs.org> HTTPS JSON fallback), installs into an isolated prefix inside L<Xeno::Store>, and exposes
+C<node_modules/.bin> on C<bin_dirs>.
+
+=head1 SEE ALSO
+
+L<Xeno::Provider>
+
+=cut

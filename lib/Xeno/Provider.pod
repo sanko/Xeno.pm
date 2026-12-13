@@ -1,109 +1,162 @@
+=pod
+
 =encoding utf-8
 
 =head1 NAME
 
-Xeno::Provider - Base class for external package providers
+Xeno::Provider - Base adapter contract and ecosystem registry for Xeno package providers
 
 =head1 SYNOPSIS
 
-    class Your::Provider :isa(Xeno::Provider) {
-        sub id ()                 { 'myprov' }
-        sub is_system_mutating () { false }
-        sub supports_cross ()     { true }
-        sub available ()          { defined $this->find_bin('mytool') }
-        #
-        method info ( $spec, %opts ) { ... }
-        method install ( $spec, %opts ) { ... }
-    };
-
-    # Using it directly
     use v5.40;
-    use Xeno::Provider;
+    use experimental qw[class builtin];
 
-    my $p = Xeno::Provider::Github->new( token => $ENV{GITHUB_TOKEN} );
+    class Xeno::Provider::MyPM : isa(Xeno::Provider) {
+        method id ()             {'mypm'}
+        method supports_cross () {false}
+        method available ()      { defined $self->find_bin('mypm') }
 
-    say $p->id;
-    say 'available' if $p->available;
+        method info ( $spec, %opts ) {
+            ...
+            return $self->system_receipt( $spec->name, $ver );
+        }
 
-    my $info = $p->info('jqlang/jq@1.7.1');
-    my $receipt = $p->install( 'jqlang/jq@1.7.1', abi => $abi );
+        method install ( $spec, %opts ) {
+            return $self->install_staged(
+                name    => $spec->name,
+                version => $ver,
+                abi     => $opts{abi},
+                builder => sub ($work) {
+                    ...
+                    return { include_dirs => [...], lib_dirs => [...] };
+                }
+            );
+        }
+    }
 
 =head1 DESCRIPTION
 
-C<Xeno::Provider> defines the small contract shared by provider adapters that resolve, download, or delegate
-installation to an external ecosystem (GitHub releases, C<xrepo>, and future C<vcpkg>/C<conan>/C<scoop> style
-integrations).
+C<Xeno::Provider> defines the shared interface implemented by external package managers, binary release fetchers, and
+language ecosystem adapters. Every provider yields a standard L<Xeno::Receipt> either pointing to a read-only/system
+installation (C<source =E<gt> 'system'>) or promoted atomically into L<Xeno::Store> (C<source =E<gt> 'sandbox'>).
 
-Subclasses override the behavior methods and receive a common set of collaborating objects: a command runner, a
-L<Xeno::Store>, a L<Xeno::Fetch>, and an C<HTTP::Tiny> client. Providers return standard L<Xeno::Receipt> objects after
-promoting artifacts into the Xeno store, so resolution and consumer projections stay uniform.
+=head1 REGISTERED PROVIDERS
+
+=head2 First-Party & Read-Only Locators
+
+=over
+
+=item * C<recipe> - Native declarative recipes from L<Xeno::Repo> (sandboxed).
+
+=item * C<dist> - Recipes bundled inside the active distribution's C<recipes/> or C<share/recipes/>.
+
+=item * C<pkgconfig> - Pure-Perl C<.pc> parser via L<Xeno::Probe> (read-only).
+
+=item * C<cmake> - Pure-Perl C<*Config.cmake> scanner and C<cmake --find-package> via L<Xeno::Probe> (read-only).
+
+=item * C<alien> - CPAN C<Alien::*> bridge (read-only via L<Xeno::Probe>, plus MetaCPAN search and optional C<cpanm> staged install via L<Xeno::Provider::Alien>).
+
+=item * C<system> - Read-only host/sysroot binary, C<.pc>, header, and library locator via L<Xeno::Probe>.
+
+=back
+
+=head2 Sandboxed Release & Language Providers
+
+=over
+
+=item * C<github> (L<Xeno::Provider::Github>) - Scores GitHub Release assets against target L<Xeno::ABI> and stages binaries/libs.
+
+=item * C<xrepo> (L<Xeno::Provider::xrepo>) - Delegates to C<xrepo>/C<xmake> and translates C<xrepo fetch --json> into receipts.
+
+=item * C<vcpkg> (L<Xeno::Provider::Vcpkg>) - Triplet-aware C<vcpkg> integration.
+
+=item * C<conan> (L<Xeno::Provider::Conan>) - Conan 1/2 query and staged C<PkgConfigDeps> installs.
+
+=item * C<conda> (L<Xeno::Provider::Conda>) - Conda / Mamba / Micromamba C<conda-forge> staged environments.
+
+=item * C<scoop> (L<Xeno::Provider::Scoop>) - Windows user-space local package installs (non-mutating).
+
+=item * C<nix> (L<Xeno::Provider::Nix>) - Isolated C</nix/store> builds on Linux/macOS.
+
+=item * C<nuget> (L<Xeno::Provider::Nuget>) - Pure-Perl NuGet v3 flatcontainer ZIP extraction with RID native library discovery.
+
+=item * C<cargo> (L<Xeno::Provider::Cargo>) - Rust crates.io binary installs with cross-target triple support.
+
+=item * C<go> (L<Xeno::Provider::Go>) - Go module installs with C<GOBIN>/C<GOOS>/C<GOARCH> staging.
+
+=item * C<uv> / C<pip> (L<Xeno::Provider::Uv>) - PyPI JSON discovery and isolated C<uv>/C<venv> staging.
+
+=item * C<npm> / C<bun> (L<Xeno::Provider::Npm>) - npm registry / CLI staged tool installs.
+
+=back
+
+=head2 System Package-Manager Providers (Explicit Opt-In, Host-Only)
+
+All system providers inherit from L<Xeno::Provider::System>, set C<is_system_mutating =E<gt> true> and C<supports_cross
+=E<gt> false>, and are refused for foreign target ABIs:
+
+=over
+
+=item * C<apt> (L<Xeno::Provider::Apt>) - Linux / Android Termux
+
+=item * C<brew> (L<Xeno::Provider::Brew>) - macOS / Linuxbrew
+
+=item * C<dnf> (L<Xeno::Provider::Dnf>) & C<yum> (L<Xeno::Provider::Yum>) - Fedora / RHEL
+
+=item * C<pacman> (L<Xeno::Provider::Pacman>) - Arch Linux / MSYS2 Windows
+
+=item * C<apk> (L<Xeno::Provider::Apk>) - Alpine Linux
+
+=item * C<zypper> (L<Xeno::Provider::Zypper>) - openSUSE
+
+=item * C<pkg> (L<Xeno::Provider::Pkg>) - FreeBSD / DragonFly BSD
+
+=item * C<winget> (L<Xeno::Provider::Winget>) - Windows
+
+=back
 
 =head1 CONSTRUCTOR AND ATTRIBUTES
 
-=head2 C<new( ... )>
-
-    my $provider = My::Provider->new(
-        cmd_runner  => sub { system @_ },   # or a coderef/object for tests
-        bin_path    => '/path/to/tool',
+    my $p = $cls->new(
         store       => $store,
         fetch       => $fetch,
-        http_client => $http
+        http_client => $http,
+        cmd_runner  => sub ( $op, $cmd_aref ) { ... },
+        bin_path    => '/path/to/bin'
     );
 
-Missing C<store>, C<fetch>, and C<http_client> collaborators are constructed with defaults during object adjustment.
+=head1 CONTRACT METHODS
 
-=head2 C<bin_path( )>
+=head2 C<id( )> / C<available( )> / C<supported_oses( )> / C<supports_os( [$os] )>
 
-Optional explicit path to the provider's CLI executable.
+Metadata and availability predicates.
 
-=head1 INTERFACE
+=head2 C<is_system_mutating( )> / C<supports_cross( )>
 
-=head2 C<id( )>
+Sandboxing and cross-target capabilities checked by L<Xeno::Resolver>.
 
-Returns the short provider identifier (for example C<github> or C<xrepo>). Subclasses must implement this.
+=head2 C<info( $spec, %opts )> / C<search( $query, %opts )> / C<install( $spec, %opts )>
 
-=head2 C<is_system_mutating( )>
+Discovery, search, and installation operations returning L<Xeno::Receipt> objects or search hit hashrefs.
 
-Returns true when installing through this provider mutates the host system. Defaults to false.
+=head1 SUBCLASS HELPERS
 
-=head2 C<supports_cross( )>
+=head2 C<find_bin( $name )> / C<find_tool( @names )> / C<capture( @cmd )> / C<run_cmd( @cmd )>
 
-Returns true when the provider can target cross-compilation ABIs. Defaults to false.
+Process and executable helpers honoring injected C<bin_path> and C<cmd_runner> callbacks for hermetic testing.
 
-=head2 C<available( )>
+=head2 C<sudo_prefix( )> / C<normalize_version( $raw )> / C<system_receipt( $name, $ver, %fields )>
 
-Returns true when the provider's backing tool or network service is usable. Defaults to false.
+Shared utilities for host package managers.
 
-=head2 C<search( $query, %opts )>
+=head2 C<install_staged( %args )>
 
-Returns provider-specific search results. Defaults to an empty list.
-
-=head2 C<info( $spec, %opts )>
-
-Returns a hashref describing a package or release. Defaults to C<undef>.
-
-=head2 C<install( $spec, %opts )>
-
-Installs (or promotes) the requested package and returns a L<Xeno::Receipt>. Subclasses must implement this.
-
-=head1 HELPERS
-
-=head2 C<find_bin( $bin )>
-
-Returns C<bin_path> when set, otherwise searches C<PATH> for C<$bin>.
-
-=head2 C<capture( @cmd )>, C<run_cmd( @cmd )>
-
-Execute a command through the configured runner, either capturing and returning output or running it in inherited
-streams.
-
-=head2 C<supported_oses( )>, C<supports_os( $target_os )>
-
-Return the provider's OS allow-list and test whether a target OS is supported.
+Computes a deterministic store digest, prepares C<.work/E<lt>digest12E<gt>/stage>, invokes C<builder =E<gt> sub ($work)
+{ ... }>, and atomically promotes the resulting L<Xeno::Receipt> into L<Xeno::Store>.
 
 =head1 SEE ALSO
 
-L<Xeno::Provider::Github>, L<Xeno::Provider::xrepo>, L<Xeno::Store>, L<Xeno::Fetch>, L<Xeno::Receipt>
+L<Xeno>, L<Xeno::Resolver>, L<Xeno::Probe>, L<Xeno::Receipt>, L<Xeno::Store>
 
 =head1 AUTHOR
 

@@ -144,6 +144,31 @@ class Xeno::Provider::Conda v0.0.1 : isa(Xeno::Provider) {
             }
         );
     }
-    }
-    #
-    1;
+};
+#
+1;
+
+=pod
+
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Provider::Conda - Conda / Mamba / Micromamba conda-forge provider
+
+=head1 SYNOPSIS
+
+    xeno install conda::libpng@^1.6
+    xeno install micromamba::zlib
+
+=head1 DESCRIPTION
+
+Sandboxed provider for C<conda::>, C<mamba::>, and C<micromamba::>. Auto-detects C<micromamba>, C<mamba>, or C<conda>,
+queries C<conda-forge> JSON metadata, passes C<--platform> for cross targets, and creates isolated prefix environments
+inside L<Xeno::Store> (scanning both Windows C<Library/> and POSIX C<include/>/C<lib/> layouts).
+
+=head1 SEE ALSO
+
+L<Xeno::Provider>, L<Xeno::ABI>
+
+=cut

@@ -31,3 +31,26 @@ class Xeno::Provider::Apk v0.0.1 : isa(Xeno::Provider::System) {
 };
 #
 1;
+
+=pod
+
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Provider::Apk - Alpine Linux APK package provider
+
+=head1 SYNOPSIS
+
+    xeno install apk::zlib-dev
+
+=head1 DESCRIPTION
+
+Adapter for Alpine's C<apk> (C<apk::>) on C<linux>. Queries C<apk info -W> / C<apk search -a> and installs via C<apk
+add> (with C<sudo> when non-root).
+
+=head1 SEE ALSO
+
+L<Xeno::Provider::System>, L<Xeno::Provider>
+
+=cut

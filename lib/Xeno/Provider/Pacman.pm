@@ -34,3 +34,27 @@ class Xeno::Provider::Pacman v0.0.1 : isa(Xeno::Provider::System) {
 };
 #
 1;
+
+=pod
+
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Provider::Pacman - Arch Linux and MSYS2 Pacman package provider
+
+=head1 SYNOPSIS
+
+    xeno install pacman::zlib
+    xeno info pacman::mingw-w64-x86_64-SDL3
+
+=head1 DESCRIPTION
+
+Adapter for C<pacman> (C<pacman::>) on C<linux> and C<windows> (MSYS2). Queries local packages via C<pacman -Q> and
+falls back to sync repositories via C<pacman -Si>, installing with C<pacman -S --noconfirm>.
+
+=head1 SEE ALSO
+
+L<Xeno::Provider::System>, L<Xeno::Provider>
+
+=cut

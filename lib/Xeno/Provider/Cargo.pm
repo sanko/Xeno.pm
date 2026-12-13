@@ -94,3 +94,28 @@ class Xeno::Provider::Cargo v0.0.1 : isa(Xeno::Provider) {
         );
     }
 } 1;
+
+=pod
+
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Provider::Cargo - Rust crates.io binary provider
+
+=head1 SYNOPSIS
+
+    xeno search cargo::ripgrep
+    xeno install cargo::ripgrep@^14.0
+
+=head1 DESCRIPTION
+
+Sandboxed provider for Rust binary crates via C<cargo> (C<cargo::>). Queries C<cargo search>, maps cross-compile
+targets to Rust triples (e.g. C<x86_64-unknown-linux-gnu>, C<aarch64-pc-windows-msvc>), and stages C<cargo install
+--root> builds into L<Xeno::Store>.
+
+=head1 SEE ALSO
+
+L<Xeno::Provider>, L<Xeno::ABI>
+
+=cut

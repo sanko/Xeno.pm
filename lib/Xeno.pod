@@ -11,11 +11,15 @@ Xeno - Cross-ecosystem C/C++ package resolver, sandboxed builder, and FFI/XS met
     use v5.40;
     use Xeno;
 
-    # In Makefile.PL for XS extensions (automatically matches perl's compiled ABI):
+    # In Makefile.PL (ExtUtils::MakeMaker) matching Perl's compiled ABI:
     my %xs = Xeno->xs_args('libsdl3@^3.4');
 
-    # Or from CPAN META.json's x_xeno section:
+    # In Build.PL (Module::Build):
+    my %mb = Xeno->mb_args('libsdl3@^3.4');
+
+    # Or declaratively from CPAN META.json's x_xeno section:
     my %meta_xs = Xeno->xs_args_from_meta('META.json');
+    my %meta_mb = Xeno->mb_args_from_meta('META.json');
 
     # For FFI (Affix / FFI::Platypus):
     my $sdl = Xeno->receipt('libsdl3@^3.4');
@@ -28,11 +32,34 @@ Xeno - Cross-ecosystem C/C++ package resolver, sandboxed builder, and FFI/XS met
 =head1 DESCRIPTION
 
 C<Xeno> is the top-level programmatic facade over L<Xeno::Resolver>, L<Xeno::Build>, L<Xeno::Store>, L<Xeno::Probe>,
-L<Xeno::Lockfile>, and L<Xeno::Meta>.
+L<Xeno::Repo>, L<Xeno::Lockfile>, L<Xeno::Meta>, and L<Xeno::Alien>.
 
-When imported normally in modules, scripts, or C<Makefile.PL>, C<use Xeno;> leaves the caller's namespace completely
-clean. When C<caller(0)> detects package C<main> executing via C<-e>, C<-E>, or standard input (C<->), C<:dsl>
-functions are automatically exported unless suppressed with C<use Xeno ();>.
+When imported normally in modules, scripts, C<Makefile.PL>, or C<Build.PL>, C<use Xeno;> leaves the caller's namespace
+completely clean. When C<caller(0)> detects package C<main> executing via C<-e>, C<-E>, or standard input (C<->),
+C<:dsl> functions are automatically exported unless suppressed with C<use Xeno ();>.
+
+=head1 CLI OVERVIEW
+
+Xeno ships the C<xeno> command-line tool (L<Xeno::CLI>) with an interactive terminal UI (L<Xeno::UX>, falling back
+cleanly to C<Affix> or plain-text mode when C<Win32::API> is absent):
+
+    xeno install libsdl3@^3.4 --menu      # Interactive feature selection & live task monitor
+    xeno info curl                        # Read-only metadata, options, and install status
+    xeno info --depgraph --format dot curl
+    xeno fetch --cflags --libs fmt        # Compiler & linker flags
+    xeno search xrepo::ffmpeg             # Search recipes and external providers
+    xeno exec ninja -- --version          # Run inside package environment
+    xeno env --shell pwsh libsdl3         # Print shell environment delta
+    xeno lock -f xeno.lock zlib fmt       # Generate cross-target lockfile
+    xeno install --locked --lock xeno.lock
+    xeno list -v                          # List installed store slots
+    xeno scan                             # Verify store integrity
+    xeno export -o fmt.tar.gz fmt         # Portable store slot export/import
+    xeno import -i fmt.tar.gz
+    xeno gc --dry-run                     # Mark-and-sweep unreferenced store slots
+    xeno providers --all                  # List available package providers
+    xeno doctor                           # Diagnose compilers, tools, FFI, and store health
+    xeno new mylib --github owner/mylib   # Scaffold a new recipe
 
 =head1 CONSTRUCTOR AND ATTRIBUTES
 
@@ -46,6 +73,7 @@ functions are automatically exported unless suppressed with C<use Xeno ();>.
         dist_dirs   => \@dist_dirs,
         recipe_dirs => \@recipe_dirs,
         repo_dir    => $repo_dir,
+        repo        => $repo,
         probe_opts  => \%probe_opts
     );
 
@@ -57,20 +85,21 @@ Creates an isolated C<Xeno> session instance.
 
 Returns the process-wide default C<Xeno> singleton used when calling class methods or exported DSL functions.
 
-=head2 C<store( )> / C<target_abi( )> / C<host_abi( ... )> / C<perl_abi( ... )> / C<no_system( )>
+=head2 C<store( )> / C<target_abi( )> / C<host_abi( )> / C<perl_abi( ... )> / C<no_system( )> / C<repo( )>
 
-Accessors and ABI helpers. C<< Xeno->host_abi >> and C<< Xeno->perl_abi >> delegate to L<Xeno::ABI>.
+Accessors and ABI helpers. C<< Xeno->perl_abi >> delegates to L<Xeno::ABI/perl_abi( [...] )>; use L<Xeno::ABI/host_abi(
+[...] )> when querying the host ABI without an instance. C<repo()> lazily constructs a L<Xeno::Repo> registry manager.
 
 =head1 METHODS AND DSL FUNCTIONS
 
-=head2 C<install( @specs, [...] )>
+=head2 C<install( @specs, [...] )> / C<ensure( @specs, [...] )>
 
     my $receipt = Xeno->install('libsdl3@^3.4', with => ['wayland']);
     # Or in -e one-liner: install 'ninja';
 
 Resolves, builds (when not already cached in store/system), pins root artifacts in C<.roots/>, and returns the combined
-transitive L<Xeno::Receipt> (or list of closures in list context). Supports C<locked =E<gt> true> and C<lockfile =E<gt>
-$path>.
+transitive L<Xeno::Receipt> (or list of closures in list context). Supports C<locked =E<gt> true>, C<lockfile =E<gt>
+$path>, C<force =E<gt> true>, and C<skip_test =E<gt> true>. C<ensure(...)> is an alias for C<install(...)>.
 
 =head2 C<resolve( @specs, [...] )>
 
@@ -100,6 +129,13 @@ Perl's own compiler) and returns L<ExtUtils::MakeMaker>-compatible C<INC> and C<
 Reads C<x_xeno> from C<META.json> / C<MYMETA.json> via L<Xeno::Meta>, resolves tools and target dependencies, and
 returns C<xs_args>.
 
+=head2 C<mb_args( @specs, [...] )> / C<mb_args_from_meta( [$meta_path, ...] )>
+
+    my %mb_args = Xeno->mb_args('zlib@^1.3');
+    # ( include_dirs => [...], extra_compiler_flags => [...], extra_linker_flags => [...] )
+
+L<Module::Build> equivalents of C<xs_args> and C<xs_args_from_meta>, targeting L<Xeno::ABI/perl_abi( [...] )>.
+
 =head2 C<env( @specs, [...] )>
 
     my $merged_env = Xeno->env('libsdl3');
@@ -114,15 +150,17 @@ C<PKG_CONFIG_PATH>, C<CMAKE_PREFIX_PATH>) for C<@specs>.
 Applies the runtime environment of C<$receipt_or_spec> onto C<%ENV> in place (ensuring Windows transitive DLLs and tool
 paths are active before FFI loading).
 
-=head2 C<info( @specs, [...] )>
+=head2 C<info( $spec, [...] )>
 
-    my $receipt = Xeno->info('zlib');
+    my $info = Xeno->info('zlib');
 
-Alias for C<receipt(...)>; returns the resolved L<Xeno::Receipt> without pinning roots.
+Performs a B<read-only> inspection of C<$spec> (checking recipes, store, system probes, or explicit providers without
+triggering downloads or builds) and returns a metadata hashref including C<version>, C<installed>, C<driver>,
+C<options>, C<requires>, C<extsources>, and C<receipt> (when installed).
 
 =head2 C<test( @specs, [...] )>
 
-    my $receipt = Xeno->test('zlib', skip_test => 1);
+    my $receipt = Xeno->test('zlib', skip_test => true);
 
 Forces recipe-backed packages to rebuild and runs their C<test>/C<on_test> verification hooks. C<skip_test =E<gt> true>
 rebuilds without running the hook.
@@ -150,11 +188,28 @@ Returns a hashref of raw arrays suitable for build-system or FFI integrations.
 Combines C<$specs> (a spec or arrayref of specs) into one receipt, applies its runtime environment to C<base_env>
 (default C<%ENV>), and returns the combined receipt, the merged environment, and only the changed keys.
 
-=head2 C<search( $pattern, [...] )>
+=head2 C<lock( \@specs, [...] )> / C<install_locked( [$lockfile, ...] )>
+
+    my $lock = Xeno->lock(['zlib', 'fmt'], file => 'xeno.lock');
+    my @receipts = Xeno->install_locked('xeno.lock');
+
+Generates, merges, and installs deterministic multi-target lockfiles via L<Xeno::Lockfile>.
+
+=head2 C<list( [...] )> / C<export_package( $target, $dest, [...] )> / C<import_package( $src, [...] )>
+
+    my @installed = Xeno->list( name => 'fmt' );
+    Xeno->export_package('fmt', 'fmt-11.0.2.tar.gz');
+    my $receipt = Xeno->import_package('fmt-11.0.2.tar.gz');
+
+Lists installed store receipts (filterable by C<name>, C<version>, and C<abi_key>) and exports or imports relocatable
+store slots.
+
+=head2 C<search( $pattern, [...] )> / C<update( [...] )>
 
     my @hits = Xeno->search('zlib');
+    Xeno->update;
 
-Searches configured recipe repositories via L<Xeno::Repo>.
+Searches or updates configured recipe repositories via L<Xeno::Repo>.
 
 =head2 C<providers( [...] )>
 
@@ -165,7 +220,8 @@ Lists registered providers filtered by the active target/host OS (or all provide
 
 =head1 SEE ALSO
 
-L<Xeno::Resolver>, L<Xeno::Build>, L<Xeno::Store>, L<Xeno::Lockfile>, L<Xeno::Meta>, L<Xeno::Receipt>, L<Xeno::ABI>
+L<Xeno::Provider>, L<Xeno::Alien>, L<Xeno::Resolver>, L<Xeno::Build>, L<Xeno::Store>, L<Xeno::Repo>, L<Xeno::Patch>,
+L<Xeno::Lockfile>, L<Xeno::Meta>, L<Xeno::Receipt>, L<Xeno::ABI>, L<Xeno::CLI>, L<Xeno::UX>
 
 =head1 AUTHOR
 

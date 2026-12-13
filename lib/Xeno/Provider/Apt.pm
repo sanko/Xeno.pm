@@ -29,3 +29,28 @@ class Xeno::Provider::Apt v0.0.1 : isa(Xeno::Provider::System) {
 };
 #
 1;
+
+=pod
+
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Provider::Apt - Debian, Ubuntu, and Termux APT package provider
+
+=head1 SYNOPSIS
+
+    xeno install apt::zlib1g-dev
+    xeno info apt::libcurl4-openssl-dev
+
+=head1 DESCRIPTION
+
+Adapter for C<apt-cache> / C<apt-get> (C<apt::>), supported on C<linux> and C<android> (Termux). Requires both
+C<apt-cache> and C<apt-get> on C<PATH>. Normalizes Debian epoch/dfsg/Ubuntu revisions against version constraints and
+invokes C<apt-get install -y> (with C<sudo> when non-root). Host-only and explicit opt-in.
+
+=head1 SEE ALSO
+
+L<Xeno::Provider::System>, L<Xeno::Provider>
+
+=cut

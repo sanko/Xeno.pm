@@ -50,3 +50,27 @@ class Xeno::Provider::Brew v0.0.1 : isa(Xeno::Provider::System) {
 };
 #
 1;
+
+=pod
+
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Provider::Brew - Homebrew package provider for macOS and Linux
+
+=head1 SYNOPSIS
+
+    xeno install brew::curl
+    xeno search brew::sdl
+
+=head1 DESCRIPTION
+
+Adapter for Homebrew (C<brew::>), supported on C<macosx> and C<linux>. Queries formulae and casks via C<brew info
+--json=v2>, searches via C<brew search>, and installs via C<brew install>. Host-only and explicit opt-in.
+
+=head1 SEE ALSO
+
+L<Xeno::Provider::System>, L<Xeno::Provider>
+
+=cut

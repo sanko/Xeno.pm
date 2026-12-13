@@ -224,4 +224,33 @@ class Xeno::Provider::xrepo v0.0.1 : isa(Xeno::Provider) {
         my $abi = $opts{abi} // Xeno::ABI->host_abi;
         return $self->install_and_fetch( $spec, $abi );
     }
-} 1;
+};
+#
+1;
+
+=pod
+
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Provider::xrepo - Xmake / xrepo C/C++ package provider
+
+=head1 SYNOPSIS
+
+    xeno search xrepo::zlib
+    xeno info xrepo::ffmpeg
+    xeno install xrepo::libsdl3@^3.4[+wayland,-x11]
+
+=head1 DESCRIPTION
+
+Adapter for C<xrepo> / C<xmake> (C<xrepo::> and C<xmake::> alias). Translates L<Xeno::Spec> options and target
+L<Xeno::ABI> (C<xrepo_plat>, C<xrepo_arch>, C<shared>/C<static>, C<mode>) into C<-p -a -m -k --configs=...> flags,
+supports C<info>, C<search>, and C<install_and_fetch> (C<xrepo install -y> followed by C<xrepo fetch --json>), and
+normalizes fetched metadata into a L<Xeno::Receipt>.
+
+=head1 SEE ALSO
+
+L<Xeno::Provider>, L<Xeno::ABI>, L<Xeno::Receipt>
+
+=cut
