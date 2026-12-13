@@ -1136,6 +1136,7 @@ class Xeno::CLI v0.0.1 {
     }
 
     method cmd_doctor ( $session, @args ) {
+        binmode STDOUT;
         my $json = false;
         my $pre  = make_parser();
         $pre->getoptionsfromarray( \@args, 'json' => \$json );
@@ -1144,14 +1145,14 @@ class Xeno::CLI v0.0.1 {
             push @checks, { category => $cat, name => $name, status => $status, detail => $detail };
         }
 
-        # 1. Perl & ABI
+        # Perl & ABI
         my $host_abi = $session->host_abi;
         my $perl_abi = $session->perl_abi;
         add_check( 'Perl', 'Perl Version', 'ok', sprintf( "v%vd ($^O)", $^V ) );
         add_check( 'ABI',  'Host ABI',     'ok', $host_abi->abi_key );
         add_check( 'ABI',  'Perl ABI',     'ok', $perl_abi->abi_key );
 
-        # 2. Compiler Toolchain
+        # Compiler Toolchain
         if ( eval { require ExtUtils::CBuilder; 1 } ) {
             my $cb = ExtUtils::CBuilder->new( quiet => 1 );
             open my $old_err, '>&', \*STDERR;
@@ -1176,7 +1177,7 @@ class Xeno::CLI v0.0.1 {
             add_check( 'Compiler', 'ExtUtils::CBuilder', 'warn', 'ExtUtils::CBuilder missing' );
         }
 
-        # 3. Build & Package Tools on PATH
+        # Build & Package Tools on PATH
         for my $tool (qw[cmake ninja git cpanm xrepo xmake pkg-config pkgconf]) {
             my $bin = Xeno::Util::find_in_env_path( $tool, \%ENV, $host_abi );
             if ( defined $bin ) {
@@ -1188,7 +1189,7 @@ class Xeno::CLI v0.0.1 {
             }
         }
 
-        # 4. Terminal & UX Engine
+        # Terminal & UX Engine
         add_check( 'Terminal', 'Interactive TTY', ( $ux->is_tty ? 'ok' : 'info' ), ( $ux->is_tty ? 'yes' : 'no' ) );
         add_check(
             'Terminal', 'Raw Mode FFI',
@@ -1198,13 +1199,13 @@ class Xeno::CLI v0.0.1 {
         add_check( 'Terminal', 'Color Output',   ( $ux->no_color   ? 'info' : 'ok' ), ( $ux->no_color   ? 'disabled'       : 'enabled' ) );
         add_check( 'Terminal', 'Unicode Glyphs', ( $ux->ascii_mode ? 'info' : 'ok' ), ( $ux->ascii_mode ? 'ASCII fallback' : 'UTF-8' ) );
 
-        # 5. Network & SSL Connectivity
+        # Network & SSL Connectivity
         if ( eval { require HTTP::Tiny; 1 } ) {
             my $has_ssl = eval { require IO::Socket::SSL; 1 } ? true : false;
             add_check( 'Network', 'IO::Socket::SSL', ( $has_ssl ? 'ok' : 'info' ), ( $has_ssl ? 'available' : 'absent (OS fallback active)' ) );
         }
 
-        # 6. Store Integrity
+        # Store Integrity
         my $store     = $session->store;
         my @installed = $store->list_installed;
         my @broken    = grep { $_->{status} ne 'ok' } $store->scan_packages;

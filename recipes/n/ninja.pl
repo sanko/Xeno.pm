@@ -59,7 +59,7 @@ on_install sub ($ctx) {
         $ctx->run_driver('cmake');
         return;
     }
-    my $exe     = $ctx->is_windows ? 'ninja.exe' : 'ninja';
+    my $exe      = $ctx->is_windows ? 'ninja.exe' : 'ninja';
     my $root_exe = File::Spec->catfile( $ctx->src_dir, $exe );
     my $bin_dir  = File::Spec->catdir( $ctx->stage_dir, 'bin' );
     my $bin_exe  = File::Spec->catfile( $bin_dir, $exe );
@@ -74,5 +74,5 @@ on_install sub ($ctx) {
 on_test sub ($ctx) {
     my $exe = File::Spec->catfile( $ctx->stage_dir, 'bin', ( $ctx->is_windows ? 'ninja.exe' : 'ninja' ) );
     die "Expected ninja binary at '$exe'\n" unless -f $exe;
-    $ctx->run( $exe, '--version' ) unless $ctx->is_cross;
+    $ctx->run( $exe, '--version' )          unless $ctx->is_cross;
 };

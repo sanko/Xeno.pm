@@ -2,30 +2,32 @@ use v5.40;
 use experimental qw[class builtin];
 #
 class Xeno::Provider::Nix v0.0.1 : isa(Xeno::Provider::System) {
-    use File::Spec     ();
-    use Xeno::Provider ();
+    use File::Spec ();
+    use Xeno::Provider         ();
     use Xeno::Provider::System ();
-    use Xeno::Receipt  ();
-    use Xeno::Spec     ();
-    use Xeno::Util     ();
+    use Xeno::Receipt          ();
+    use Xeno::Spec             ();
+    use Xeno::Util             ();
     #
     method id ()             {'nix'}
     method supported_oses () {qw[linux macosx]}
+
     method available () {
         return false unless $self->supports_os;
         defined $self->find_bin('nix');
     }
+
     method _info_attempts ($spec) {
         my $bin = $self->find_bin('nix') // return ();
-        return (
-            [ $bin, 'search', 'nixpkgs#' . $spec->name, '--json' ],
-            [ $bin, 'eval',   '--raw', 'nixpkgs#' . $spec->name . '.version' ]
-        );
+        return ( [ $bin, 'search', 'nixpkgs#' . $spec->name, '--json' ], [ $bin, 'eval', '--raw', 'nixpkgs#' . $spec->name . '.version' ] );
     }
+
     method _parse_info ( $out, $spec ) {
         if ( $out =~ /\A\s*\{/ ) {
             my $data;
-            try { $data = Xeno::Util::decode_json( $out, utf8 => false ) } catch ($e) { return undef };
+            try { $data = Xeno::Util::decode_json( $out, utf8 => false ) } catch ($e) {
+                return undef
+            };
             return undef unless ref($data) eq 'HASH';
             my $pkg = $spec->name;
             for my $k ( sort keys %$data ) {
@@ -42,11 +44,11 @@ class Xeno::Provider::Nix v0.0.1 : isa(Xeno::Provider::System) {
         return undef unless defined $ver && $ver =~ /\S/;
         return { version => $ver };
     }
+
     method install ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
-        my $info = $self->info( $spec, %opts )
-            // die "Nix package '" . $spec->to_string . "' not found or fails its version constraint\n";
-        my $bin = $self->find_bin('nix') // die "Provider 'nix' is not available\n";
+        my $info = $self->info( $spec, %opts ) // die "Nix package '" . $spec->to_string . "' not found or fails its version constraint\n";
+        my $bin  = $self->find_bin('nix')      // die "Provider 'nix' is not available\n";
         my ( $out, $rc ) = $self->capture( $bin, 'build', '--no-link', '--print-out-paths', 'nixpkgs#' . $spec->name );
         die "nix build failed for '" . $spec->name . "'\n" unless $rc == 0 && $out =~ /\S/;
         my ($prefix) = split /\r?\n/, $self->trim_text($out);

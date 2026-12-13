@@ -4,25 +4,28 @@ use experimental qw[class builtin];
 class Xeno::Provider::Pkg v0.0.1 : isa(Xeno::Provider::System) {
     use Xeno::Provider ();
     use Xeno::Provider::System ();
-    use Xeno::Spec ();
+    use Xeno::Spec             ();
     #
     method id ()             {'pkg'}
     method supported_oses () {qw[freebsd dragonfly]}
+
     method available () {
         return false unless $self->supports_os;
         defined $self->find_bin('pkg');
     }
     my sub normalize_freebsd_ver ($raw) {
         return undef unless defined $raw && $raw =~ /\S/;
-        ( my $v = $raw ) =~ s/\A\s+|\s+\z//g;
-        $v =~ s/,\d+\z//;    # PORTEPOCH
-        $v =~ s/_\d+\z//;    # PORTREVISION
+        ( my $v = $raw )                         =~ s/\A\s+|\s+\z//g;
+        $v                                       =~ s/,\d+\z//;         # PORTEPOCH
+        $v                                       =~ s/_\d+\z//;         # PORTREVISION
         return $v;
     }
+
     method _info_attempts ($spec) {
         my $bin = $self->find_bin('pkg') // return ();
         return ( [ $bin, 'rquery', '%v|%w', $spec->name ], [ $bin, 'info', $spec->name ] );
     }
+
     method _parse_info ( $out, $spec ) {
         if ( $out !~ /^\s*Version\s*:/m && $out =~ /\A([^|\r\n]+)(?:\|([^\r\n]*))?/ ) {
             my ( $ver, $home ) = ( $1, $2 );
@@ -36,7 +39,7 @@ class Xeno::Provider::Pkg v0.0.1 : isa(Xeno::Provider::System) {
         $ver = normalize_freebsd_ver($ver) // $ver;
         return { version => $ver, env => ( $home ? { XENO_HOMEPAGE => $home } : {} ) };
     }
-    method _install_bin ($spec)  { $self->find_bin('pkg') }
+    method _install_bin  ($spec) { $self->find_bin('pkg') }
     method _install_argv ($spec) { ( 'install', '-y', $spec->name ) }
 };
 #

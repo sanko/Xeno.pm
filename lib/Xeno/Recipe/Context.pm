@@ -12,20 +12,20 @@ class Xeno::Recipe::Context v0.0.1 {
     field $recipe           : param : reader = undef;
     field $options          : param = {};
     field $explicit_options : param = {};
-    field $requires         = [];
-    field $requires_tool    = [];
-    field $recommends       = [];
-    field $conflicts        = [];
-    field $private_deps     = {};
-    field $cflags           = [];
-    field $cxxflags         = [];
-    field $defines          = [];
-    field $ldflags          = [];
-    field $frameworks       = [];
-    field $libs             = [];
-    field $syslinks         = [];
-    field $policies         = {};
-    field $changed_opts     = {};
+    field $requires      = [];
+    field $requires_tool = [];
+    field $recommends    = [];
+    field $conflicts     = [];
+    field $private_deps  = {};
+    field $cflags        = [];
+    field $cxxflags      = [];
+    field $defines       = [];
+    field $ldflags       = [];
+    field $frameworks    = [];
+    field $libs          = [];
+    field $syslinks      = [];
+    field $policies      = {};
+    field $changed_opts  = {};
     #
     ADJUST {
         $host_abi //= Xeno::ABI->host_abi;
@@ -36,15 +36,15 @@ class Xeno::Recipe::Context v0.0.1 {
         $options          = { $options->%* };
         $explicit_options = { $explicit_options->%* };
     }
-    method plat ()       { $abi->os }
-    method os ()         { $abi->os }
-    method arch ()       { $abi->arch }
-    method crt ()        { $abi->libc }
-    method linkage ()    { $abi->linkage }
-    method host_os ()    { $host_abi->os }
-    method host_arch ()  { $host_abi->arch }
-    method is_plat (@p)  { $abi->is_plat(@p) }
-    method is_arch (@a)  { $abi->is_arch(@a) }
+    method plat ()      { $abi->os }
+    method os ()        { $abi->os }
+    method arch ()      { $abi->arch }
+    method crt ()       { $abi->libc }
+    method linkage ()   { $abi->linkage }
+    method host_os ()   { $host_abi->os }
+    method host_arch () { $host_abi->arch }
+    method is_plat (@p) { $abi->is_plat(@p) }
+    method is_arch (@a) { $abi->is_arch(@a) }
     method is_cross ()   { $abi->is_cross($host_abi) }
     method is_linux ()   { $abi->os eq 'linux' }
     method is_windows () { $abi->is_windows }
@@ -80,8 +80,8 @@ class Xeno::Recipe::Context v0.0.1 {
     }
     method options ()          { +{ $options->%* } }
     method explicit_options () { +{ $explicit_options->%* } }
-    method option     ($k)     { $options->{$k} }
-    method config     ($k)     { $options->{$k} }
+    method option         ($k) { $options->{$k} }
+    method config         ($k) { $options->{$k} }
     method config_was_set ($k) { $explicit_options->{$k} ? true : false }
     method config_changed ($k) { $changed_opts->{$k}     ? true : false }
 
@@ -91,22 +91,22 @@ class Xeno::Recipe::Context v0.0.1 {
         $changed_opts->{$k}     = true;
         return $self;
     }
-    method set_option ( $k, $v ) { $self->config_set( $k, $v ) }
-    method requires ()      { $requires->@* }
-    method requires_tool () { $requires_tool->@* }
-    method recommends ()    { $recommends->@* }
-    method conflicts ()     { $conflicts->@* }
-    method private_deps ()  { +{ $private_deps->%* } }
+    method set_option ( $k, $v )  { $self->config_set( $k, $v ) }
+    method requires ()            { $requires->@* }
+    method requires_tool ()       { $requires_tool->@* }
+    method recommends ()          { $recommends->@* }
+    method conflicts ()           { $conflicts->@* }
+    method private_deps ()        { +{ $private_deps->%* } }
     method is_private_dep ($name) { $private_deps->{$name} ? true : false }
-    method cflags ()        { $cflags->@* }
-    method cxxflags ()      { $cxxflags->@* }
-    method defines ()       { $defines->@* }
-    method ldflags ()       { $ldflags->@* }
-    method frameworks ()    { $frameworks->@* }
-    method libs ()          { $libs->@* }
-    method syslinks ()      { $syslinks->@* }
-    method policies ()      { +{ $policies->%* } }
-    method policy ($name)   { $policies->{$name} }
+    method cflags ()              { $cflags->@* }
+    method cxxflags ()            { $cxxflags->@* }
+    method defines ()             { $defines->@* }
+    method ldflags ()             { $ldflags->@* }
+    method frameworks ()          { $frameworks->@* }
+    method libs ()                { $libs->@* }
+    method syslinks ()            { $syslinks->@* }
+    method policies ()            { +{ $policies->%* } }
+    method policy ($name)         { $policies->{$name} }
 
     method set_policy ( $name, $val = true ) {
         $policies->{$name} = $val;
@@ -117,7 +117,6 @@ class Xeno::Recipe::Context v0.0.1 {
         $source = $s;
         return $self;
     }
-
     my sub parse_dep_args (@args) {
         my @specs;
         my %ov;
@@ -127,20 +126,20 @@ class Xeno::Recipe::Context v0.0.1 {
             if ( !ref($item) && defined($item) && $item =~ /\A(?:private|configs|opts|with|without|version)\z/ && @args ) {
                 unshift @args, $item;
                 my %kv = @args;
-                $private     = true                 if delete $kv{private};
+                $private     = true                                    if delete $kv{private};
                 $ov{opts}    = delete $kv{configs} // delete $kv{opts} if exists $kv{configs} || exists $kv{opts};
-                $ov{with}    = delete $kv{with}     if exists $kv{with};
-                $ov{without} = delete $kv{without}  if exists $kv{without};
-                $ov{version} = delete $kv{version}  if exists $kv{version};
+                $ov{with}    = delete $kv{with}                        if exists $kv{with};
+                $ov{without} = delete $kv{without}                     if exists $kv{without};
+                $ov{version} = delete $kv{version}                     if exists $kv{version};
                 last;
             }
             elsif ( ref($item) eq 'HASH' ) {
                 my %kv = $item->%*;
-                $private     = true                 if $kv{private};
+                $private     = true                      if $kv{private};
                 $ov{opts}    = $kv{configs} // $kv{opts} if exists $kv{configs} || exists $kv{opts};
-                $ov{with}    = $kv{with}            if exists $kv{with};
-                $ov{without} = $kv{without}         if exists $kv{without};
-                $ov{version} = $kv{version}         if exists $kv{version};
+                $ov{with}    = $kv{with}                 if exists $kv{with};
+                $ov{without} = $kv{without}              if exists $kv{without};
+                $ov{version} = $kv{version}              if exists $kv{version};
             }
             elsif ( defined $item ) {
                 push @specs, $item;

@@ -244,7 +244,7 @@ class Xeno::Resolver v0.0.1 {
         my $prov = $spec->provider;
         my $kind = $opts{kind} // 'library';
 
-        # 1. Explicit read-only probe providers
+        #  Explicit read-only probe providers
         if ( defined $prov && $PROBE_PROVS{$prov} ) {
             my $probe   = $self->_make_probe($abi);
             my $receipt = $probe->probe( $spec, kind => $kind, allow_unverified_options => true );
@@ -261,7 +261,7 @@ class Xeno::Resolver v0.0.1 {
             };
         }
 
-        # 2. Explicit external sandbox providers or system package managers
+        # Explicit external sandbox providers or system package managers
         if ( defined $prov && ( $EXTERNAL_PROVS{$prov} || $SYSTEM_MUTATING_PROVS{$prov} ) ) {
             my $p = $self->get_provider($prov);
             die "Provider '$prov' is not available on this host\n" unless $p->available;
@@ -289,7 +289,7 @@ class Xeno::Resolver v0.0.1 {
             };
         }
 
-        # 3. Check for a recipe file
+        #  Check for a recipe file
         my $recipe_path = $self->_find_recipe( $name, $prov );
         my $recipe      = defined $recipe_path ? eval { Xeno::Recipe->load_file($recipe_path) } : undef;
         if ( defined $recipe ) {
@@ -360,7 +360,7 @@ class Xeno::Resolver v0.0.1 {
             };
         }
 
-        # 4. Store direct match
+        # Store direct match
         if ( my $stored = $self->_find_store_match( $name, $abi, $spec->version, $spec->options ) ) {
             return {
                 name       => $stored->name,
@@ -375,7 +375,7 @@ class Xeno::Resolver v0.0.1 {
             };
         }
 
-        # 5. Read-only system probe
+        # Read-only system probe
         if ( !$no_system ) {
             my $probe   = $self->_make_probe($abi);
             my $receipt = $probe->probe( $spec, kind => $kind );
@@ -393,7 +393,7 @@ class Xeno::Resolver v0.0.1 {
             }
         }
 
-        # 6. Fallback providers
+        # Fallback providers
         if ( !defined $prov && @$fallback_providers ) {
             for my $fp (@$fallback_providers) {
                 my $p = eval { $self->get_provider($fp) };

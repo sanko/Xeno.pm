@@ -91,7 +91,7 @@ requires_tool 'make', when => sub ($ctx) {
 build sub ($ctx) {
     if ( ( $ctx->driver // 'archive' ) eq 'custom' ) {
         my $make = $ctx->find_tool('make') // $ctx->find_tool('gmake') // 'make';
-        $ctx->run_in( $ctx->src_dir, 'sh', 'bootstrap', '--prefix=' . $ctx->stage_dir, '--parallel=' . $ctx->jobs );
+        $ctx->run_in( $ctx->src_dir, 'sh',  'bootstrap', '--prefix=' . $ctx->stage_dir, '--parallel=' . $ctx->jobs );
         $ctx->run_in( $ctx->src_dir, $make, '-j' . $ctx->jobs );
         $ctx->run_in( $ctx->src_dir, $make, 'install' );
         return;
@@ -102,5 +102,5 @@ build sub ($ctx) {
 test sub ($ctx) {
     my $exe = File::Spec->catfile( $ctx->stage_dir, 'bin', ( $ctx->is_windows ? 'cmake.exe' : 'cmake' ) );
     die "Expected cmake binary at '$exe'\n" unless -f $exe;
-    $ctx->run( $exe, '--version' ) unless $ctx->is_cross;
+    $ctx->run( $exe, '--version' )          unless $ctx->is_cross;
 };

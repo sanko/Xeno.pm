@@ -35,8 +35,8 @@ installation to an external ecosystem (GitHub releases, C<xrepo>, and future C<v
 integrations).
 
 Subclasses override the behavior methods and receive a common set of collaborating objects: a command runner, a
-L<Xeno::Store>, a L<Xeno::Fetch>, and an C<HTTP::Tiny> client. Providers return standard L<Xeno::Receipt> objects
-after promoting artifacts into the Xeno store, so resolution and consumer projections stay uniform.
+L<Xeno::Store>, a L<Xeno::Fetch>, and an C<HTTP::Tiny> client. Providers return standard L<Xeno::Receipt> objects after
+promoting artifacts into the Xeno store, so resolution and consumer projections stay uniform.
 
 =head1 CONSTRUCTOR AND ATTRIBUTES
 
@@ -50,8 +50,7 @@ after promoting artifacts into the Xeno store, so resolution and consumer projec
         http_client => $http
     );
 
-Missing C<store>, C<fetch>, and C<http_client> collaborators are constructed with defaults during object
-adjustment.
+Missing C<store>, C<fetch>, and C<http_client> collaborators are constructed with defaults during object adjustment.
 
 =head2 C<bin_path( )>
 
@@ -95,8 +94,8 @@ Returns C<bin_path> when set, otherwise searches C<PATH> for C<$bin>.
 
 =head2 C<capture( @cmd )>, C<run_cmd( @cmd )>
 
-Execute a command through the configured runner, either capturing and returning output or running it in
-inherited streams.
+Execute a command through the configured runner, either capturing and returning output or running it in inherited
+streams.
 
 =head2 C<supported_oses( )>, C<supports_os( $target_os )>
 

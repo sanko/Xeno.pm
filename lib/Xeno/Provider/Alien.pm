@@ -310,13 +310,13 @@ class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
         my $abi = $opts{abi} // Xeno::ABI->host_abi;
 
-        # 1. Reuse already-installed Alien::* module in @INC when compatible
+        # Reuse already-installed Alien::* module in @INC when compatible
         if ( my $mod = resolve_alien_module( $spec->name ) ) {
             my $r = $self->_receipt_from_module( $mod, $spec, %opts, abi => $abi );
             return $r if defined $r;
         }
 
-        # 2. Stage via cpanm into an isolated local::lib inside Xeno's store
+        # Stage via cpanm into an isolated local::lib inside Xeno's store
         my $cpanm = $self->cpanm_bin // die "Alien module for '" . $spec->to_string . "' is not installed and 'cpanm' is not available on PATH\n";
         ( my $short = $spec->name ) =~ s/\AAlien(?:::|-)//i;
         my $mod     = "Alien::$short";
@@ -354,4 +354,6 @@ class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
             }
         );
     }
-} 1;
+};
+#
+1;

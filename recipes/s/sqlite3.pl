@@ -14,7 +14,7 @@ extsources 'brew::sqlite',        when => sub ($ctx) { $ctx->is_darwin };
 #
 option 'shared' => ( type => 'bool', default => true, desc => 'Build shared library' );
 #
-urls( 'https://www.sqlite.org/2024/sqlite-autoconf-3470200.tar.gz' );
+urls('https://www.sqlite.org/2024/sqlite-autoconf-3470200.tar.gz');
 #
 version '3.47.2' => {
     url              => 'https://www.sqlite.org/2024/sqlite-autoconf-3470200.tar.gz',

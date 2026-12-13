@@ -10,8 +10,7 @@ use Xeno::Util qw[write_text];
 # going to handle, otherwise optional dependency checks terminate the process.
 my $tmp = tempdir( CLEANUP => 1 );
 write_text(
-    File::Spec->catfile( $tmp, 'CompileProbe.pm' ),
-    <<'END_MODULE'
+    File::Spec->catfile( $tmp, 'CompileProbe.pm' ), <<'END_MODULE'
 package CompileProbe;
 sub probe {
     eval { require No::Such::Module; 1 } or return;
@@ -21,11 +20,10 @@ BEGIN { probe() }
 END_MODULE
 );
 #
-my $lib = File::Spec->rel2abs('lib');
+my $lib    = File::Spec->rel2abs('lib');
 my $script = File::Spec->catfile( $tmp, 'probe.pl' );
 write_text(
-    $script,
-    <<'END_SCRIPT'
+    $script, <<'END_SCRIPT'
 use v5.40;
 use lib shift @ARGV;
 use lib shift @ARGV;
@@ -44,8 +42,8 @@ close $fh;
 my $status = $?;
 #
 is $status, 0, 'UX does not exit on evals handled by callers';
-like $out, qr/^eval-caught$/m,  'runtime eval errors remain catchable';
-like $out, qr/^loaded$/m,       'compile-time eval errors remain catchable';
+like $out,   qr/^eval-caught$/m,                    'runtime eval errors remain catchable';
+like $out,   qr/^loaded$/m,                         'compile-time eval errors remain catchable';
 unlike $out, qr/Locale::Maketext|No::Such::Module/, 'no stray optional dependency failures';
 #
 done_testing;

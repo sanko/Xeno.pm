@@ -23,13 +23,13 @@ Xeno::Repo - Multi-repository recipe registry, lookup, and sync
 
 =head1 DESCRIPTION
 
-C<Xeno::Repo> owns the recipe repository layer used by L<Xeno::Resolver>. It discovers recipes from local
-override directories, a set of configured Git repositories cached under C<$XENO_CACHE/repos>, and an optional raw
-HTTPS fallback for hosts without C<git>.
+C<Xeno::Repo> owns the recipe repository layer used by L<Xeno::Resolver>. It discovers recipes from local override
+directories, a set of configured Git repositories cached under C<$XENO_CACHE/repos>, and an optional raw HTTPS fallback
+for hosts without C<git>.
 
-Repository definitions are persisted as C<repos.json> in the cache directory, so CLI commands such as
-C<xeno repo add> and C<xeno repo sync> share state across invocations. Every lookup accepts both the sharded
-layout (C<recipes/E<lt>shardE<gt>/E<lt>pkgE<gt>.pl>) and the flat layout (C<recipes/E<lt>pkgE<gt>.pl>).
+Repository definitions are persisted as C<repos.json> in the cache directory, so CLI commands such as C<xeno repo add>
+and C<xeno repo sync> share state across invocations. Every lookup accepts both the sharded layout
+(C<recipes/E<lt>shardE<gt>/E<lt>pkgE<gt>.pl>) and the flat layout (C<recipes/E<lt>pkgE<gt>.pl>).
 
 =head1 CONSTRUCTOR AND ATTRIBUTES
 
@@ -70,8 +70,8 @@ Returns the configured repository entries.
 
 =head2 C<add_repo( %spec )>
 
-Adds or replaces a repository. Recognized keys include C<name>, C<url> (Git URL), C<raw_url> (raw recipe root),
-and C<branch>.
+Adds or replaces a repository. Recognized keys include C<name>, C<url> (Git URL), C<raw_url> (raw recipe root), and
+C<branch>.
 
 =head2 C<remove_repo( $name )>
 
@@ -83,8 +83,8 @@ Serialize and restore the repository registry to and from C<repos_config_path>.
 
 =head2 C<sync_repo( $repo, %opts )>, C<update( %opts )>
 
-Clone or fast-forward configured repositories. C<update> syncs every configured repository and returns a summary.
-Both honor C<offline> and skip repositories that cannot be reached instead of aborting unrelated work.
+Clone or fast-forward configured repositories. C<update> syncs every configured repository and returns a summary. Both
+honor C<offline> and skip repositories that cannot be reached instead of aborting unrelated work.
 
 =head1 RECIPE LOOKUP
 
@@ -111,8 +111,8 @@ Returns the sorted unique package names discoverable across all sources.
 
 =head2 C<search( $pattern, %opts )>
 
-Returns matching package names. C<$pattern> is matched against the name and, when available, description and
-version text.
+Returns matching package names. C<$pattern> is matched against the name and, when available, description and version
+text.
 
 =head2 C<search_details( $pattern, %opts )>
 

@@ -6,6 +6,7 @@ class Xeno::Provider::Yum v0.0.1 : isa(Xeno::Provider::Dnf) {
     use Xeno::Provider::Dnf ();
     #
     method id () {'yum'}
+
     method dnf_bin () {
         return $self->bin_path if defined $self->bin_path && $self->bin_path ne '';
         return $self->find_bin('yum') // $self->find_bin('dnf');

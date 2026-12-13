@@ -3,31 +3,26 @@ use experimental qw[class builtin];
 #
 class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
     use File::Basename qw[basename];
-    use File::Copy     qw[copy];
-    use File::Path     qw[make_path remove_tree];
-    use File::Spec     ();
-    use HTTP::Tiny     ();
-    use Xeno::ABI      ();
-    use Xeno::Receipt  ();
-    use Xeno::Spec     ();
-    use Xeno::Store    ();
-    use Xeno::Util     ();
-    use Xeno::Version  ();
+    use File::Copy    qw[copy];
+    use File::Path    qw[make_path remove_tree];
+    use File::Spec    ();
+    use HTTP::Tiny    ();
+    use Xeno::ABI     ();
+    use Xeno::Receipt ();
+    use Xeno::Spec    ();
+    use Xeno::Store   ();
+    use Xeno::Util    ();
+    use Xeno::Version ();
     #
     field $token : param = undef;
     ADJUST {
         $token //= $ENV{GITHUB_TOKEN} // $ENV{GH_TOKEN};
     }
-
     method id ()             {'github'}
     method supports_cross () {true}
     method available ()      {true}
-
     my sub api_headers ($token) {
-        my %h = (
-            'User-Agent' => 'Xeno-PM (Perl v5.40)',
-            'Accept'     => 'application/vnd.github.v3+json'
-        );
+        my %h = ( 'User-Agent' => 'Xeno-PM (Perl v5.40)', 'Accept' => 'application/vnd.github.v3+json' );
         $h{Authorization} = "Bearer $token" if defined $token && $token ne '';
         return \%h;
     }
@@ -39,12 +34,12 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
         my $arch = $abi->arch // 'x86_64';
         my $crt  = $abi->libc // '';
 
-        # 1. Disqualify checksums, signatures, SBOMs, source packages
+        # Disqualify checksums, signatures, SBOMs, source packages
         return -1 if $name =~ /\.(?:sha\d*|md5|asc|sig|pem|txt|sbom|json)\z/i;
         return -1 if $name =~ /\b(?:source|src)\b/i && $name !~ /\b(?:bin|binary)\b/i;
         my $score = 0;
 
-        # 2. OS match / penalty
+        # OS match / penalty
         if ( $os eq 'windows' ) {
             return -1 if $name =~ /\b(?:linux|darwin|macos|osx|freebsd|android|ios)\b/i;
             if ( $name =~ /\b(?:win|windows|win64|win32|pc-windows)\b/i || $name =~ /\.exe\z/i ) {
@@ -77,7 +72,7 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
             return -1 if $name =~ /\b(?:win|windows|darwin|macos|osx|linux)\b/i;
         }
 
-        # 3. Architecture match / penalty
+        # Architecture match / penalty
         if ( $arch eq 'x86_64' ) {
             return -1 if $name =~ /\b(?:aarch64|arm64|armv\d|i[3-6]86|x86_32)\b/i;
             if ( $name =~ /\b(?:x86_64|amd64|x64|64[-_]?bit)\b/i ) {
@@ -100,7 +95,7 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
             }
         }
 
-        # 4. Format & libc preferences
+        # Format & libc preferences
         if ( $name =~ /\.(?:tar\.gz|tgz|zip|tar\.xz|tar\.bz2|7z)\z/i ) {
             $score += 15;
             $score += 5 if $os eq 'windows' && $name =~ /\.zip\z/i;
@@ -127,7 +122,6 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
         }
         return $score;
     }
-
     my sub clean_tag_version ($tag) {
         return undef unless defined $tag && $tag =~ /\S/;
         my $v = $tag;
@@ -152,12 +146,10 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
     method info ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
         my $repo = $spec->name;
-        die "github:: provider expects 'owner/repo' (got '$repo')\n"
-            unless $repo =~ m{\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z};
+        die "github:: provider expects 'owner/repo' (got '$repo')\n" unless $repo =~ m{\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z};
         my $abi      = $opts{abi} // Xeno::ABI->host_abi;
         my $releases = $self->_fetch_releases($repo);
         return undef unless $releases->@*;
-
         my @matched;
         for my $rel ( $releases->@* ) {
             next if $rel->{draft};
@@ -170,7 +162,6 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
         }
         return undef unless @matched;
         @matched = sort { Xeno::Version::compare( $b->{version}, $a->{version} ) } @matched;
-
         for my $m (@matched) {
             my $rel    = $m->{release};
             my $ver    = $m->{version};
@@ -214,11 +205,8 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
                 next;
             }
             next unless -f $p;
-            my $is_exec = ( $e =~ /\.(?:exe|com|bat|cmd)\z/i )
-                || -x $p
-                || $e eq $short
-                || $e eq "$short.exe";
-            my $is_lib = $e =~ /\.(?:dll|so(?:\.\d+)*|dylib)\z/i;
+            my $is_exec = ( $e =~ /\.(?:exe|com|bat|cmd)\z/i ) || -x $p || $e eq $short || $e eq "$short.exe";
+            my $is_lib  = $e =~ /\.(?:dll|so(?:\.\d+)*|dylib)\z/i;
             next unless $is_exec || $is_lib;
             my $dst = File::Spec->catfile( $stage_bin, $e );
             next if $seen->{$dst}++;
@@ -231,14 +219,12 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
     method install ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
         my $repo = $spec->name;
-        my $abi  = $opts{abi} // Xeno::ABI->host_abi;
-        my $info = $self->info( $spec, %opts )
-            // die "No compatible GitHub release asset found for '$repo' on " . $abi->os . '-' . $abi->arch . "\n";
+        my $abi  = $opts{abi}                  // Xeno::ABI->host_abi;
+        my $info = $self->info( $spec, %opts ) // die "No compatible GitHub release asset found for '$repo' on " . $abi->os . '-' . $abi->arch . "\n";
         my $url   = $info->env->{XENO_ASSET_URL}  // die "Missing GitHub asset URL for '$repo'\n";
         my $fname = $info->env->{XENO_ASSET_NAME} // basename($url);
-        my $ver   = $info->version // '0.0.0';
+        my $ver   = $info->version                // '0.0.0';
         my ( undef, $short ) = split m{/}, $repo, 2;
-
         my $digest = $self->store->compute_digest(
             name        => $repo,
             version     => $ver,
@@ -251,8 +237,8 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
         my $stage = $work->{stage};
         my $bin   = File::Spec->catdir( $stage, 'bin' );
         Xeno::Util::ensure_dir($bin);
-
         my $is_archive = $fname =~ /\.(?:tar\.gz|tgz|zip|tar\.xz|txz|tar\.bz2|tbz2?|tar|7z)\z/i;
+
         if ($is_archive) {
             my $extract = File::Spec->catdir( $work->{root}, 'extract' );
             $self->fetch->fetch_and_extract( $url, $extract, filename => $fname, strip_components => 0 );
@@ -262,41 +248,33 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
                 closedir $dh;
                 @e;
             };
-            my $content_root
-                = ( @top == 1 && -d File::Spec->catdir( $extract, $top[0] ) )
-                ? File::Spec->catdir( $extract, $top[0] )
-                : $extract;
+            my $content_root = ( @top == 1 && -d File::Spec->catdir( $extract, $top[0] ) ) ? File::Spec->catdir( $extract, $top[0] ) : $extract;
             my %seen;
             $self->_collect_binaries( $content_root, $short, $bin, \%seen );
-            die "GitHub asset '$fname' for '$repo' did not contain any executable or shared library\n"
-                unless %seen;
+            die "GitHub asset '$fname' for '$repo' did not contain any executable or shared library\n" unless %seen;
         }
         else {
-            my $target = File::Spec->catfile(
-                $bin,
-                ( $abi->is_windows && $short !~ /\.exe\z/i ) ? "$short.exe" : $short
-            );
+            my $target = File::Spec->catfile( $bin, ( $abi->is_windows && $short !~ /\.exe\z/i ) ? "$short.exe" : $short );
             $self->fetch->download( $url, $target );
             chmod 0755, $target if !$abi->is_windows;
         }
-
         my $receipt = Xeno::Receipt->new(
-            name         => $repo,
-            version      => $ver,
-            kind         => 'binary',
-            source       => 'sandbox',
-            provider     => $self->id,
-            abi_key      => $abi->abi_key('binary'),
-            digest       => $digest,
-            prefix       => $stage,
-            bin_dirs     => [$bin],
-            recipe_hash  => "github:$url",
-            env          => {
+            name        => $repo,
+            version     => $ver,
+            kind        => 'binary',
+            source      => 'sandbox',
+            provider    => $self->id,
+            abi_key     => $abi->abi_key('binary'),
+            digest      => $digest,
+            prefix      => $stage,
+            bin_dirs    => [$bin],
+            recipe_hash => "github:$url",
+            env         => {
                 XENO_ASSET_URL  => $url,
                 XENO_ASSET_NAME => $fname,
                 ( $info->env->{XENO_HOMEPAGE} ? ( XENO_HOMEPAGE => $info->env->{XENO_HOMEPAGE} ) : () )
             },
-            options      => {}
+            options => {}
         );
         my $promoted = $self->store->promote( $stage, $receipt );
         remove_tree( $work->{root} ) if -d $work->{root};

@@ -2,16 +2,17 @@ use v5.40;
 use experimental qw[class builtin];
 #
 class Xeno::Provider::Scoop v0.0.1 : isa(Xeno::Provider) {
-    use File::Spec    ();
+    use File::Spec ();
     use Xeno::Provider ();
-    use Xeno::Receipt ();
-    use Xeno::Spec    ();
-    use Xeno::Util    ();
+    use Xeno::Receipt  ();
+    use Xeno::Spec     ();
+    use Xeno::Util     ();
     #
     method id ()                 {'scoop'}
     method is_system_mutating () {false}
     method supports_cross ()     {false}
     method supported_oses ()     {qw[windows]}
+
     method scoop_bin () {
         return $self->bin_path if defined $self->bin_path && $self->bin_path ne '';
         return undef unless $^O eq 'MSWin32';
@@ -23,21 +24,25 @@ class Xeno::Provider::Scoop v0.0.1 : isa(Xeno::Provider) {
         }
         return undef;
     }
+
     method scoop_root () {
-        return $ENV{SCOOP} if defined $ENV{SCOOP} && $ENV{SCOOP} ne '';
+        return $ENV{SCOOP}                                      if defined $ENV{SCOOP} && $ENV{SCOOP} ne '';
         return File::Spec->catdir( $ENV{USERPROFILE}, 'scoop' ) if $ENV{USERPROFILE};
         return undef;
     }
     method available () { defined $self->scoop_bin }
+
     method info ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
-        return undef unless $self->supports_os( $opts{abi} ? $opts{abi}->os : undef );
+        return undef                     unless $self->supports_os( $opts{abi} ? $opts{abi}->os : undef );
         my $bin = $self->scoop_bin // return undef;
         my ( $out, $rc ) = $self->capture( $bin, 'cat', $spec->name );
         my ( $ver, $home );
         if ( $rc == 0 && $out =~ /\A\s*\{/ ) {
             my $manifest;
-            try { $manifest = Xeno::Util::decode_json( $out, utf8 => false ) } catch ($e) { $manifest = undef };
+            try { $manifest = Xeno::Util::decode_json( $out, utf8 => false ) } catch ($e) {
+                $manifest = undef
+            };
             if ( ref($manifest) eq 'HASH' ) {
                 $ver  = $manifest->{version};
                 $home = $manifest->{homepage};
@@ -62,10 +67,11 @@ class Xeno::Provider::Scoop v0.0.1 : isa(Xeno::Provider) {
             kind     => 'binary',
             source   => 'sandbox',
             provider => $self->id,
-            prefix   => ( defined($dir) && -d $dir ? $dir : undef ),
-            env      => ( $home ? { XENO_HOMEPAGE => $home } : {} )
+            prefix   => ( defined($dir) && -d $dir ? $dir                       : undef ),
+            env      => ( $home                    ? { XENO_HOMEPAGE => $home } : {} )
         );
     }
+
     method search ( $query, %opts ) {
         my $bin = $self->scoop_bin // return ();
         ( my $q = $query // '' ) =~ s/[*?]//g;
@@ -80,9 +86,10 @@ class Xeno::Provider::Scoop v0.0.1 : isa(Xeno::Provider) {
         }
         return @hits;
     }
+
     method install ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
-        my $bin  = $self->scoop_bin // die "Provider 'scoop' is not available\n";
+        my $bin  = $self->scoop_bin            // die "Provider 'scoop' is not available\n";
         my $info = $self->info( $spec, %opts ) // die "Package '" . $spec->to_string . "' not found in scoop\n";
         $self->run_cmd( $bin, 'install', $spec->name ) or die "scoop failed to install '" . $spec->name . "'\n";
         my $root    = $self->scoop_root;

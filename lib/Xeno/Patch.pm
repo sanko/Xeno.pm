@@ -1,13 +1,11 @@
 use v5.40;
 use experimental qw[class builtin];
-
 class Xeno::Patch v0.0.1 {
     use File::Basename qw[dirname];
-    use File::Find     ();
-    use File::Path     qw[make_path];
-    use File::Spec     ();
-    use Xeno::Util     ();
-
+    use File::Find ();
+    use File::Path qw[make_path];
+    use File::Spec ();
+    use Xeno::Util ();
     my sub sanitize_rel_path ( $raw, $strip = 1 ) {
         return undef unless defined $raw && $raw ne '' && $raw ne '/dev/null';
         my $p = $raw;
@@ -30,7 +28,6 @@ class Xeno::Patch v0.0.1 {
         return undef unless @parts;
         return File::Spec->catfile(@parts);
     }
-
     my sub parse_diff_path ($header_rest) {
         my $p = trim($header_rest);
         $p =~ s/\t.*\z//;
@@ -39,7 +36,6 @@ class Xeno::Patch v0.0.1 {
         }
         return $p;
     }
-
     my sub split_lines ($text) {
         return ( [], false ) if !defined($text) || $text eq '';
         ( my $norm = $text ) =~ s/\r\n/\n/g;
@@ -48,7 +44,6 @@ class Xeno::Patch v0.0.1 {
         pop @lines if $has_nl && @lines && $lines[-1] eq '';
         return ( \@lines, $has_nl );
     }
-
     my sub find_hunk_position ( $lines, $expected, $hint_idx ) {
         my $need = scalar( $expected->@* );
         return ( $hint_idx <= @$lines ? $hint_idx : scalar(@$lines) ) if $need == 0;
@@ -69,7 +64,6 @@ class Xeno::Patch v0.0.1 {
         }
         return undef;
     }
-
     my sub reverse_file_patch ($fp) {
         return {
             old_path => $fp->{new_path},
@@ -77,8 +71,7 @@ class Xeno::Patch v0.0.1 {
             hunks    => [
                 map {
                     my $h = $_;
-                    {
-                        old_start => $h->{new_start},
+                    {   old_start => $h->{new_start},
                         old_count => $h->{new_count},
                         new_start => $h->{old_start},
                         new_count => $h->{old_count},
@@ -89,7 +82,6 @@ class Xeno::Patch v0.0.1 {
             ]
         };
     }
-
     my sub patch_files_in_dir ($dir) {
         my @preferred;
         my @all;
@@ -98,7 +90,7 @@ class Xeno::Patch v0.0.1 {
                 wanted   => sub {
                     my $p = $File::Find::name;
                     return unless -f $p;
-                    push @all, $p;
+                    push @all,       $p;
                     push @preferred, $p if $p =~ /\.(?:patch|diff)(?:\.(?:gz|xz|bz2))?\z/i;
                 }
             },

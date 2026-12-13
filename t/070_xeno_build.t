@@ -225,12 +225,13 @@ build sub (\$ctx) {
 END
     #
     my $abi      = Xeno::ABI->host_abi;
-    my $store    = Xeno::Store->new( root_dir => $store_dir );
+    my $store    = Xeno::Store->new( root_dir     => $store_dir );
     my $fetcher  = Xeno::Fetch->new( download_dir => File::Spec->catdir( $tmp, 'dl' ), offline => true );
-    my $resolver = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true, recipe_dirs => [$recipe_dir], repo_dir => '' );
-    my $builder  = Xeno::Build->new( store => $store, fetcher => $fetcher, jobs => 1 );
-    my $res      = $builder->build_plan( $resolver->plan('fallback') );
-    my $receipt  = $res->{roots}[0];
+    my $resolver = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true, recipe_dirs => [$recipe_dir],
+        repo_dir => '' );
+    my $builder = Xeno::Build->new( store => $store, fetcher => $fetcher, jobs => 1 );
+    my $res     = $builder->build_plan( $resolver->plan('fallback') );
+    my $receipt = $res->{roots}[0];
     is $receipt->name, 'fallback', 'fallback package built';
     ok -f File::Spec->catfile( $receipt->prefix, 'include', 'fallback.h' ), 'fallback source was extracted and built';
 };

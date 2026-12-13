@@ -35,7 +35,7 @@ on_load sub ($ctx) {
 };
 #
 on_install sub ($ctx) {
-    my @configs = ( '-DZLIB_BUILD_EXAMPLES=OFF' );
+    my @configs = ('-DZLIB_BUILD_EXAMPLES=OFF');
     $ctx->cmake_install( \@configs );
 };
 #
