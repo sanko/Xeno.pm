@@ -1,8 +1,8 @@
 use v5.40;
 use experimental qw[class builtin];
-use lib '../../../lib';
 #
 class Xeno::Provider::Vcpkg v0.0.1 : isa(Xeno::Provider) {
+    use File::Basename qw[dirname];
     use Xeno::ABI;
     use Xeno::Provider;
     use Xeno::Receipt;
@@ -58,8 +58,30 @@ class Xeno::Provider::Vcpkg v0.0.1 : isa(Xeno::Provider) {
         my $abi  = $opts{abi}               // Xeno::ABI->host_abi;
         my $info = $self->info( $spec, %opts, abi => $abi )
             // die "Package '" . $spec->to_string . "' is unavailable or fails version constraint in vcpkg\n";
-        my $triplet = vcpkg_triplet( $spec, $abi );
-        $self->run_cmd( $bin, 'install', $triplet ) or die "vcpkg failed to install '" . $spec->name . "'\n";
+        my $triplet_name = vcpkg_triplet( $spec, $abi );
+        my ($triplet) = $triplet_name =~ /:(.+)\z/;
+        $triplet //= $abi->vcpkg_triplet;
+        $self->run_cmd( $bin, 'install', $triplet_name ) or die "vcpkg failed to install '" . $spec->name . "'\n";
+        my $vcpkg_root = $ENV{VCPKG_ROOT} // dirname($bin);
+        my @cand_roots = ( File::Spec->catdir( '.', 'vcpkg_installed', $triplet ), File::Spec->catdir( $vcpkg_root, 'installed', $triplet ) );
+        my ($prefix)   = grep { defined($_) && -d $_ } @cand_roots;
+
+        if ( defined $prefix ) {
+            require Xeno::Build;
+            my $scanned = Xeno::Build->new->scan_stage( $prefix, $abi, $info->kind );
+            return Xeno::Receipt->new(
+                %{ $info->to_hash },
+                prefix            => $prefix,
+                bin_dirs          => $scanned->{bin_dirs},
+                include_dirs      => $scanned->{include_dirs},
+                lib_dirs          => $scanned->{lib_dirs},
+                pkgconfig_dirs    => $scanned->{pkgconfig_dirs},
+                cmake_prefix_dirs => $scanned->{cmake_prefix_dirs},
+                shared_libs       => $scanned->{shared_libs},
+                static_libs       => $scanned->{static_libs},
+                libs              => $scanned->{libs}
+            );
+        }
         return $info;
     }
 };
