@@ -403,7 +403,8 @@ class Xeno::Build::Context {
         };
         my $err = $@;
         chdir($orig_cwd);
-        die $err                                                 unless $ok;
+        die $err unless $ok;
+        die "Failed to execute '$cmd[0]': $!\n" if $rc == -1;
         die "Command failed (exit " . ( $rc >> 8 ) . "): @cmd\n" unless $rc == 0;
         return true;
     }
