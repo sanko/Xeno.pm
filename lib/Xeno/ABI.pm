@@ -205,9 +205,10 @@ class Xeno::ABI v0.0.1 {
             }
         }
         elsif ( $os eq 'linux' ) {
-            my $probe = join ' ', grep {defined} @cfg{qw[libc archname]};
-            $libc = ( $probe =~ /musl/i || glob('/lib/ld-musl-*.so*') ) ? 'musl'  : 'gnu';
-            $cc   = ( $cfg{cc} // '' ) =~ /clang/i                      ? 'clang' : 'gcc';
+            my $probe        = join ' ', grep {defined} @cfg{qw[libc archname]};
+            my @musl_loaders = glob('/lib/ld-musl-*.so*');
+            $libc = ( $probe =~ /musl/i || @musl_loaders ) ? 'musl'  : 'gnu';
+            $cc   = ( $cfg{cc} // '' ) =~ /clang/i         ? 'clang' : 'gcc';
         }
         elsif ( $os eq 'android' ) {
             $libc = 'bionic';
