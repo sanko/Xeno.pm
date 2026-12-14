@@ -214,7 +214,9 @@ class Xeno::Recipe v0.0.1 {
             my @dist_roots = $opts{dist_dirs} ? $opts{dist_dirs}->@* : grep { defined $_ && $_ ne '' } ( $ENV{XENO_DIST_DIR}, '.' );
             for my $root (@dist_roots) {
                 for my $base ( File::Spec->catdir( $root, 'recipes' ), File::Spec->catdir( $root, 'share', 'recipes' ) ) {
-                    push @candidates, File::Spec->catfile( $base, $shard, "$pkg_name.pl" ), File::Spec->catfile( $base, "$pkg_name.pl" );
+                    for my $ext (qw[pl pm]) {
+                        push @candidates, File::Spec->catfile( $base, $shard, "$pkg_name.$ext" ), File::Spec->catfile( $base, "$pkg_name.$ext" );
+                    }
                 }
             }
         }
@@ -228,10 +230,16 @@ class Xeno::Recipe v0.0.1 {
                 push @local_dirs, File::Spec->catdir( '.', 'recipes' );
             }
             for my $dir (@local_dirs) {
-                push @candidates, File::Spec->catfile( $dir, $shard, "$pkg_name.pl" ), File::Spec->catfile( $dir, "$pkg_name.pl" );
+                for my $ext (qw[pl pm]) {
+                    push @candidates, File::Spec->catfile( $dir, $shard, "$pkg_name.$ext" ), File::Spec->catfile( $dir, "$pkg_name.$ext" );
+                }
             }
             my $repo_dir = $opts{repo_dir} // $class->default_repo_dir;
-            push @candidates, File::Spec->catfile( $repo_dir, 'recipes', $shard, "$pkg_name.pl" ) if defined $repo_dir && $repo_dir ne '';
+            if ( defined $repo_dir && $repo_dir ne '' ) {
+                for my $ext (qw[pl pm]) {
+                    push @candidates, File::Spec->catfile( $repo_dir, 'recipes', $shard, "$pkg_name.$ext" );
+                }
+            }
         }
         for my $p (@candidates) {
             return $p if -f $p;
