@@ -2,19 +2,29 @@ use v5.40;
 use experimental qw[class builtin];
 class Xeno::Provider::xrepo v0.0.1 : isa(Xeno::Provider) {
     use File::Basename qw[basename dirname];
-    use File::Spec     ();
-    use Xeno::ABI      ();
-    use Xeno::Provider ();
-    use Xeno::Receipt  ();
-    use Xeno::Spec     ();
-    use Xeno::Util     ();
-    field $xrepo_bin      : param : reader = undef;
+    use File::Spec;
+    use Xeno::ABI;
+    use Xeno::Provider;
+    use Xeno::Receipt;
+    use Xeno::Spec;
+    use Xeno::Util;
+    #
+    my sub find_xrepo_bin () {
+        my $direct = Xeno::Util::find_in_env_path( 'xrepo', \%ENV, $^O );
+        return $direct if defined $direct;
+        if ( my $xmake = Xeno::Util::find_in_env_path( 'xmake', \%ENV, $^O ) ) {
+            my $dir = dirname($xmake);
+            return Xeno::Util::find_in_env_path( 'xrepo', { PATH => $dir }, $^O );
+        }
+        return undef;
+    }
+    #
+    field $xrepo_bin      : param : reader //= find_xrepo_bin();
     field $capture_run    : param = undef;
     field $bootstrap_cb   : param = undef;
     field $auto_bootstrap : param = false;
-    ADJUST {
-        $xrepo_bin //= Xeno::Util::find_in_env_path( 'xrepo', \%ENV, $^O ) // Xeno::Util::find_in_env_path( 'xmake', \%ENV, $^O );
-    }
+    #
+    #
     method id ()                 {'xrepo'}
     method supports_cross ()     {true}
     method is_system_mutating () {false}
@@ -25,7 +35,7 @@ class Xeno::Provider::xrepo v0.0.1 : isa(Xeno::Provider) {
 
     method ensure_xrepo (%opts) {
         return $xrepo_bin if defined $xrepo_bin && -e $xrepo_bin;
-        $xrepo_bin = Xeno::Util::find_in_env_path( 'xrepo', \%ENV, $^O ) // Xeno::Util::find_in_env_path( 'xmake', \%ENV, $^O );
+        $xrepo_bin = find_xrepo_bin();
         return $xrepo_bin if defined $xrepo_bin;
         if ( ( $opts{bootstrap} // $auto_bootstrap ) && defined $bootstrap_cb ) {
             my $boot_receipt = $bootstrap_cb->();
@@ -80,10 +90,9 @@ class Xeno::Provider::xrepo v0.0.1 : isa(Xeno::Provider) {
     method _run_xrepo (@args) {
         my $bin = $self->ensure_xrepo;
         my @cmd = ( $bin, @args );
-        if ( ref( $self->cmd_runner ) eq 'CODE' ) {
-            return $self->cmd_runner->( \@cmd );
-        }
+        return $self->cmd_runner->( \@cmd ) if ref( $self->cmd_runner ) eq 'CODE';
         my $rc = system(@cmd);
+        die "Failed to execute '$bin': $!\n" if $rc == -1;
         die "xrepo command failed (exit " . ( $rc >> 8 ) . "): @cmd\n" unless $rc == 0;
         return true;
     }

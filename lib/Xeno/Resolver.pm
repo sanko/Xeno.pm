@@ -653,7 +653,7 @@ class Xeno::Resolver v0.0.1 {
                 my $cand_spec = Xeno::Spec->new( provider => $fp, name => $name, version => $con, options => $exp_opts );
                 if ( $fp eq 'xrepo' ) {
                     my $has_xrepo = defined( $providers_map->{xrepo} ) ? $providers_map->{xrepo}->available :
-                        ( Xeno::Util::find_in_env_path( 'xrepo', \%ENV, $host_abi ) || Xeno::Util::find_in_env_path( 'xmake', \%ENV, $host_abi ) );
+                        ( Xeno::Util::find_in_env_path( 'xrepo', \%ENV, $host_abi ) || $self->get_provider('xrepo')->ensure_xrepo );
                     next unless $has_xrepo;
                     return $provider_resolver->( $cand_spec, $abi, $role ) if defined $provider_resolver;
                     return {
