@@ -36,6 +36,7 @@ class Xeno::Provider::Scoop v0.0.1 : isa(Xeno::Provider) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
         return undef                     unless $self->supports_os( $opts{abi} ? $opts{abi}->os : undef );
         my $bin = $self->scoop_bin // return undef;
+        my $abi = $opts{abi}       // Xeno::ABI->host_abi;
         my ( $out, $rc ) = $self->capture( $bin, 'cat', $spec->name );
         my ( $ver, $home );
         if ( $rc == 0 && $out =~ /\A\s*\{/ ) {
@@ -62,15 +63,14 @@ class Xeno::Provider::Scoop v0.0.1 : isa(Xeno::Provider) {
         my $root = $self->scoop_root;
         my $dir  = defined($root) ? File::Spec->catdir( $root, 'apps', $spec->name, 'current' ) : undef;
         return Xeno::Receipt->new(
-            name        => $spec->name,
-            version     => $ver,
-            kind        => 'binary',
-            source      => 'sandbox',
-            provider    => $self->id,
-            prefix      => ( defined($dir) && -d $dir ? $dir : undef ),
-            description => undef,
-            homepage    => $home,
-            license     => undef
+            name     => $spec->name,
+            version  => $ver,
+            kind     => 'binary',
+            source   => 'sandbox',
+            provider => $self->id,
+            abi_key  => $abi->abi_key('binary'),
+            prefix   => ( defined($dir) && -d $dir ? $dir : undef ),
+            homepage => $home
         );
     }
 
@@ -94,6 +94,7 @@ class Xeno::Provider::Scoop v0.0.1 : isa(Xeno::Provider) {
         my $bin  = $self->scoop_bin            // die "Provider 'scoop' is not available\n";
         my $info = $self->info( $spec, %opts ) // die "Package '" . $spec->to_string . "' not found in scoop\n";
         $self->run_cmd( $bin, 'install', $spec->name ) or die "scoop failed to install '" . $spec->name . "'\n";
+        my $abi     = $opts{abi} // Xeno::ABI->host_abi;
         my $root    = $self->scoop_root;
         my $app_dir = defined($root) ? File::Spec->catdir( $root, 'apps', $spec->name, 'current' ) : undef;
         my $shims   = defined($root) ? File::Spec->catdir( $root, 'shims' ) : undef;
@@ -106,7 +107,9 @@ class Xeno::Provider::Scoop v0.0.1 : isa(Xeno::Provider) {
             kind        => 'binary',
             source      => 'sandbox',
             provider    => $self->id,
+            abi_key     => $abi->abi_key('binary'),
             prefix      => ( defined($app_dir) && -d $app_dir ? $app_dir : undef ),
+            bin_dirs    => \@bin_dirs,
             description => $info->description,
             homepage    => $info->homepage,
             license     => $info->license
