@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 class Xeno v0.0.1 {
-    use builtin qw[blessed load_module];
+    use builtin qw[blessed];
     use Exporter       ();
     use Xeno::ABI      ();
     use Xeno::Build    ();
