@@ -101,13 +101,13 @@ class Xeno::Provider::Conda v0.0.1 : isa(Xeno::Provider) {
         my $info = $self->info( $spec, %opts, abi => $abi );
         my $ver  = defined($info) ? $info->version : $spec->version_string;
         return $self->install_staged(
-            name        => $spec->name,
-            version     => ( $ver // 'latest' ),
-            kind        => 'library',
-            abi         => $abi,
-            description => $info->description,
-            homepage    => $info->homepage,
-            license     => $info->license,
+            name    => $spec->name,
+            version => ( $ver // 'latest' ),
+            kind    => 'library',
+            abi     => $abi,
+            ( defined($info) && defined( $info->description ) ? ( description => $info->description ) : () ),
+            ( defined($info) && defined( $info->homepage )    ? ( homepage    => $info->homepage )    : () ),
+            ( defined($info) && defined( $info->license )     ? ( license     => $info->license )     : () ),
             options     => $spec->options,
             recipe_hash => "conda:" . ( $ver // 'latest' ),
             builder     => sub ($work) {
