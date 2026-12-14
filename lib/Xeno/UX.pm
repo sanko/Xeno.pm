@@ -30,6 +30,8 @@ class Xeno::UX v0.0.1 {
     field $task_max_logs : param = 4;
     field $task_spinner_idx      = 0;
     field $task_rendered_lines   = 0;
+    #
+    field %saved_sigs;
 
     method _has_native_vt () {
         return true if !$is_windows;
@@ -153,17 +155,6 @@ class Xeno::UX v0.0.1 {
             }
         }
         $spinner_frames //= $ascii_mode ? [ '[ - ]', '[ \\ ]', '[ | ]', '[ / ]' ] : [ '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏' ];
-        my $weak = $self;
-        Scalar::Util::weaken($weak);
-        $SIG{INT}     = sub { $weak->cleanup_process() if $weak; exit 130; };
-        $SIG{TERM}    = sub { $weak->cleanup_process() if $weak; exit 143; };
-        $SIG{HUP}     = sub { $weak->cleanup_process() if $weak; exit 129; };
-        $SIG{__DIE__} = sub ($err) {
-            return                   if !defined $^S || $^S;
-            $weak->cleanup_process() if $weak;
-            warn $err;
-            exit 1;
-        };
         if ( !$is_windows || $win32_backend ne 'none' || $self->_has_native_vt() ) {
             binmode STDOUT, ':encoding(UTF-8)';
             binmode STDERR, ':encoding(UTF-8)';
@@ -185,7 +176,7 @@ class Xeno::UX v0.0.1 {
     method is_ci()          { ( exists $ENV{CI} || exists $ENV{CONTINUOUS_INTEGRATION} ) ? true : false }
     method is_tty()         { ( -t STDIN && -t STDOUT && !$self->is_ci() )               ? true : false }
     method supports_raw()   { $is_windows                                                ? ( $win32_backend ne 'none' ? true : false ) : $posix_ok }
-    method is_interactive() { ( $self->is_tty() && $self->supports_raw() && !$ENV{XENO_NONINTERACIVE} ) ? true                         : false }
+    method is_interactive() { ( $self->is_tty() && $self->supports_raw() && !$ENV{XENO_NONINTERACTIVE} ) ? true                        : false }
 
     method get_size() {
         my ( $rows, $cols ) = !$is_windows && qx[stty size 2>/dev/null] =~ /^(\d+)\s+(\d+)$/ ? ( $1, $2 ) : ( 24, 80 );
@@ -209,6 +200,15 @@ class Xeno::UX v0.0.1 {
     }
 
     method enable_raw() {
+        if ( !$raw_active ) {
+            my $weak = $self;
+            Scalar::Util::weaken($weak);
+            for my $sig (qw[INT TERM HUP]) {
+                $saved_sigs{$sig} = $SIG{$sig} unless exists $saved_sigs{$sig};
+                my $code = $sig eq 'INT' ? 130 : $sig eq 'TERM' ? 143 : 129;
+                $SIG{$sig} = sub { $weak->cleanup_process() if $weak; exit $code; };
+            }
+        }
         return if $raw_active || !$self->is_interactive();
         if ($is_windows) {
             return if $win32_backend eq 'none';
@@ -247,6 +247,11 @@ class Xeno::UX v0.0.1 {
         elsif ( defined $termios && $raw_active ) {
             $termios->setlflag($orig_lflag);
             $termios->setattr( fileno(STDIN), POSIX::TCSANOW() );
+        }
+        for my $sig ( keys %saved_sigs ) {
+            my $prev = delete $saved_sigs{$sig};
+            if ( defined $prev ) { $SIG{$sig} = $prev }
+            else                 { delete $SIG{$sig} }
         }
         $raw_active = 0;
     }
