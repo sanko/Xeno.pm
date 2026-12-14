@@ -323,16 +323,17 @@ class Xeno::Store v0.0.1 {
     }
 
     method gc (%opts) {
-        my $dry_run     = $opts{dry_run}     // false;
-        my $keep_latest = $opts{keep_latest} // false;
-        my $extra_roots = $opts{extra_roots} // [];
-        my @installed   = $self->list_installed;
+        my $dry_run       = $opts{dry_run}             // false;
+        my $keep_latest   = $opts{keep_latest}         // false;
+        my $ignore_stored = $opts{ignore_stored_roots} // false;
+        my $extra_roots   = $opts{extra_roots}         // [];
+        my @installed     = $self->list_installed;
         my %by_digest;
         for my $entry (@installed) {
             my $d = $entry->{receipt}->digest // next;
             $by_digest{$d} = $entry;
         }
-        my @queue = ( ( map { $_->{digest} } $self->list_roots ), @$extra_roots );
+        my @queue = ( ( $ignore_stored ? () : map { $_->{digest} } $self->list_roots ), @$extra_roots );
         if ($keep_latest) {
             my %latest_by_key;
             for my $entry (@installed) {
@@ -380,11 +381,10 @@ class Xeno::Store v0.0.1 {
                 remove_tree( $entry->{slot} );
 
                 # Prune empty <version> and <pkg> parent directories cleanly
-                my ( undef, $dirs ) = File::Spec->splitpath( $entry->{slot}, 1 );
-                my $ver_dir = File::Spec->catdir( ( File::Spec->splitdir($dirs) )[ 0 .. -2 ] );
-                rmdir $ver_dir if defined $ver_dir && -d $ver_dir;
-                my $pkg_dir = File::Spec->catdir( ( File::Spec->splitdir($dirs) )[ 0 .. -3 ] );
-                rmdir $pkg_dir if defined $pkg_dir && -d $pkg_dir;
+                my $ver_dir = dirname( $entry->{slot} );
+                rmdir $ver_dir if defined $ver_dir && $ver_dir ne $root_dir && -d $ver_dir;
+                my $pkg_dir = dirname($ver_dir);
+                rmdir $pkg_dir if defined $pkg_dir && $pkg_dir ne $root_dir && -d $pkg_dir;
             }
         }
 
