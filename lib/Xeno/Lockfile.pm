@@ -149,7 +149,27 @@ class Xeno::Lockfile {
                     push @warnings, $msg;
                     next;
                 }
-                my $actual_hash = sha256_hex( Xeno::Util::read_bytes($rpath) );
+                my $recipe      = Xeno::Recipe->load_file($rpath);
+                my $actual_hash = $recipe->recipe_hash // sha256_hex( Xeno::Util::read_bytes($rpath) );
+                if ( $actual_hash ne $e->{recipe_hash} ) {
+                    my $abi
+                        = ( defined( $e->{abi_key} ) && $e->{abi_key} ne '' && $e->{abi_key} ne 'noarch' ) ?
+                        ( eval { Xeno::ABI->parse( $e->{abi_key} ) } // $resolver->target_abi ) :
+                        ( ( ( $e->{role} // 'target' ) eq 'tool' ) ? $resolver->host_abi : $resolver->target_abi );
+                    my $eval_res = eval {
+                        $recipe->evaluate( $abi, host_abi => $resolver->host_abi, version => $e->{version}, options => $e->{options} // {} );
+                    };
+                    if ( ref($eval_res) eq 'HASH' && defined $eval_res->{recipe_hash} ) {
+                        $actual_hash = $eval_res->{recipe_hash};
+                    }
+                    elsif ($@) {
+                        my $msg = "Lockfile verification failed for '$e->{name}': $@";
+                        chomp $msg;
+                        die "$msg\n" if $strict;
+                        push @warnings, $msg;
+                        next;
+                    }
+                }
                 if ( $actual_hash ne $e->{recipe_hash} ) {
                     my $msg = "Lockfile verification failed for '$e->{name}': recipe_hash mismatch " .
                         "(expected $e->{recipe_hash}, got $actual_hash). Pass --no-strict to bypass";
