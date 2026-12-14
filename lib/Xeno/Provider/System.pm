@@ -39,6 +39,7 @@ class Xeno::Provider::System v0.0.1 : isa(Xeno::Provider) {
                 next unless defined $norm && $spec->matches_version($norm);
             }
             my %fields = map { exists $meta->{$_} ? ( $_ => $meta->{$_} ) : () } qw[kind env description homepage license authors metadata];
+            $fields{abi} = $opts{abi} if defined $opts{abi};
             return $self->system_receipt( $spec->name, $ver, %fields );
         }
         return undef;
@@ -51,9 +52,24 @@ class Xeno::Provider::System v0.0.1 : isa(Xeno::Provider) {
         my $bin  = $self->_install_bin($spec) // die "Provider '" . $self->id . "' is not available\n";
         my @argv = $self->_install_argv($spec);
         $self->run_cmd( $self->sudo_prefix, $bin, @argv ) or die "Provider '" . $self->id . "' failed to install '" . $spec->name . "'\n";
+        require Xeno::Probe;
+        my $probe  = Xeno::Probe->new( defined( $opts{abi} ) ? ( target_abi => $opts{abi} ) : () );
+        my $probed = eval { $probe->probe( $spec->name, kind => $info->kind ) };
+
+        if ( defined $probed ) {
+            return Xeno::Receipt->new(
+                %{ $probed->to_hash },
+                provider    => $self->id,
+                version     => $probed->version     // $info->version,
+                description => $probed->description // $info->description,
+                homepage    => $probed->homepage    // $info->homepage,
+                license     => $probed->license     // $info->license,
+                authors     => [ ( $probed->authors ) ? $probed->authors : $info->authors ]
+            );
+        }
         return $info;
     }
-    #
+
     # Small parsing helpers shared by subclasses.
     my sub first_version ( $out, $label ) {
         return undef unless defined $out;
