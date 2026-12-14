@@ -311,9 +311,20 @@ class Xeno v0.0.1 {
         $proj_opts{msvc} //= ( $xs_abi->is_windows && !$xs_abi->is_mingw ) ? true : false;
         return $r->xs_args(%proj_opts);
     }
+    my sub _split_optional_path_and_opts (@args) {
+        return ( undef,    () ) unless @args;
+        return ( undef,    map {%$_} @args ) if ref( $args[0] ) eq 'HASH';
+        return ( $args[0], %{ $args[1] } )   if @args == 2 && ref( $args[1] ) eq 'HASH';
+        if ( @args % 2 == 1 ) {
+            my $path = shift @args;
+            return ( $path, @args );
+        }
+        return ( undef, @args );
+    }
 
-    sub xs_args_from_meta ( $first, @rest ) {
-        my ( $self, $meta_path, %opts ) = _dispatch( $first, @rest );
+    sub xs_args_from_meta ( $first = undef, @rest ) {
+        my ( $self,      @args ) = defined($first) ? _dispatch( $first, @rest ) : ( __PACKAGE__->default );
+        my ( $meta_path, %opts ) = _split_optional_path_and_opts(@args);
         $meta_path //= Xeno::Meta->find_meta('.') // die "No META.json or MYMETA.json found\n";
         my $meta      = Xeno::Meta->from_file($meta_path) // die "No 'x_xeno' section found in '$meta_path'\n";
         my $xs_abi    = $opts{abi} // $opts{target_abi} // __PACKAGE__->perl_abi;
@@ -340,8 +351,9 @@ class Xeno v0.0.1 {
         return $r->mb_args(%proj_opts);
     }
 
-    sub mb_args_from_meta ( $first, @rest ) {
-        my ( $self, $meta_path, %opts ) = _dispatch( $first, @rest );
+    sub mb_args_from_meta ( $first = undef, @rest ) {
+        my ( $self,      @args ) = defined($first) ? _dispatch( $first, @rest ) : ( __PACKAGE__->default );
+        my ( $meta_path, %opts ) = _split_optional_path_and_opts(@args);
         $meta_path //= Xeno::Meta->find_meta('.') // die "No META.json or MYMETA.json found\n";
         my $meta      = Xeno::Meta->from_file($meta_path) // die "No 'x_xeno' section found in '$meta_path'\n";
         my $xs_abi    = $opts{abi} // $opts{target_abi} // __PACKAGE__->perl_abi;
