@@ -378,7 +378,7 @@ class Xeno::CLI v0.0.1 {
             'dry-run!'   => \$dry_run
         );
         my %parsed = parse_spec_opts( \@args );
-        my ( $spec_opts, $flags ) = @parsed{qw(spec_opts flags)};
+        my ( $spec_opts, $flags ) = @parsed{qw[spec_opts flags]};
         my $eff_ses   = $self->_session_for( $session, $spec_opts );
         my @raw_specs = @args;
         if ( !@raw_specs && !$locked ) {
@@ -402,8 +402,9 @@ class Xeno::CLI v0.0.1 {
         my $plan     = $locked ? Xeno::Lockfile->read_file($lock_file)->to_plan( $resolver, strict => $strict, target_abi => $resolver->target_abi ) :
             $resolver->plan(@specs);
         if ( $menu && $ux->is_interactive && @specs == 1 ) {
-            my ($root_node) = values $plan->{nodes}->%*;
-            if ( defined $root_node->{recipe} && %{ $root_node->{recipe}->options_spec } ) {
+            my $root_key  = ( $plan->{roots} // [] )->[0];
+            my $root_node = defined($root_key) ? $plan->{nodes}{$root_key} : undef;
+            if ( defined($root_node) && defined $root_node->{recipe} && %{ $root_node->{recipe}->options_spec } ) {
                 my $ospec = $root_node->{recipe}->options_spec;
                 my @tree_items;
                 for my $k ( sort keys %$ospec ) {
@@ -412,7 +413,7 @@ class Xeno::CLI v0.0.1 {
                     push @tree_items, { id => $k, label => ( $meta->{description} // $k ), val => $root_node->{options}{$k} ? true : false };
                 }
                 if (@tree_items) {
-                    my $chosen = $ux->toggle_tree( "Configure Features for " . $root_node->{name} . ':', \@tree_items );
+                    my $chosen = $ux->toggle_tree( 'Configure Features for ' . $root_node->{name} . ':', \@tree_items );
                     for my ( $k, $v )( $chosen->%* ) {
                         $install_opts{opts}{$k} = $v;
                         $spec_opts->{opts}{$k} = $v;
@@ -424,10 +425,10 @@ class Xeno::CLI v0.0.1 {
             }
         }
         if ($dry_run) {
-            $self->_out( "Plan for target ABI: " . $plan->{target_abi}->abi_key );
+            $self->_out( 'Plan for target ABI: ' . $plan->{target_abi}->abi_key );
             for my $k ( $plan->{order}->@* ) {
                 my $n = $plan->{nodes}{$k};
-                $self->_out( sprintf( "  %-14s %-20s %-12s [%s]", $n->{action}, $n->{name}, $n->{version} // 'latest', $n->{abi_key} ) );
+                $self->_out( sprintf( '  %-14s %-20s %-12s [%s]', $n->{action}, $n->{name}, $n->{version} // 'latest', $n->{abi_key} ) );
             }
             return 0;
         }
@@ -1152,7 +1153,6 @@ class Xeno::CLI v0.0.1 {
     }
 
     method cmd_doctor ( $session, @args ) {
-        binmode STDOUT;
         my $json = false;
         my $pre  = make_parser();
         $pre->getoptionsfromarray( \@args, 'json' => \$json );
