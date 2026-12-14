@@ -210,8 +210,18 @@ class Xeno v0.0.1 {
     }
 
     sub info ( $first, @rest ) {
-        my ( $self, @args ) = _dispatch( $first, @rest );
-        return scalar $self->receipt(@args);
+        my ( $self,  @args ) = _dispatch( $first, @rest );
+        my ( $specs, $opts ) = $self->_split_specs_and_opts(@args);
+        die "info() requires at least one spec\n" unless @$specs;
+        my $resolver  = $self->_make_resolver(%$opts);
+        my @eff_specs = map {
+            my $sp = $_ isa Xeno::Spec ? $_ : Xeno::Spec->parse($_);
+            ( $opts->{with} || $opts->{without} || $opts->{opts} || $opts->{version} || $opts->{provider} || $opts->{components} ) ?
+                $sp->with_overrides( map { exists $opts->{$_} ? ( $_ => $opts->{$_} ) : () } qw[with without opts version provider components] ) :
+                $sp;
+        } @$specs;
+        my @infos = map { $resolver->info( $_, %$opts ) } @eff_specs;
+        return wantarray ? @infos : $infos[0];
     }
 
     sub test ( $first, @rest ) {
