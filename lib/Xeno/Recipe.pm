@@ -574,6 +574,11 @@ class Xeno::Recipe v0.0.1 {
                     $explicit{$k} = true;
                     next;
                 }
+                if ( $k eq 'shared' ) {
+                    $coerced{$k}  = coerce_bool( $v, $k );
+                    $explicit{$k} = true;
+                    next;
+                }
                 die "Unknown option '$k' for recipe '$name'\n";
             }
             my $meta = $options_spec->{$k};
