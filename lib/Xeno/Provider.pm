@@ -286,7 +286,13 @@ class Xeno::Provider v0.0.1 {
     method get_json ( $url, %opts ) { $fetch->get_json( $url, %opts ) }
 
     method find_bin ($bin) {
-        return $bin_path if defined $bin_path && $bin_path ne '';
+        if ( defined $bin_path ) {
+            return $bin_path->{$bin} if ref($bin_path) eq 'HASH';
+            if ( $bin_path ne '' ) {
+                return Xeno::Util::find_in_env_path( $bin, { PATH => $bin_path }, $^O ) if -d $bin_path;
+                return $bin_path;
+            }
+        }
         return Xeno::Util::find_bin( $bin, $^O );
     }
 
