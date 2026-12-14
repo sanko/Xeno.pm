@@ -72,16 +72,8 @@ class Xeno::Resolver v0.0.1 {
                 next;
             }
             if ( $id eq 'pkgconfig' || $id eq 'cmake' || $id eq 'system' ) {
-                my $avail = ( $id eq 'cmake' ) ? ( defined( Xeno::Util::find_bin('cmake') ) || true ) : true;
                 push @out,
-                    {
-                    id              => $id,
-                    available       => $avail ? true : false,
-                    supported_on_os => true,
-                    supported_oses  => [],
-                    system_mutating => false,
-                    supports_cross  => true
-                    };
+                    { id => $id, available => true, supported_on_os => true, supported_oses => [], system_mutating => false, supports_cross => true };
                 next;
             }
             my $p = eval { $self->get_provider($id) };
