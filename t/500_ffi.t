@@ -20,7 +20,7 @@ my $store_dir  = File::Spec->catdir( $tmp, 'store' );
 my $recipe_dir = File::Spec->catdir( $tmp, 'recipes' );
 make_path($recipe_dir);
 
-# 1. Base C shared library recipe (tinymath)
+# Base C shared library recipe (tinymath)
 my $tinymath_pl = File::Spec->catfile( $recipe_dir, 'tinymath.pl' );
 open my $fh1, '>:raw', $tinymath_pl or die $!;
 print {$fh1} <<~'RECIPE';

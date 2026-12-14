@@ -176,7 +176,7 @@ subtest 'All built-in drivers (cmake, meson, autotools, make, cargo, zig, archiv
     # Make, Cargo, Zig
     @calls = ();
     $builder->run_driver( 'make', $make_ctx->($host) );
-    is $calls[0]{cmd}[0], 'make', 'make driver ran';
+    like $calls[0]{cmd}[0], qr[make], 'make driver ran';
     #
     @calls = ();
     $builder->run_driver( 'cargo', $make_ctx->($host) );

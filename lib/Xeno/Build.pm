@@ -195,6 +195,23 @@ BAT
                         push @lib_stems, $1;
                     }
                 }
+                if ( $abi->is_windows || $abi->os eq 'cygwin' || $abi->os eq 'msys' ) {
+                    if ( $f =~ /\.dll\z/i ) {
+                        push @shared, $full;
+                    }
+                    elsif ( $f =~ /\Alib(.+?)\.dll\.a\z/i ) {
+                        push @shared,    $full;
+                        push @lib_stems, $1;
+                    }
+                    elsif ( $f =~ /\Alib(.+?)\.a\z/i ) {
+                        push @static,    $full;
+                        push @lib_stems, $1;
+                    }
+                    elsif ( $f =~ /\A(.+?)\.lib\z/i ) {
+                        push @static,    $full;
+                        push @lib_stems, $1;
+                    }
+                }
                 elsif ( $abi->is_apple ) {
                     if ( $f =~ /\Alib(.+?)(?:\.\d+)*\.dylib\z/ ) {
                         push @shared,    $full;
