@@ -109,6 +109,13 @@ class Xeno::Recipe v0.0.1 {
         if ( defined $pred->{cross} ) {
             return false if !!$ctx->is_cross != !!$pred->{cross};
         }
+        if ( defined $pred->{libc} ) {
+            my @libcs = ref( $pred->{libc} ) eq 'ARRAY' ? $pred->{libc}->@* : ( $pred->{libc} );
+            return false unless grep { lc($_) eq $ctx->abi->libc } @libcs;
+        }
+        if ( defined $pred->{linkage} ) {
+            return false unless lc( $pred->{linkage} ) eq ( $ctx->is_shared ? 'shared' : 'static' );
+        }
         if ( my $opts = $pred->{option} // $pred->{options} ) {
             for my ( $k, $want )( $opts->%* ) {
                 my $got = $ctx->option($k);
