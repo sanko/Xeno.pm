@@ -158,8 +158,8 @@ subtest 'All built-in drivers (cmake, meson, autotools, make, cargo, zig, archiv
     ok( ( grep { $_ eq '-DCMAKE_SYSTEM_NAME=Linux' } $calls[0]{cmd}->@* ),        'cmake sets cross CMAKE_SYSTEM_NAME' );
     ok( ( grep { $_ eq '-DCMAKE_SYSROOT=/opt/arm-sysroot' } $calls[0]{cmd}->@* ), 'cmake sets CMAKE_SYSROOT' );
     ok( ( grep { $_ eq '-DFOO=ON' } $calls[0]{cmd}->@* ),                         'cmake forwards driver_args' );
-    like $calls[0]{env}{PATH},            qr[\Q\/opt\/tools\/bin\E], 'tool bin_dir injected into PATH';
-    like $calls[0]{env}{PKG_CONFIG_PATH}, qr[\Q\/opt\/zlib\/pc\E],   'dep pkgconfig_dir injected';
+    like $calls[0]{env}{PATH},            qr[\Q/opt/tools/bin\E], 'tool bin_dir injected into PATH';
+    like $calls[0]{env}{PKG_CONFIG_PATH}, qr[\Q/opt/zlib/pc\E],   'dep pkgconfig_dir injected';
 
     # Meson static
     @calls = ();

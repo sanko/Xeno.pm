@@ -220,14 +220,20 @@ class Xeno::CLI v0.0.1 {
             'color!'     => \$color
             ) or
             return 2;
-        my $cmd = shift @argv // 'help';
-        $cmd = lc trim($cmd);
-        return $self->cmd_help(@argv) if $cmd eq 'help'    || $cmd eq '--help'    || $cmd eq '-h';
-        return $self->cmd_version()   if $cmd eq 'version' || $cmd eq '--version' || $cmd eq '-V';
+        my $cmd = trim( shift @argv // 'help' );
+        my $lc  = lc $cmd;
+        if ( $lc eq 'help' || $lc eq '--help' || $lc eq '-h' ) {
+            $self->cmd_help(@argv);
+            return 0;
+        }
+        if ( $lc eq 'version' || $lc eq '--version' || $cmd eq '-V' ) {
+            $self->cmd_version();
+            return 0;
+        }
+        $cmd              = $lc;
         $ENV{NO_COLOR}    = 1 if defined $color && !$color;
         $ENV{FORCE_COLOR} = 1 if defined $color && $color;
         my $target_abi = $xeno->target_abi;
-
         if ( defined $target_abi_str ) {
             $target_abi = Xeno::ABI->parse($target_abi_str);
         }
@@ -327,7 +333,10 @@ class Xeno::CLI v0.0.1 {
             -h, --help           Print this help message and exit.
         END_HELP
     }
-    method cmd_version () { $self->_out( 'Xeno v' . ( Xeno->VERSION // '0.0.1' ) ) }
+
+    method cmd_version () {
+        $self->_out( 'Xeno ' . ( Xeno->VERSION // 'v0.0.1' ) );
+    }
 
     method cmd_fetch ( $session, @args ) {
         my $external = false;
@@ -492,7 +501,10 @@ class Xeno::CLI v0.0.1 {
             @targets = @expanded if @expanded;
         }
         if ( $flags->{json} || $format eq 'json' ) {
-            my @all = map { $eff_ses->info( $_, $spec_opts->%* ) } @targets;
+            my @all = map {
+                my $info = $eff_ses->info( $_, $spec_opts->%* );
+                ref($info) && eval { $info->can('to_hash') } ? $info->to_hash : $info;
+            } @targets;
             $self->_out( json_encode( @all == 1 ? $all[0] : \@all ) );
             return 0;
         }

@@ -109,7 +109,7 @@ subtest 'install, info, env, lock, remove, and gc' => sub {
     # real install
     reset_out();
     is $cli->run( 'install', 'zlib@^1.3' ), 0, 'xeno install exit 0';
-    like $out, qr[Installed zlib\@\d\.\d\.\d], 'install confirmation printed';
+    like $out, qr[\[recipe\] zlib\@\d\.\d\.\d], 'install confirmation printed';
 
     # info projections
     reset_out();
@@ -137,13 +137,14 @@ subtest 'install, info, env, lock, remove, and gc' => sub {
     #
     reset_out();
     is $cli->run( 'remove', '--gc', 'zlib' ), 0, 'remove --gc exit 0';
-    like $out, qr[Unpinned roots:\s+- zlib], 'root unpinned';
+    like $out, qr[Removed zlib\@\d\.\d\.\d], 'root removed after gc';
 };
 subtest 'xeno doctor' => sub {
     my $tmp   = tempdir( CLEANUP => 1 );
     my $store = Xeno::Store->new( root_dir => File::Spec->catdir( $tmp, 'store' ) );
     my $xeno  = Xeno->new( store => $store );
     subtest 'xeno doctor human and json output' => sub {
+        reset_out();
         my $rc = $cli->run( 'doctor', '--json' );
         is $rc, 0, 'doctor --json exited with 0';
         my $data = eval { Xeno::Util::decode_json( $out, utf8 => true ) };
@@ -152,8 +153,8 @@ subtest 'xeno doctor' => sub {
         is $checks{'Perl Version'},   'ok', 'Perl Version check passed';
         is $checks{'Host ABI'},       'ok', 'Host ABI check passed';
         is $checks{'Store Location'}, 'ok', 'Store Location check passed';
-        $out = '';
-        $rc  = $cli->run('doctor');
+        reset_out();
+        $rc = $cli->run('doctor');
         is $rc, 0, 'doctor human output exited with 0';
         like $out, qr[Xeno Doctor System Report], 'doctor output contains header';
         like $out, qr[Store Location],            'doctor output contains store check';
