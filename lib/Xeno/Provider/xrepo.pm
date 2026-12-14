@@ -3,28 +3,38 @@ use experimental qw[class builtin];
 class Xeno::Provider::xrepo v0.0.1 : isa(Xeno::Provider) {
     use File::Basename qw[basename dirname];
     use File::Spec;
+    use File::Temp;
     use Xeno::ABI;
     use Xeno::Provider;
     use Xeno::Receipt;
     use Xeno::Spec;
     use Xeno::Util;
     #
-    my sub find_xrepo_bin () {
-        my $direct = Xeno::Util::find_in_env_path( 'xrepo', \%ENV, $^O );
-        return $direct if defined $direct;
-        if ( my $xmake = Xeno::Util::find_in_env_path( 'xmake', \%ENV, $^O ) ) {
-            my $dir = dirname($xmake);
-            return Xeno::Util::find_in_env_path( 'xrepo', { PATH => $dir }, $^O );
-        }
-        return undef;
-    }
-    #
-    field $xrepo_bin      : param : reader //= find_xrepo_bin();
+    field $xrepo_bin      : param : reader = undef;
     field $capture_run    : param = undef;
     field $bootstrap_cb   : param = undef;
     field $auto_bootstrap : param = false;
+    field $_xmake_bin = undef;
     #
-    #
+    my sub _find_xrepo_bins () {
+        my $xrepo = Xeno::Util::find_in_env_path( 'xrepo', \%ENV, $^O );
+        my $xmake = Xeno::Util::find_in_env_path( 'xmake', \%ENV, $^O );
+        if ( !defined $xrepo && defined $xmake ) {
+            my $dir = dirname($xmake);
+            $xrepo = Xeno::Util::find_in_env_path( 'xrepo', { PATH => $dir }, $^O );
+        }
+        return ( $xrepo, $xmake );
+    }
+    ADJUST {
+        if ( !defined $xrepo_bin ) {
+            my ( $xr, $xm ) = _find_xrepo_bins();
+            $xrepo_bin  = $xr // $xm;
+            $_xmake_bin = $xm;
+        }
+        elsif ( basename($xrepo_bin) =~ /\Axmake(?:\.exe)?\z/i ) {
+            $_xmake_bin = $xrepo_bin;
+        }
+    }
     method id ()                 {'xrepo'}
     method supports_cross ()     {true}
     method is_system_mutating () {false}
@@ -34,16 +44,25 @@ class Xeno::Provider::xrepo v0.0.1 : isa(Xeno::Provider) {
     }
 
     method ensure_xrepo (%opts) {
-        return $xrepo_bin if defined $xrepo_bin && -e $xrepo_bin;
-        $xrepo_bin = find_xrepo_bin();
+        if ( defined $xrepo_bin && -e $xrepo_bin ) {
+            if ( basename($xrepo_bin) =~ /\Axmake(?:\.exe)?\z/i ) {
+                $_xmake_bin //= $xrepo_bin;
+            }
+            return $xrepo_bin;
+        }
+        my ( $xr, $xm ) = _find_xrepo_bins();
+        $xrepo_bin  = $xr // $xm;
+        $_xmake_bin = $xm;
         return $xrepo_bin if defined $xrepo_bin;
         if ( ( $opts{bootstrap} // $auto_bootstrap ) && defined $bootstrap_cb ) {
             my $boot_receipt = $bootstrap_cb->();
             if ( $boot_receipt isa Xeno::Receipt ) {
                 for my $bdir ( $boot_receipt->bin_dirs ) {
-                    my $cand = Xeno::Util::find_in_env_path( 'xrepo', { PATH => $bdir }, $^O );
+                    my $cand = Xeno::Util::find_in_env_path( 'xrepo', { PATH => $bdir }, $^O )
+                        // Xeno::Util::find_in_env_path( 'xmake', { PATH => $bdir }, $^O );
                     if ( defined $cand ) {
-                        $xrepo_bin = $cand;
+                        $xrepo_bin  = $cand;
+                        $_xmake_bin = $cand if basename($cand) =~ /\Axmake(?:\.exe)?\z/i;
                         return $xrepo_bin;
                     }
                 }
@@ -52,13 +71,23 @@ class Xeno::Provider::xrepo v0.0.1 : isa(Xeno::Provider) {
         die "xrepo executable not found on PATH (install xmake or run 'xeno install xmake')\n";
     }
 
+    method _xrepo_cmd (@args) {
+        my $bin = $self->ensure_xrepo;
+
+        # Invoke xmake.exe directly when xrepo is a .bat/.cmd wrapper or xmake fallback
+        return ( $bin,        'lua', 'private.xrepo', @args ) if basename($bin) =~ /\Axmake(?:\.exe)?\z/i;
+        return ( $_xmake_bin, 'lua', 'private.xrepo', @args )
+            if Xeno::Util::is_windows_os($^O) && $bin =~ /\.(?:bat|cmd)\z/i && defined $_xmake_bin && -e $_xmake_bin;
+        return ( $bin, @args );
+    }
+
     method format_pkg_arg ($spec) {
         my $s = $spec isa Xeno::Spec ? $spec : Xeno::Spec->parse($spec);
         return $s->name unless $s->has_version;
         return $s->name . ' ' . $s->version_string;
     }
 
-    method build_cli_args ( $spec, $abi ) {
+    method build_cli_args ( $spec, $abi, %opts ) {
         my $s    = $spec isa Xeno::Spec ? $spec : Xeno::Spec->parse($spec);
         my $a    = $abi isa Xeno::ABI   ? $abi  : Xeno::ABI->parse($abi);
         my $pkg  = $self->format_pkg_arg($s);
@@ -68,7 +97,8 @@ class Xeno::Provider::xrepo v0.0.1 : isa(Xeno::Provider) {
         my $shared_opt = delete $opts->{shared};
         delete $opts->{system};
         my $kind_flag = ( $a->is_static || ( defined $shared_opt && !$shared_opt ) ) ? 'static' : 'shared';
-        my @args      = ( '-p', $a->xrepo_plat, '-a', $a->xrepo_arch, '-m', $mode, '-k', $kind_flag );
+        my @args      = ( '-p', $a->xrepo_plat, '-a', $a->xrepo_arch, '-m', $mode );
+        push @args, ( '-k', $kind_flag ) unless $opts{omit_kind};
 
         if (%$opts) {
             my @pairs;
@@ -88,58 +118,116 @@ class Xeno::Provider::xrepo v0.0.1 : isa(Xeno::Provider) {
     }
 
     method _run_xrepo (@args) {
-        my $bin = $self->ensure_xrepo;
-        my @cmd = ( $bin, @args );
-        return $self->cmd_runner->( \@cmd ) if ref( $self->cmd_runner ) eq 'CODE';
+        my @cmd = $self->_xrepo_cmd(@args);
+        return $self->cmd_runner->( \@cmd ) if ref $self->cmd_runner eq 'CODE';
+        local %ENV = ( %ENV, NO_COLOR => 1, XMAKE_COLORTERM => 'nocolor' );
         my $rc = system(@cmd);
-        die "Failed to execute '$bin': $!\n" if $rc == -1;
+        die "Failed to execute '$cmd[0]': $!\n" if $rc == -1;
         die "xrepo command failed (exit " . ( $rc >> 8 ) . "): @cmd\n" unless $rc == 0;
         return true;
     }
 
     method _capture_xrepo (@args) {
-        my $bin = $self->ensure_xrepo;
-        my @cmd = ( $bin, @args );
+        my @cmd = $self->_xrepo_cmd(@args);
         if ( ref($capture_run) eq 'CODE' ) {
-            return $capture_run->( \@cmd );
+            my $out = $capture_run->( \@cmd );
+            $out =~ s/\e\[[0-9;]*[A-Za-z]//g if defined $out;
+            return $out;
         }
+        my ( $err_fh, $err_file ) = File::Temp::tempfile( UNLINK => 1 );
         open my $old_err, '>&', \*STDERR;
-        open STDERR,      '>',  File::Spec->devnull;
+        open STDERR,      '>&', $err_fh;
+        local %ENV = ( %ENV, NO_COLOR => 1, XMAKE_COLORTERM => 'nocolor' );
         my $ok = open my $fh, '-|', @cmd;
         open STDERR, '>&', $old_err if $old_err;
         close $old_err if $old_err;
-        die "Failed to spawn '@cmd'\n" unless $ok;
+        close $err_fh;
+
+        if ( !$ok ) {
+            my $err_txt = eval { Xeno::Util::read_text($err_file) } // '';
+            unlink $err_file if -f $err_file;
+            die "Failed to spawn '@cmd': $! $err_txt\n";
+        }
         local $/;
         my $out = <$fh> // '';
         close $fh;
-        die "xrepo command failed (exit " . ( $? >> 8 ) . "): @cmd\n" unless $? == 0;
+        my $status  = $?;
+        my $err_txt = eval { Xeno::Util::read_text($err_file) } // '';
+        unlink $err_file if -f $err_file;
+        $out     =~ s/\e\[[0-9;]*[A-Za-z]//g;
+        $err_txt =~ s/\e\[[0-9;]*[A-Za-z]//g;
+
+        if ( $status != 0 ) {
+            my $detail = $err_txt =~ /\S/ ? $err_txt : $out;
+            chomp $detail;
+            die "xrepo command failed (exit " . ( $status >> 8 ) . "): @cmd" . ( $detail ne '' ? "\n$detail" : '' ) . "\n";
+        }
         return $out;
     }
 
     method info ( $spec, %opts ) {
-        my $s        = $spec isa Xeno::Spec ? $spec : Xeno::Spec->parse($spec);
-        my $abi      = $opts{abi} // Xeno::ABI->host_abi;
-        my $a        = $abi isa Xeno::ABI ? $abi : Xeno::ABI->parse($abi);
-        my @cli_args = $self->build_cli_args( $s, $a );
-        my $bin      = eval { $self->ensure_xrepo };
+        my $s   = $spec isa Xeno::Spec ? $spec : Xeno::Spec->parse($spec);
+        my $abi = $opts{abi} // Xeno::ABI->host_abi;
+        my $a   = $abi isa Xeno::ABI ? $abi : Xeno::ABI->parse($abi);
+        my $bin = eval { $self->ensure_xrepo };
         return undef unless defined $bin;
-        my ( $out, $rc );
-        try {
-            $out = $self->_capture_xrepo( 'info', @cli_args );
-            $rc  = 0;
+        my $explicit_linkage = defined( $s->option('shared') ) || $a->is_static;
+        my @attempts         = (
+            ( $explicit_linkage ? [ $self->build_cli_args( $s, $a ) ] : () ),
+            [ $self->build_cli_args( $s, $a, omit_kind => true ) ],
+            [ $self->format_pkg_arg($s) ]
+        );
+        my ( $out, $last_err );
+
+        for my $args_ref (@attempts) {
+            my $ok = eval {
+                $out = $self->_capture_xrepo( 'info', @$args_ref );
+                1;
+            };
+            last if $ok && defined($out) && $out =~ /\S/;
+            $last_err = $@;
+            $out      = undef;
         }
-        catch ($e) {
-            $rc = 1;
-        };
-        return undef if $rc != 0 || !defined($out) || $out !~ /\S/;
-        my ($ver)  = $out =~ /version\s*:\s*(\S+)/i;
-        my ($url)  = $out =~ /homepage\s*:\s*(\S+)/i;
-        my ($desc) = $out =~ /description\s*:\s*(.+)/i;
-        my ($lic)  = $out =~ /license\s*:\s*(\S+)/i;
-        if ( defined $ver && $s->has_version && !$s->matches_version($ver) ) {
+        if ( !defined($out) || $out !~ /\S/ ) {
+
+            # Fallback to `xrepo search` if `xrepo info` failed (e.g. missing C/C++ toolchain on host)
+            my @hits = $self->search( $s->name );
+            my ($exact) = grep { lc( $_->{name} ) eq lc( $s->name ) } @hits;
+            if ( defined $exact ) {
+                my $ver = $exact->{version};
+                return undef if defined($ver) && $s->has_version && !$s->matches_version($ver);
+                my $kind = $s->options->{kind} // 'library';
+                return Xeno::Receipt->new(
+                    name        => $s->name,
+                    version     => $ver,
+                    kind        => $kind,
+                    source      => 'sandbox',
+                    provider    => 'xrepo',
+                    abi_key     => $a->abi_key($kind),
+                    description => $exact->{description},
+                    options     => $s->options
+                );
+            }
+            return undef;
+        }
+        my ($ver)  = $out =~ /^\s*(?:->\s*)?version\s*:\s*(\S+)/mi;
+        my ($url)  = $out =~ /^\s*(?:->\s*)?homepage\s*:\s*(\S+)/mi;
+        my ($desc) = $out =~ /^\s*(?:->\s*)?description\s*:\s*(.+)/mi;
+        my ($lic)  = $out =~ /^\s*(?:->\s*)?license\s*:\s*(\S+)/mi;
+        if ( !defined $ver && $out =~ /^\s*(?:->\s*)?versions\s*:\s*(.+)/mi ) {
+            my @vers = split /[\s,]+/, $1;
+            my @ok   = grep {
+                $_ ne '' &&
+                    ( !$s->has_version || eval { $s->matches_version($_) } )
+            } @vers;
+            $ver = $ok[0] if @ok;
+        }
+        return undef unless defined $ver;
+        if ( $s->has_version && !$s->matches_version($ver) ) {
             return undef;
         }
         my $kind = $s->options->{kind} // 'library';
+        $kind = 'header_only' if $out =~ /headeronly\s*:\s*true/i;
         return Xeno::Receipt->new(
             name        => $s->name,
             version     => $ver,
@@ -158,15 +246,12 @@ class Xeno::Provider::xrepo v0.0.1 : isa(Xeno::Provider) {
         my $bin = eval { $self->ensure_xrepo };
         return () unless defined $bin;
         ( my $q = $query // '' ) =~ s/[*?]//g;
-        my ( $out, $rc );
-        try {
+        my $out;
+        my $ok = eval {
             $out = $self->_capture_xrepo( 'search', $q );
-            $rc  = 0;
-        }
-        catch ($e) {
-            return ();
+            1;
         };
-        return () if !defined($out) || $out !~ /\S/;
+        return () if !$ok || !defined($out) || $out !~ /\S/;
         my @hits;
         for my $line ( split /\r?\n/, $out ) {
             if ( $line =~ /^\s*->\s*([^\s:]+?)-([0-9A-Za-z._+v-]+):\s*(.+?)(?:\s*\(in\s+([^)]+)\))?\s*\z/ ) {
