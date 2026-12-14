@@ -483,7 +483,7 @@ class Xeno::Store v0.0.1 {
         my $pin   = exists $opts{pin} ? $opts{pin} : true;
         my $force = $opts{force} // false;
         $self->ensure_layout;
-        my $stage_dir = File::Spec->catdir( $self->work_root, 'import-$$-' . time() . '-' . int( rand(1_000_000) ) );
+        my $stage_dir = File::Spec->catdir( $self->work_root, "import-$$-" . time() . '-' . int( rand(1_000_000) ) );
         Xeno::Util::ensure_dir($stage_dir);
         try {
             if ( -d $canon_src ) {
