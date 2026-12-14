@@ -24,7 +24,7 @@ class Xeno::Store v0.0.1 {
                 defined($base) &&
                 $base ne '' ? File::Spec->catdir( $base, 'xeno', 'store' ) : File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'store' );
         }
-        my $xdg = $ENV{XENO_DATA_HOME};
+        my $xdg = $ENV{XDG_DATA_HOME};
         return
             defined($xdg) &&
             $xdg ne '' ? File::Spec->catdir( $xdg, 'xeno', 'store' ) :
