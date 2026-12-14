@@ -234,18 +234,22 @@ class Xeno::ABI v0.0.1 {
             my $perl = $class->perl_abi();
             if ( $perl->os eq 'windows' ) {
                 my $msys = uc( $ENV{MSYSTEM} // '' );
-                if ( $msys eq 'UCRT64' || $msys eq 'MINGW64' || $msys eq 'CLANG64' ) {
-                    my $crt = $msys eq 'MINGW64' ? 'msvcrt' : 'ucrt';
-                    my $cxx = $msys eq 'CLANG64' ? 'libcxx' : 'libstdcxx';
-                    $base = $class->new( os => 'windows', arch => $perl->arch, libc => $crt, cxx_stdlib => $cxx );
+                if ( $msys =~ /\A(?:UCRT64|MINGW64|MINGW32|CLANG64|CLANG32|CLANGARM64)\z/ ) {
+                    my $crt  = ( $msys eq 'MINGW64' || $msys eq 'MINGW32' ) ? 'msvcrt' : 'ucrt';
+                    my $cxx  = $msys =~ /\ACLANG/                           ? 'libcxx' : 'libstdcxx';
+                    my $arch = $msys =~ /32\z/                              ? 'x86'    : $msys eq 'CLANGARM64' ? 'a64' : $perl->arch;
+                    my $cc   = $msys =~ /\ACLANG/                           ? 'clang'  : 'gcc';
+                    $base = $class->new( os => 'windows', arch => $arch, libc => $crt, cxx_stdlib => $cxx, compiler => $cc );
                 }
-                else {
-                    # Standard Windows shell (PowerShell / cmd.exe) -> native Windows
+                elsif ( $msys eq 'MSYS' ) {
+                    $base = $class->new( os => 'msys', arch => $perl->arch );
+                }
+                elsif ( $perl->libc eq 'msvc' || defined( $ENV{VCToolsInstallDir} ) || defined( $ENV{VCINSTALLDIR} ) ) {
                     $base = $class->new( os => 'windows', arch => $perl->arch, libc => 'msvc', cxx_stdlib => 'msvc', compiler => 'msvc' );
                 }
-            }
-            else {
-                $base = $perl;
+                else {
+                    $base = $perl;
+                }
             }
         }
         return %overrides ? $base->with(%overrides) : $base;
