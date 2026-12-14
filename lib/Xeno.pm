@@ -277,9 +277,7 @@ class Xeno v0.0.1 {
         my ( $specs, $opts ) = $self->_split_specs_and_opts(@args);
         my $base = delete $opts->{base_env} // \%ENV;
         die "env_for() requires at least one spec\n" unless @$specs;
-        my @receipts = map { scalar $self->receipt( $_, %$opts ) } @$specs;
-        my ( $first_r, @rest_r ) = @receipts;
-        my $combined = @rest_r ? $first_r->combine(@rest_r) : $first_r;
+        my $combined = scalar $self->resolve( @$specs, %$opts );
         my $merged   = $combined->build_env( $base, %$opts );
         my %delta;
 
