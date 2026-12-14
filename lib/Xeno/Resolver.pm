@@ -463,6 +463,9 @@ class Xeno::Resolver v0.0.1 {
         if ( defined $prov && $SYSTEM_MUTATING_PROVS{$prov} ) {
             die "System package manager '${prov}::' cannot be used for cross-target '$abi'\n" if $abi->is_cross($host_abi);
             return $provider_resolver->( $merged_spec, $abi, $role )                          if defined $provider_resolver;
+            my $p = $self->get_provider($prov);
+            die "Provider '${prov}::' is not supported on OS '" . $abi->os . "'\n" unless $p->supports_os( $abi->os );
+            die "Provider '${prov}::' is not available on this host\n"             unless $p->available;
             return {
                 key           => $req->{key},
                 name          => $name,
@@ -515,6 +518,10 @@ class Xeno::Resolver v0.0.1 {
         }
         if ( defined $prov && $EXTERNAL_PROVS{$prov} ) {
             return $provider_resolver->( $merged_spec, $abi, $role ) if defined $provider_resolver;
+            my $p = $self->get_provider($prov);
+            die "Provider '${prov}::' is not supported on OS '" . $abi->os . "'\n" unless $p->supports_os( $abi->os );
+            die "Provider '${prov}::' is not available on this host\n"             unless $p->available;
+            die "Provider '${prov}::' does not support cross-target '$abi'\n" if $abi->is_cross($host_abi) && !$p->supports_cross;
             return {
                 key           => $req->{key},
                 name          => $name,
@@ -642,8 +649,13 @@ class Xeno::Resolver v0.0.1 {
         }
         if ( !defined $prov && @$fallback_providers ) {
             for my $fp (@$fallback_providers) {
-                if ( $fp eq 'xrepo' &&
-                    ( Xeno::Util::find_in_env_path( 'xrepo', \%ENV, $host_abi ) || Xeno::Util::find_in_env_path( 'xmake', \%ENV, $host_abi ) ) ) {
+                next if $fp eq 'recipe' || $fp eq 'dist';
+                my $cand_spec = Xeno::Spec->new( provider => $fp, name => $name, version => $con, options => $exp_opts );
+                if ( $fp eq 'xrepo' ) {
+                    my $has_xrepo = defined( $providers_map->{xrepo} ) ? $providers_map->{xrepo}->available :
+                        ( Xeno::Util::find_in_env_path( 'xrepo', \%ENV, $host_abi ) || Xeno::Util::find_in_env_path( 'xmake', \%ENV, $host_abi ) );
+                    next unless $has_xrepo;
+                    return $provider_resolver->( $cand_spec, $abi, $role ) if defined $provider_resolver;
                     return {
                         key           => $req->{key},
                         name          => $name,
@@ -653,7 +665,7 @@ class Xeno::Resolver v0.0.1 {
                         kind          => $kind,
                         provider      => 'xrepo',
                         action        => 'provider_install',
-                        spec          => Xeno::Spec->new( provider => 'xrepo', name => $name, version => $con, options => $exp_opts ),
+                        spec          => $cand_spec,
                         version       => defined($con) ? $con->raw : undef,
                         options       => { $exp_opts->%* },
                         requires      => [],
@@ -664,6 +676,32 @@ class Xeno::Resolver v0.0.1 {
                         digest        => undef
                     };
                 }
+                my $p = eval { $self->get_provider($fp) };
+                next unless defined $p && $p->supports_os( $abi->os ) && $p->available;
+                next                                                   if $p->is_system_mutating;
+                next                                                   if $abi->is_cross($host_abi) && !$p->supports_cross;
+                return $provider_resolver->( $cand_spec, $abi, $role ) if defined $provider_resolver;
+                my $p_info = eval { $p->info( $cand_spec, abi => $abi ) };
+                next unless defined $p_info;
+                return {
+                    key           => $req->{key},
+                    name          => $name,
+                    role          => $role,
+                    abi           => $abi,
+                    abi_key       => $abi->abi_key($kind),
+                    kind          => $kind,
+                    provider      => $fp,
+                    action        => 'provider_install',
+                    spec          => $cand_spec,
+                    version       => $p_info->version // ( defined($con) ? $con->raw : undef ),
+                    options       => { $exp_opts->%* },
+                    requires      => [],
+                    requires_tool => [],
+                    recommends    => [],
+                    conflicts     => [],
+                    sources       => [],
+                    digest        => undef
+                };
             }
         }
         die "Could not resolve '$merged_spec' for ABI '$abi' (not in store, system, or recipes)\n";
