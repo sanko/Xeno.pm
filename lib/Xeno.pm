@@ -140,9 +140,32 @@ class Xeno v0.0.1 {
     }
 
     sub install ( $first, @rest ) {
+        my ( $self,      @args ) = _dispatch( $first, @rest );
+        my ( $raw_specs, $opts ) = $self->_split_specs_and_opts(@args);
+        my @specs = map {
+            my $sp = $_ isa Xeno::Spec ? $_ : Xeno::Spec->parse($_);
+            ( $opts->{with} || $opts->{without} || $opts->{opts} || $opts->{version} || $opts->{provider} || $opts->{components} ) ?
+                $sp->with_overrides( map { exists $opts->{$_} ? ( $_ => $opts->{$_} ) : () } qw[with without opts version provider components] ) :
+                $sp;
+        } @$raw_specs;
+        die "install() requires at least one spec\n" unless @specs || $opts->{locked};
+        my $resolver = $self->_make_resolver(%$opts);
+        my $plan
+            = $opts->{locked} ?
+            Xeno::Lockfile->read_file( $opts->{lockfile} // 'xeno.lock' )
+            ->to_plan( $resolver, strict => exists $opts->{strict} ? $opts->{strict} : true, target_abi => $resolver->target_abi ) :
+            $resolver->plan(@specs);
+        my $builder = $self->_make_builder(%$opts);
+        my $built   = $builder->build_plan(
+            $plan,
+            pin_roots => exists $opts->{pin_roots} ? $opts->{pin_roots} : true,
+            force     => $opts->{force}     // false,
+            skip_test => $opts->{skip_test} // false
+        );
         my @root_keys  = ( $plan->{roots}    // [] )->@*;
         my @root_specs = ( $plan->{requests} // [] )->@*;
         my @closures;
+
         if (@$raw_specs) {
             for my $i ( 0 .. $#$raw_specs ) {
                 my $sp = $specs[$i];
@@ -287,7 +310,6 @@ class Xeno v0.0.1 {
         my $combined = scalar $self->resolve( @$specs, %$opts );
         my $merged   = $combined->build_env( $base, %$opts );
         my %delta;
-
         for my $k ( sort keys $merged->%* ) {
             next if exists $base->{$k} && defined( $base->{$k} ) && defined( $merged->{$k} ) && $base->{$k} eq $merged->{$k};
             $delta{$k} = $merged->{$k};
