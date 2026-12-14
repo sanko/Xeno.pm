@@ -85,11 +85,11 @@ class Xeno::Provider::Conan v0.0.1 : isa(Xeno::Provider) {
         my $ver  = defined($info) ? $info->version : $spec->version_string;
         die "Cannot resolve version for conan package '" . $spec->to_string . "'\n" unless defined $ver;
         return $self->install_staged(
-            name        => $spec->name,
-            version     => $ver,
-            description => $info->description,
-            homepage    => $info->homepage,
-            license     => $info->license,
+            name    => $spec->name,
+            version => $ver,
+            ( defined($info) && defined( $info->description ) ? ( description => $info->description ) : () ),
+            ( defined($info) && defined( $info->homepage )    ? ( homepage    => $info->homepage )    : () ),
+            ( defined($info) && defined( $info->license )     ? ( license     => $info->license )     : () ),
             kind        => 'library',
             abi         => $abi,
             options     => $spec->options,
@@ -99,7 +99,21 @@ class Xeno::Provider::Conan v0.0.1 : isa(Xeno::Provider) {
                 my @cmd       = ( $bin, 'install', '--requires=' . $spec->name . "/$ver", '-g', 'PkgConfigDeps', '-of=' . $stage_dir );
                 push @cmd, conan_settings_for($abi);
                 $self->run_cmd(@cmd) or die "conan install failed for '" . $spec->to_string . "'\n";
-                return { pkgconfig_dirs => [$stage_dir] };
+                my %fields = ( pkgconfig_dirs => [$stage_dir] );
+                require Xeno::Probe;
+                my $probe = Xeno::Probe->new( target_abi => $abi, pkgconfig_dirs => [$stage_dir] );
+                if ( my $pc = eval { $probe->probe_pkgconfig( $spec->name ) } ) {
+                    $fields{include_dirs} = [ $pc->include_dirs ];
+                    $fields{lib_dirs}     = [ $pc->lib_dirs ];
+                    $fields{defines}      = [ $pc->defines ];
+                    $fields{cflags}       = [ $pc->cflags ];
+                    $fields{ldflags}      = [ $pc->ldflags ];
+                    $fields{frameworks}   = [ $pc->frameworks ];
+                    $fields{libs}         = [ $pc->libs ];
+                    $fields{shared_libs}  = [ $pc->shared_libs ];
+                    $fields{static_libs}  = [ $pc->static_libs ];
+                }
+                return \%fields;
             }
         );
     }
