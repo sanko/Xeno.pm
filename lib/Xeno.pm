@@ -140,43 +140,50 @@ class Xeno v0.0.1 {
     }
 
     sub install ( $first, @rest ) {
-        my ( $self,      @args ) = _dispatch( $first, @rest );
-        my ( $raw_specs, $opts ) = $self->_split_specs_and_opts(@args);
-        my @specs = map {
-            my $sp = $_ isa Xeno::Spec ? $_ : Xeno::Spec->parse($_);
-            ( $opts->{with} || $opts->{without} || $opts->{opts} || $opts->{version} || $opts->{provider} || $opts->{components} ) ?
-                $sp->with_overrides( map { exists $opts->{$_} ? ( $_ => $opts->{$_} ) : () } qw[with without opts version provider components] ) :
-                $sp;
-        } @$raw_specs;
-        die "install() requires at least one spec\n" unless @specs || $opts->{locked};
-        my $resolver = $self->_make_resolver(%$opts);
-        my $plan
-            = $opts->{locked} ?
-            Xeno::Lockfile->read_file( $opts->{lockfile} // 'xeno.lock' )
-            ->to_plan( $resolver, strict => exists $opts->{strict} ? $opts->{strict} : true, target_abi => $resolver->target_abi ) :
-            $resolver->plan(@specs);
-        my $builder = $self->_make_builder(%$opts);
-        my $built   = $builder->build_plan(
-            $plan,
-            pin_roots => exists $opts->{pin_roots} ? $opts->{pin_roots} : true,
-            force     => $opts->{force}     // false,
-            skip_test => $opts->{skip_test} // false
-        );
+        my @root_keys  = ( $plan->{roots}    // [] )->@*;
+        my @root_specs = ( $plan->{requests} // [] )->@*;
         my @closures;
-        for my $i ( 0 .. $#$raw_specs ) {
-            my $rk           = $plan->{roots}[$i];
-            my $root         = $built->{receipts}{$rk};
-            my $sp           = $specs[$i];
-            my @dep_receipts = _collect_target_deps( $rk, $plan, $built->{receipts} );
-            my $combined     = @dep_receipts ? $root->combine(@dep_receipts) : $root;
-            if ( $sp->has_components ) {
-                $combined = $combined->for_components( $sp->components );
+        if (@$raw_specs) {
+            for my $i ( 0 .. $#$raw_specs ) {
+                my $sp = $specs[$i];
+                my $rk;
+                if ( $opts->{locked} ) {
+                    ($rk) = grep { ( $plan->{nodes}{$_}{name} // '' ) eq $sp->name } @root_keys;
+                    $rk //= ( grep { $plan->{nodes}{$_}{role} eq 'target' && $plan->{nodes}{$_}{name} eq $sp->name } $plan->{order}->@* )[0];
+                    die "Locked plan does not contain requested package '" . $sp->name . "'\n" unless defined $rk;
+                }
+                else {
+                    $rk = $root_keys[$i];
+                }
+                my $root         = $built->{receipts}{$rk};
+                my @dep_receipts = _collect_target_deps( $rk, $plan, $built->{receipts} );
+                my $combined     = @dep_receipts ? $root->combine(@dep_receipts) : $root;
+                if ( $sp->has_components ) {
+                    $combined = $combined->for_components( $sp->components );
+                }
+                elsif ( $combined->has_components ) {
+                    my @def_comp = ( $plan->{nodes}{$rk}{default_components} // [] )->@*;
+                    $combined = $combined->for_components(@def_comp) if @def_comp;
+                }
+                push @closures, $combined;
             }
-            elsif ( $combined->has_components ) {
-                my @def_comp = ( $plan->{nodes}{$rk}{default_components} // [] )->@*;
-                $combined = $combined->for_components(@def_comp) if @def_comp;
+        }
+        else {
+            for my $i ( 0 .. $#root_keys ) {
+                my $rk           = $root_keys[$i];
+                my $root         = $built->{receipts}{$rk} // next;
+                my $sp           = $root_specs[$i]         // $plan->{nodes}{$rk}{spec};
+                my @dep_receipts = _collect_target_deps( $rk, $plan, $built->{receipts} );
+                my $combined     = @dep_receipts ? $root->combine(@dep_receipts) : $root;
+                if ( defined($sp) && $sp->has_components ) {
+                    $combined = $combined->for_components( $sp->components );
+                }
+                elsif ( $combined->has_components ) {
+                    my @def_comp = ( $plan->{nodes}{$rk}{default_components} // [] )->@*;
+                    $combined = $combined->for_components(@def_comp) if @def_comp;
+                }
+                push @closures, $combined;
             }
-            push @closures, $combined;
         }
         return wantarray ? @closures : ( @closures > 1 ? $closures[0]->combine( @closures[ 1 .. $#closures ] ) : $closures[0] );
     }
