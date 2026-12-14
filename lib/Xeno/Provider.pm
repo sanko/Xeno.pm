@@ -342,8 +342,19 @@ class Xeno::Provider v0.0.1 {
     }
 
     method system_receipt ( $name, $version, %fields ) {
+        require Xeno::ABI;
         require Xeno::Receipt;
-        my %args = ( %fields, name => $name, version => $version, kind => ( $fields{kind} // 'library' ), source => 'system', provider => $self->id );
+        my $kind = $fields{kind}       // 'library';
+        my $abi  = delete $fields{abi} // Xeno::ABI->host_abi;
+        my %args = (
+            abi_key => $abi->abi_key($kind),
+            %fields,
+            name     => $name,
+            version  => $version,
+            kind     => $kind,
+            source   => 'system',
+            provider => $self->id
+        );
         return Xeno::Receipt->new(%args);
     }
 
