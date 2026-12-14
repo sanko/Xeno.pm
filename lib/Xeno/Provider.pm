@@ -377,10 +377,8 @@ class Xeno::Provider v0.0.1 {
             abi         => $abi,
             options     => $options
         );
-
-        if ( my $existing = $self->store->find_by_digest($digest) ) {
-            return $existing;
-        }
+        my $slot = $self->store->slot_dir( name => $name, version => $version, abi_key => $abi->abi_key($kind), digest => $digest );
+        return $self->store->load_receipt($slot) if $self->store->has_slot($slot);
         my $work   = $self->store->prepare_work($digest);
         my $stage  = $work->{stage};
         my $fields = $builder->($work);

@@ -1019,6 +1019,17 @@ class Xeno::Resolver v0.0.1 {
                 $node->{action} = 'build';
             }
         }
+
+        # Reused store/system nodes do not need build-time tool dependencies
+        for my $k (@order) {
+            my $node = $nodes{$k};
+            if ( $node->{action} eq 'reuse_store' || $node->{action} eq 'reuse_system' ) {
+                $node->{edges} = [ grep { $_->{role} ne 'tool' } ( $node->{edges} // [] )->@* ];
+            }
+        }
+        ( %topo_seen, @order ) = ( (), () );
+        $topo_visit->($_) for @root_keys;
+        %nodes = map { $_ => $nodes{$_} } @order;
         return {
             requests   => \@root_specs,
             roots      => \@root_keys,
