@@ -87,6 +87,7 @@ print {$rfh} <<~'RECIPE';
             my $cc = $Config{cc} // 'gcc';
             my @cmd = ( $cc, ( $ctx->is_apple ? '-dynamiclib' : '-shared' ), $obj, '-o', $out_lib );
             push @cmd, '-Wl,--out-implib,' . File::Spec->catfile( $lib, 'libxsmath.dll.a' ) if $is_dll_plat;
+            chmod 0755, $out_lib if $ctx->os eq 'cygwin';
             $ctx->run(@cmd);
         }
     };

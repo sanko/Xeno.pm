@@ -195,7 +195,7 @@ BAT
                         push @lib_stems, $1;
                     }
                 }
-                if ( $abi->is_windows || $abi->os eq 'cygwin' || $abi->os eq 'msys' ) {
+                elsif ( $abi->os eq 'cygwin' || $abi->os eq 'msys' ) {
                     if ( $f =~ /\.dll\z/i ) {
                         push @shared, $full;
                     }
@@ -203,11 +203,11 @@ BAT
                         push @shared,    $full;
                         push @lib_stems, $1;
                     }
-                    elsif ( $f =~ /\Alib(.+?)\.a\z/i ) {
-                        push @static,    $full;
+                    elsif ( $f =~ /\Alib(.+?)\.so(?:\.\d+)*\z/ ) {
+                        push @shared,    $full;
                         push @lib_stems, $1;
                     }
-                    elsif ( $f =~ /\A(.+?)\.lib\z/i ) {
+                    elsif ( $f =~ /\Alib(.+?)\.a\z/i ) {
                         push @static,    $full;
                         push @lib_stems, $1;
                     }

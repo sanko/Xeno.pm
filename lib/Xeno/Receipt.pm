@@ -254,7 +254,8 @@ class Xeno::Receipt v0.0.1 {
             my @cur = defined( $merged{$var} ) && $merged{$var} ne '' ? split( /\Q$sep\E/, $merged{$var} ) : ();
             $merged{$var} = join( $sep, Xeno::Util::dedup_first( @dirs, @cur ) );
         }
-        prepend_path( 'PATH', $bin_dirs->@*, ( Xeno::Util::is_windows_os($os) ? $lib_dirs->@* : () ) );
+        my $is_dll_os = Xeno::Util::is_windows_os($os) || $os eq 'cygwin' || $os eq 'msys';
+        prepend_path( 'PATH', $bin_dirs->@*, ( $is_dll_os ? $lib_dirs->@* : () ) );
         if ( is_apple_os($os) && $os !~ /ios|watchos|tvos/ ) {
             prepend_path( 'DYLD_LIBRARY_PATH', $lib_dirs->@* );
         }

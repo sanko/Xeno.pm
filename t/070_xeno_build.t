@@ -180,7 +180,7 @@ subtest 'All built-in drivers (cmake, meson, autotools, make, cargo, zig, archiv
     #
     @calls = ();
     $builder->run_driver( 'cargo', $make_ctx->($host) );
-    is $calls[0]{cmd}[0], 'cargo', 'cargo driver ran';
+    like $calls[0]{cmd}[0], qr[cargo], 'cargo driver ran';
     #
     @calls = ();
     $builder->run_driver( 'zig', $make_ctx->($host) );

@@ -401,6 +401,7 @@ class Xeno v0.0.1 {
         for my ( $k, $v )( $merged->%* ) {
             $ENV{$k} = $v;
         }
+        Cygwin::sync_winenv() if $^O eq 'cygwin' && defined &Cygwin::sync_winenv;
         return $merged;
     }
 
