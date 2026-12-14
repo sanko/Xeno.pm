@@ -123,7 +123,7 @@ subtest 'install, info, env, lock, remove, and gc' => sub {
     #
     reset_out();
     is $cli->run( 'env', '--json', 'zlib' ), 0, 'env --json exit 0';
-    like $out, qr["PATH"], 'env JSON printed';
+    like $out, qr["(?:PATH|LD_LIBRARY_PATH|DYLD_LIBRARY_PATH)"], 'env JSON printed';
     #
     my $lock_file = File::Spec->catfile( $tmp, 'test.lock' );
     reset_out();

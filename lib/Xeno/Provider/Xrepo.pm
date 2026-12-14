@@ -110,14 +110,9 @@ class Xeno::Provider::Xrepo v0.0.1 : isa(Xeno::Provider) {
             my @pairs;
             for my $k ( sort keys %$opts ) {
                 my $v = $opts->{$k};
-                if ( builtin::is_bool($v) ) {
-                    push @pairs, "$k=" . ( $v ? 'y' : 'n' );
-                }
-                else {
-                    push @pairs, "$k=$v";
-                }
+                push @pairs, "$k=" . ( builtin::is_bool($v) ? ( $v ? 'y' : 'n' ) : "$v" );
             }
-            push @args, '--configs=' . join( ',', @pairs );
+            push @args, '--configs=' . join ',', @pairs;
         }
         push @args, $pkg;
         return @args;

@@ -248,8 +248,12 @@ class Xeno::ABI v0.0.1 {
                     $base = $class->new( os => 'windows', arch => $perl->arch, libc => 'msvc', cxx_stdlib => 'msvc', compiler => 'msvc' );
                 }
                 else {
+                    # Respect Strawberry/MinGW Perl ABI when MSVC environment is not active
                     $base = $perl;
                 }
+            }
+            else {
+                $base = $perl;
             }
         }
         return %overrides ? $base->with(%overrides) : $base;

@@ -28,12 +28,12 @@ subtest 'End-to-end build_plan: header_only, archive, custom + test_hook, and st
     my $hdr_sha = sha256_hex( read_bytes($hdr_tgz) );
     ( my $hdr_uri = File::Spec->rel2abs($hdr_tgz) ) =~ s{\\}{/}g;
     $hdr_uri = $hdr_uri =~ m{\A/} ? "file://$hdr_uri" : "file:///$hdr_uri";
-    write_text( File::Spec->catfile( $recipe_dir, 'jsonpkg.pl' ), <<"END" );
-name    'jsonpkg';
-kind    'header_only';
-driver  'header_only';
-version '1.0.0' => { url => '$hdr_uri', sha256 => '$hdr_sha', strip_components => 1 };
-END
+    write_text( File::Spec->catfile( $recipe_dir, 'jsonpkg.pl' ), <<~"END" );
+        name    'jsonpkg';
+        kind    'header_only';
+        driver  'header_only';
+        version '1.0.0' => { url => '$hdr_uri', sha256 => '$hdr_sha', strip_components => 1 };
+        END
 
     # Custom library recipe depending on jsonpkg + DESTDIR un-nesting + test hook
     my $test_ran = 0;
@@ -236,4 +236,5 @@ subtest 'Build context reflects the source actually acquired from a fallback cha
     is $receipt->name, 'fallback', 'fallback package built';
     ok -f File::Spec->catfile( $receipt->prefix, 'include', 'fallback.h' ), 'fallback source was extracted and built';
 };
+#
 done_testing;
