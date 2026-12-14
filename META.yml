@@ -37,6 +37,9 @@ provides:
   Xeno::CLI:
     file: lib/Xeno/CLI.pm
     version: v0.0.1
+  Xeno::Capabilities:
+    file: lib/Xeno/Capabilities.pm
+    version: v0.0.1
   Xeno::Fetch:
     file: lib/Xeno/Fetch.pm
     version: v0.0.1

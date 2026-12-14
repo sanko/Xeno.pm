@@ -393,6 +393,18 @@ class Xeno::Build::Context {
         if ( ref($cmd_runner) eq 'CODE' ) {
             return $cmd_runner->( \@cmd, cwd => $cwd, env => { $env->%* }, context => $self );
         }
+        my $exe = $cmd[0];
+        if ( defined $exe && $exe !~ m{[/\\]} ) {
+            my $resolved = Xeno::Util::find_in_env_path( $exe, $env, $host_abi );
+            if ( !defined $resolved ) {
+                require Xeno::Capabilities;
+                my $caps  = Xeno::Capabilities->new( host_abi => $host_abi, env => $env );
+                my $key   = $exe =~ /\A(?:nmake|gmake|mingw32-make)\z/i ? 'make' : $exe;
+                my @hints = $caps->remediation_for($key);
+                my $hint  = @hints ? "\nHint: $hints[0]" : '';
+                die "Required tool '$exe' is not installed or not on PATH$hint\n";
+            }
+        }
         my $orig_cwd = Cwd::getcwd();
         chdir($cwd) or die "Cannot chdir to '$cwd': $!\n";
         my $rc;
@@ -404,8 +416,8 @@ class Xeno::Build::Context {
         my $err = $@;
         chdir($orig_cwd);
         die $err unless $ok;
-        die "Failed to execute '$cmd[0]': $!\n" if $rc == -1;
-        die "Command failed (exit " . ( $rc >> 8 ) . "): @cmd\n" unless $rc == 0;
+        die "Failed to execute '$exe': $!\n" if $rc == -1;
+        die 'Command failed (exit ' . ( $rc >> 8 ) . "): @cmd\n" unless $rc == 0;
         return true;
     }
 

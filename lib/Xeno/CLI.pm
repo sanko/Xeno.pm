@@ -1156,52 +1156,50 @@ class Xeno::CLI v0.0.1 {
         my $json = false;
         my $pre  = make_parser();
         $pre->getoptionsfromarray( \@args, 'json' => \$json );
+        require Xeno::Capabilities;
         my @checks;
+        my @missing_keys;
         my sub add_check ( $cat, $name, $status, $detail ) {
             push @checks, { category => $cat, name => $name, status => $status, detail => $detail };
         }
-
-        # Perl & ABI
         my $host_abi = $session->host_abi;
         my $perl_abi = $session->perl_abi;
+        my $caps     = Xeno::Capabilities->new( host_abi => $host_abi );
+        my $rep      = $caps->report;
+
+        # Perl & ABI
         add_check( 'Perl', 'Perl Version', 'ok', sprintf( "v%vd ($^O)", $^V ) );
         add_check( 'ABI',  'Host ABI',     'ok', $host_abi->abi_key );
         add_check( 'ABI',  'Perl ABI',     'ok', $perl_abi->abi_key );
 
         # Compiler Toolchain
-        if ( eval { require ExtUtils::CBuilder; 1 } ) {
-            my $cb = ExtUtils::CBuilder->new( quiet => 1 );
-            open my $old_err, '>&', \*STDERR;
-            open STDERR,      '>',  File::Spec->devnull;
-            my $has_cc  = eval { $cb->have_compiler };
-            my $has_cxx = eval { $cb->have_cplusplus };
-            open STDERR, '>&', $old_err if $old_err;
-            if ($has_cc) {
-                add_check( 'Compiler', 'C Compiler', 'ok', $Config{cc} // 'detected' );
-            }
-            else {
-                add_check( 'Compiler', 'C Compiler', 'warn', 'No working C compiler found' );
-            }
-            if ($has_cxx) {
-                add_check( 'Compiler', 'C++ Compiler', 'ok', 'detected' );
-            }
-            else {
-                add_check( 'Compiler', 'C++ Compiler', 'warn', 'No working C++ compiler found' );
-            }
+        my $cc  = $rep->{compilers}{c};
+        my $cxx = $rep->{compilers}{cxx};
+        if ( $cc->{available} ) {
+            add_check( 'Compiler', 'C Compiler', 'ok', "$cc->{tool} ($cc->{via})" );
         }
         else {
-            add_check( 'Compiler', 'ExtUtils::CBuilder', 'warn', 'ExtUtils::CBuilder missing' );
+            add_check( 'Compiler', 'C Compiler', 'warn', 'No working C compiler found' );
+            push @missing_keys, 'c_compiler';
+        }
+        if ( $cxx->{available} ) {
+            add_check( 'Compiler', 'C++ Compiler', 'ok', "$cxx->{tool} ($cxx->{via})" );
+        }
+        else {
+            add_check( 'Compiler', 'C++ Compiler', 'warn', 'No working C++ compiler found' );
+            push @missing_keys, 'cxx_compiler';
         }
 
         # Build & Package Tools on PATH
-        for my $tool (qw[cmake ninja git cpanm xrepo xmake pkg-config pkgconf]) {
-            my $bin = Xeno::Util::find_in_env_path( $tool, \%ENV, $host_abi );
+        for my $tool (qw[cmake ninja make meson sh cargo zig git tar 7z cpanm xrepo xmake pkgconfig]) {
+            my $bin = $rep->{tools}{$tool};
             if ( defined $bin ) {
                 add_check( 'Tools', $tool, 'ok', $bin );
             }
             else {
-                my $st = ( $tool eq 'git' || $tool eq 'cmake' ) ? 'warn' : 'info';
+                my $st = ( $tool eq 'git' || $tool eq 'cmake' || $tool eq 'make' ) ? 'warn' : 'info';
                 add_check( 'Tools', $tool, $st, 'not found on PATH' );
+                push @missing_keys, $tool if $st eq 'warn';
             }
         }
 
@@ -1215,11 +1213,16 @@ class Xeno::CLI v0.0.1 {
         add_check( 'Terminal', 'Color Output',   ( $ux->no_color   ? 'info' : 'ok' ), ( $ux->no_color   ? 'disabled'       : 'enabled' ) );
         add_check( 'Terminal', 'Unicode Glyphs', ( $ux->ascii_mode ? 'info' : 'ok' ), ( $ux->ascii_mode ? 'ASCII fallback' : 'UTF-8' ) );
 
-        # Network & SSL Connectivity
-        if ( eval { require HTTP::Tiny; 1 } ) {
-            my $has_ssl = eval { require IO::Socket::SSL; 1 } ? true : false;
-            add_check( 'Network', 'IO::Socket::SSL', ( $has_ssl ? 'ok' : 'info' ), ( $has_ssl ? 'available' : 'absent (OS fallback active)' ) );
-        }
+        # Network & Archive Fallbacks
+        add_check(
+            'Network',
+            'IO::Socket::SSL',
+            ( $rep->{network}{ssl} ? 'ok' : 'info' ),
+            (
+                $rep->{network}{ssl} ? 'available' :
+                    ( defined $rep->{network}{fallback} ? "absent (fallback: $rep->{network}{fallback})" : 'absent (no CLI fallback found)' )
+            )
+        );
 
         # Store Integrity
         my $store     = $session->store;
@@ -1233,8 +1236,9 @@ class Xeno::CLI v0.0.1 {
         else {
             add_check( 'Store', 'Integrity', 'ok', 'all slots intact' );
         }
+        my @hints = @missing_keys ? $caps->remediation_for(@missing_keys) : ();
         if ($json) {
-            $self->_out( json_encode( { checks => \@checks } ) );
+            $self->_out( json_encode( { checks => \@checks, capabilities => $rep, hints => \@hints } ) );
             return ( grep { $_->{status} eq 'fail' } @checks ) ? 1 : 0;
         }
         $self->_out( $ux->bold('Xeno Doctor System Report:') );
@@ -1249,20 +1253,24 @@ class Xeno::CLI v0.0.1 {
                 $c->{status} eq 'warn' ? $ux->yellow('[!] ') :
                 $c->{status} eq 'fail' ? $ux->red( $ux->sym('fail_icon') . ' ' ) :
                 $ux->gray('[-] ');
-            $self->_out( sprintf( "  %s %-22s %s", $badge, $c->{name}, $ux->dim( $c->{detail} ) ) );
+            $self->_out( sprintf( '  %s %-22s %s', $badge, $c->{name}, $ux->dim( $c->{detail} ) ) );
+        }
+        if (@hints) {
+            $self->_out( "\n" . $ux->bold('[Hints]') );
+            $self->_out( "  " . $_ ) for @hints;
         }
         my $has_fail = grep { $_->{status} eq 'fail' } @checks;
         my $has_warn = grep { $_->{status} eq 'warn' } @checks;
         $self->_out('');
         if ($has_fail) {
-            $self->_out( $ux->red("Doctor found critical issues that require attention.") );
+            $self->_out( $ux->red('Doctor found critical issues that require attention.') );
             return 1;
         }
         if ($has_warn) {
-            $self->_out( $ux->yellow("Doctor found warnings (some optional build features may be limited).") );
+            $self->_out( $ux->yellow('Doctor found warnings (source builds may be limited; pure-Perl/prebuilt providers remain usable).') );
             return 0;
         }
-        $self->_out( $ux->green("All systems operational. Environment is ready for sandboxed builds.") );
+        $self->_out( $ux->green('All systems operational. Environment is ready for sandboxed builds.') );
         return 0;
     }
 
