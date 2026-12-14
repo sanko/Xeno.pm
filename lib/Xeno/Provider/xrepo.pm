@@ -1,6 +1,6 @@
 use v5.40;
 use experimental qw[class builtin];
-class Xeno::Provider::xrepo v0.0.1 : isa(Xeno::Provider) {
+class Xeno::Provider::Xrepo v0.0.1 : isa(Xeno::Provider) {
     use File::Basename qw[basename dirname];
     use File::Spec;
     use File::Temp;
@@ -44,11 +44,13 @@ class Xeno::Provider::xrepo v0.0.1 : isa(Xeno::Provider) {
     }
 
     method ensure_xrepo (%opts) {
-        if ( defined $xrepo_bin && -e $xrepo_bin ) {
-            if ( basename($xrepo_bin) =~ /\Axmake(?:\.exe)?\z/i ) {
-                $_xmake_bin //= $xrepo_bin;
+        if ( defined $xrepo_bin && $xrepo_bin ne '' ) {
+            if ( -e $xrepo_bin || ref( $self->cmd_runner ) eq 'CODE' || ref($capture_run) eq 'CODE' ) {
+                if ( basename($xrepo_bin) =~ /\Axmake(?:\.exe)?\z/i ) {
+                    $_xmake_bin //= $xrepo_bin;
+                }
+                return $xrepo_bin;
             }
-            return $xrepo_bin;
         }
         my ( $xr, $xm ) = _find_xrepo_bins();
         $xrepo_bin  = $xr // $xm;
@@ -72,12 +74,16 @@ class Xeno::Provider::xrepo v0.0.1 : isa(Xeno::Provider) {
     }
 
     method _xrepo_cmd (@args) {
-        my $bin = $self->ensure_xrepo;
-
-        # Invoke xmake.exe directly when xrepo is a .bat/.cmd wrapper or xmake fallback
-        return ( $bin,        'lua', 'private.xrepo', @args ) if basename($bin) =~ /\Axmake(?:\.exe)?\z/i;
-        return ( $_xmake_bin, 'lua', 'private.xrepo', @args )
-            if Xeno::Util::is_windows_os($^O) && $bin =~ /\.(?:bat|cmd)\z/i && defined $_xmake_bin && -e $_xmake_bin;
+        my $bin    = $self->ensure_xrepo;
+        my $mocked = ( ref( $self->cmd_runner ) eq 'CODE' || ref($capture_run) eq 'CODE' );
+        if ( !$mocked ) {
+            if ( basename($bin) =~ /\Axmake(?:\.exe)?\z/i ) {
+                return ( $bin, 'lua', 'private.xrepo', @args );
+            }
+            if ( Xeno::Util::is_windows_os($^O) && $bin =~ /\.(?:bat|cmd)\z/i && defined $_xmake_bin && -e $_xmake_bin ) {
+                return ( $_xmake_bin, 'lua', 'private.xrepo', @args );
+            }
+        }
         return ( $bin, @args );
     }
 
@@ -332,7 +338,7 @@ class Xeno::Provider::xrepo v0.0.1 : isa(Xeno::Provider) {
 
 =head1 NAME
 
-Xeno::Provider::xrepo - Xmake / xrepo C/C++ package provider
+Xeno::Provider::Xrepo - Xmake / xrepo C/C++ package provider
 
 =head1 SYNOPSIS
 

@@ -5,10 +5,15 @@ class Xeno::Tool::Make v0.0.1 {
 
     method make_bin ($ctx) {
         if ( $ctx->is_windows && $ctx->is_msvc ) {
-            return $ctx->tool_bin('nmake') // 'nmake';
+            return $ctx->tool_bin('nmake') // $ctx->tool_bin('make') // 'nmake';
         }
-        return $ctx->tool_bin('make') // $ctx->tool_bin('gmake')
-            // ( $ctx->is_windows ? ( $ctx->tool_bin('mingw32-make') // 'mingw32-make' ) : 'make' );
+        if ( my $found = $ctx->tool_bin('make') // $ctx->tool_bin('gmake') // ( $ctx->is_windows ? $ctx->tool_bin('mingw32-make') : undef ) ) {
+            return $found;
+        }
+        require Xeno::Capabilities;
+        my $caps = Xeno::Capabilities->new( host_abi => $ctx->host_abi, env => $ctx->env );
+        return $caps->make_bin if defined $caps->make_bin;
+        return $ctx->is_windows ? ( $ctx->is_msvc ? 'nmake' : 'mingw32-make' ) : 'make';
     }
 
     method make ( $ctx, $argv = [], %opts ) {
@@ -49,4 +54,6 @@ class Xeno::Tool::Make v0.0.1 {
         }
         return $self->make( $ctx, \@argv, %opts );
     }
-} 1;
+};
+#
+1;

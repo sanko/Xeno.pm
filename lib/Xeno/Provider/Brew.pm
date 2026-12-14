@@ -40,9 +40,14 @@ class Xeno::Provider::Brew v0.0.1 : isa(Xeno::Provider::System) {
         my @hits;
         for my $line ( split /\r?\n/, $out ) {
             next if $line =~ /\A\s*==>/ || $line !~ /\S/;
-            for my $tok ( split /\s+/, $line ) {
-                next if $tok eq '';
-                push @hits, { name => $tok, version => undef, description => '', provider => 'brew', repo => 'homebrew' };
+            if ( $line =~ /\A([A-Za-z0-9_.\@-]+)\s*=\s*"([^"]+)"(?:\s*#\s*(.*))?/ ) {
+                push @hits, { name => $1, version => $2, description => ( $3 // '' ), provider => 'brew', repo => 'homebrew' };
+            }
+            else {
+                for my $tok ( split /\s+/, $line ) {
+                    next if $tok eq '';
+                    push @hits, { name => $tok, version => undef, description => '', provider => 'brew', repo => 'homebrew' };
+                }
             }
         }
         return @hits;

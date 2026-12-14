@@ -40,7 +40,7 @@ class Xeno::Provider v0.0.1 {
         },
         {   id              => 'xrepo',
             name            => 'xrepo',
-            class           => 'Xeno::Provider::xrepo',
+            class           => 'Xeno::Provider::Xrepo',
             kind            => 'sandbox',
             mode            => 'cli',
             system_mutating => false,

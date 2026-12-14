@@ -1,12 +1,13 @@
 use v5.40;
 use experimental qw[class builtin];
 class Xeno::Fetch v0.0.1 {
-    use Archive::Tar ();
-    use Digest::SHA           ();
-    use File::Basename        qw[basename dirname];
-    use File::Copy            qw[copy];
-    use File::Spec            ();
-    use HTTP::Tiny            ();
+    use Archive::Tar;
+    use Digest::SHA;
+    use File::Basename qw[basename dirname];
+    use File::Copy     qw[copy];
+    use File::Spec;
+    use File::Path;
+    use HTTP::Tiny;
     use IO::Uncompress::Unzip qw[$UnzipError];
     use Xeno::Util            qw[find_bin];
     #
@@ -133,7 +134,8 @@ class Xeno::Fetch v0.0.1 {
                         # Fallback succeeded
                     }
                     else {
-                        die "Failed to download '$url': HTTP " . ( $res->{status} // '?' ) . ' ' . ( $res->{reason} // '' ) . "\n";
+                        my $extra = $is_ssl_gap ? ' (IO::Socket::SSL is missing and no curl/wget/fetch/powershell fallback succeeded)' : '';
+                        die "Failed to download '$url': HTTP " . ( $res->{status} // '?' ) . ' ' . ( $res->{reason} // '' ) . "$extra\n";
                     }
                 }
             }
@@ -187,6 +189,15 @@ class Xeno::Fetch v0.0.1 {
         $out = trim($out) if defined $out;
         return $rc == 0 && defined($out) && $out =~ /\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z/i ? $out : undef;
     }
+    my sub github_archive_url ( $url, $ref = undef ) {
+        if ( $url =~ m{\A(?:git\+)?https?://github\.com/([^/]+)/([^/]+?)(?:\.git)?/?\z}i ||
+            $url =~ m{\Agit\@github\.com:([^/]+)/([^/]+?)(?:\.git)?\z}i ) {
+            my ( $owner, $repo ) = ( $1, $2 );
+            my $target = ( defined($ref) && $ref ne '' ) ? $ref : 'HEAD';
+            return "https://github.com/$owner/$repo/archive/$target.tar.gz";
+        }
+        return undef;
+    }
 
     method checkout_git ( $url, $dest_dir, %opts ) {
         die "Git URL must be non-empty\n"               unless defined $url      && $url      =~ /\S/;
@@ -221,12 +232,17 @@ class Xeno::Fetch v0.0.1 {
         my $ref        = $opts{ref}        // $opts{commit} // $opts{tag} // $opts{branch};
         my $depth      = $opts{depth}      // 1;
         my $submodules = $opts{submodules} // true;
-        my $git        = $git_bin          // die "git binary not found on PATH\n";
+        if ( !defined $git_bin ) {
+            if ( !$is_local && ( my $gh_tar = github_archive_url( $clean_url, $ref ) ) ) {
+                $self->fetch_and_extract( $gh_tar, $dest_dir, strip_components => 1, format => 'tar.gz' );
+                return ( defined($ref) && $ref =~ /\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z/i ) ? $ref : undef;
+            }
+            die "git binary not found on PATH (cannot clone '$url')\n";
+        }
         Xeno::Util::ensure_dir($dest_dir);
         my $git_dest   = $self->_git_path($dest_dir);
         my @git_cfg    = ( '-c', 'advice.detachedHead=false', '-c', 'core.autocrlf=false' );
-        my @base_clone = ( $git, @git_cfg, 'clone', '--quiet', '--depth', $depth );
-
+        my @base_clone = ( $git_bin, @git_cfg, 'clone', '--quiet', '--depth', $depth );
         if ( defined $ref && $ref ne '' ) {
             my $cloned = false;
 
@@ -321,18 +337,79 @@ class Xeno::Fetch v0.0.1 {
         }
         return @extracted;
     }
+    my sub _strip_and_move ( $tmp_dir, $dest_dir, $strip ) {
+        my $cur = $tmp_dir;
+        for ( 1 .. $strip ) {
+            opendir my $dh, $cur or last;
+            my @kids = grep { $_ ne '.' && $_ ne '..' } readdir $dh;
+            closedir $dh;
+            last unless @kids == 1 && -d File::Spec->catdir( $cur, $kids[0] );
+            $cur = File::Spec->catdir( $cur, $kids[0] );
+        }
+        Xeno::Util::merge_move_tree( $cur, $dest_dir );
+        File::Path::remove_tree($tmp_dir) if -d $tmp_dir;
+    }
 
     method _extract_external ( $archive, $dest_dir, $format, $strip ) {
-        if ( $format eq 'tar.xz' || $format eq 'tar.zst' ) {
-            my $tar = find_bin( 'tar', $os ) // die "Cannot extract '$archive': external 'tar' not found\n";
-            my @cmd = ( $tar, '-xf', $archive, '-C', $dest_dir );
-            push @cmd, "--strip-components=$strip" if $strip > 0;
-            system(@cmd) == 0 or die "tar failed extracting '$archive'\n";
-            return ();
+        if ( $format eq 'tar.bz2' || $format eq 'tar.xz' || $format eq 'tar.zst' ) {
+            if ( my $tar = find_bin( 'tar', $os ) ) {
+                my @cmd = ( $tar, '-xf', $archive, '-C', $dest_dir );
+                push @cmd, "--strip-components=$strip" if $strip > 0;
+                return () if system(@cmd) == 0;
+            }
+            my $decomp = $format eq 'tar.xz' ? find_bin( 'xz', $os ) : $format eq 'tar.zst' ? find_bin( 'zstd', $os ) : find_bin( 'bzip2', $os );
+            if ( defined $decomp ) {
+                my $tmp_tar = "$dest_dir.xeno.$$." . ( ++$TMP_SEQ ) . '.tar';
+                my $ok      = eval {
+                    open my $in, '-|', $decomp, '-dc', $archive or die "spawn $decomp failed: $!\n";
+                    binmode $in;
+                    open my $out, '>:raw', $tmp_tar or die "open $tmp_tar failed: $!\n";
+                    my $buf;
+                    while ( read( $in, $buf, 65536 ) ) { print {$out} $buf }
+                    close $out;
+                    close $in or die "$decomp exited non-zero\n";
+                    $self->_extract_tar( $tmp_tar, $dest_dir, $strip );
+                    1;
+                };
+                unlink $tmp_tar if -f $tmp_tar;
+                return ()       if $ok;
+            }
+            if ( my $sevenz = find_bin( '7z', $os ) // find_bin( '7za', $os ) ) {
+                my $tmp_dir = "$dest_dir.xeno-7z.$$." . ( ++$TMP_SEQ );
+                Xeno::Util::ensure_dir($tmp_dir);
+                my $ok = eval {
+                    system( $sevenz, 'x', '-y', "-o$tmp_dir", $archive ) == 0 or die;
+                    opendir my $dh, $tmp_dir or die;
+                    my @items = grep { $_ ne '.' && $_ ne '..' } readdir $dh;
+                    closedir $dh;
+                    if ( @items == 1 && $items[0] =~ /\.tar\z/i ) {
+                        $self->_extract_tar( File::Spec->catfile( $tmp_dir, $items[0] ), $dest_dir, $strip );
+                    }
+                    else {
+                        _strip_and_move( $tmp_dir, $dest_dir, $strip );
+                    }
+                    1;
+                };
+                File::Path::remove_tree($tmp_dir) if -d $tmp_dir;
+                return ()                         if $ok;
+            }
+            die "Cannot extract '$archive' ($format): no compatible 'tar', decompressor, or '7z' found\n";
         }
         if ( $format eq '7z' ) {
             my $sevenz = find_bin( '7z', $os ) // find_bin( '7za', $os ) // die "Cannot extract '$archive': external '7z' not found\n";
-            die "strip_components is not supported for .7z fallback yet\n" if $strip > 0;
+            if ( $strip > 0 ) {
+                my $tmp_dir = "$dest_dir.xeno-7z.$$." . ( ++$TMP_SEQ );
+                Xeno::Util::ensure_dir($tmp_dir);
+                my $ok = eval {
+                    system( $sevenz, 'x', '-y', "-o$tmp_dir", $archive ) == 0 or die "7z failed extracting '$archive'\n";
+                    _strip_and_move( $tmp_dir, $dest_dir, $strip );
+                    1;
+                };
+                my $err = $@;
+                File::Path::remove_tree($tmp_dir) if -d $tmp_dir;
+                die $err unless $ok;
+                return ();
+            }
             system( $sevenz, 'x', '-y', "-o$dest_dir", $archive ) == 0 or die "7z failed extracting '$archive'\n";
             return ();
         }
@@ -345,8 +422,14 @@ class Xeno::Fetch v0.0.1 {
         my $strip  = $opts{strip_components} // 0;
         my $format = $opts{format}           // detect_format($archive);
         Xeno::Util::ensure_dir($dest_dir);
-        if ( $format eq 'tar' || $format eq 'tar.gz' || $format eq 'tar.bz2' ) {
+        if ( $format eq 'tar' || $format eq 'tar.gz' ) {
             return $self->_extract_tar( $archive, $dest_dir, $strip );
+        }
+        if ( $format eq 'tar.bz2' ) {
+            my @res;
+            my $ok = eval { @res = $self->_extract_tar( $archive, $dest_dir, $strip ); 1 };
+            return @res if $ok;
+            return $self->_extract_external( $archive, $dest_dir, $format, $strip );
         }
         if ( $format eq 'zip' ) {
             return $self->_extract_zip( $archive, $dest_dir, $strip );

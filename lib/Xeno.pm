@@ -1,37 +1,41 @@
 use v5.40;
 use experimental qw[class builtin];
+#
 class Xeno v0.0.1 {
     use builtin qw[blessed];
-    use Exporter       ();
-    use Xeno::ABI      ();
-    use Xeno::Build    ();
-    use Xeno::Lockfile ();
-    use Xeno::Meta     ();
-    use Xeno::Provider ();
-    use Xeno::Receipt  ();
-    use Xeno::Repo     ();
-    use Xeno::Resolver ();
-    use Xeno::Spec     ();
-    use Xeno::Store    ();
+    use Exporter;
+    use Xeno::ABI;
+    use Xeno::Build;
+    use Xeno::Lockfile;
+    use Xeno::Meta;
+    use Xeno::Provider;
+    use Xeno::Receipt;
+    use Xeno::Repo;
+    use Xeno::Resolver;
+    use Xeno::Spec;
+    use Xeno::Store;
+    #
     our @EXPORT_OK   = qw[install resolve receipt xs_args xs_args_from_meta mb_args mb_args_from_meta env activate_env];
     our %EXPORT_TAGS = ( dsl => \@EXPORT_OK );
+    #
     field $store       : param : reader = undef;
     field $target_abi  : param : reader = undef;
     field $host_abi    : param : reader = undef;
     field $no_system   : param : reader = undef;
-    field $dist_dirs   : param = undef;
-    field $recipe_dirs : param = undef;
-    field $repo_dir    : param = undef;
+    field $dist_dirs   : param : reader = undef;
+    field $recipe_dirs : param : reader = undef;
+    field $repo_dir    : param : reader = undef;
     field $repo        : param = undef;
-    field $probe_opts  : param = {};
-    field $cmd_runner  : param = undef;
+    field $probe_opts  : param : reader = {};
+    field $cmd_runner  : param : reader = undef;
+    #
     ADJUST {
         $host_abi   //= Xeno::ABI->host_abi;
         $target_abi //= $host_abi;
         $store      //= Xeno::Store->new;
         $no_system  //= ( $ENV{XENO_NO_SYSTEM} ? true : false );
     }
-
+    #
     sub import ( $class, @args ) {
         my ( $pkg, $file, $line ) = caller(0);
         if ( !@args && $pkg eq 'main' && ( $file eq '-e' || $file eq '-' ) ) {
@@ -98,7 +102,8 @@ class Xeno v0.0.1 {
             repo_dir           => $effective_repo_dir,
             repo               => $repo_obj,
             probe_opts         => $ov{probe_opts}         // $probe_opts,
-            fallback_providers => $ov{fallback_providers} // ['xrepo']
+            fallback_providers => $ov{fallback_providers} // ['xrepo'],
+            ( exists $ov{preflight} ? ( preflight => $ov{preflight} ) : defined( $ov{cmd_runner} // $cmd_runner ) ? ( preflight => false ) : () )
         );
     }
 
@@ -240,18 +245,8 @@ class Xeno v0.0.1 {
     }
 
     sub info ( $first, @rest ) {
-        my ( $self,  @args ) = _dispatch( $first, @rest );
-        my ( $specs, $opts ) = $self->_split_specs_and_opts(@args);
-        die "info() requires at least one spec\n" unless @$specs;
-        my $resolver  = $self->_make_resolver(%$opts);
-        my @eff_specs = map {
-            my $sp = $_ isa Xeno::Spec ? $_ : Xeno::Spec->parse($_);
-            ( $opts->{with} || $opts->{without} || $opts->{opts} || $opts->{version} || $opts->{provider} || $opts->{components} ) ?
-                $sp->with_overrides( map { exists $opts->{$_} ? ( $_ => $opts->{$_} ) : () } qw[with without opts version provider components] ) :
-                $sp;
-        } @$specs;
-        my @infos = map { $resolver->info( $_, %$opts ) } @eff_specs;
-        return wantarray ? @infos : $infos[0];
+        my ( $self, @args ) = _dispatch( $first, @rest );
+        return scalar $self->receipt(@args);
     }
 
     sub test ( $first, @rest ) {
@@ -273,9 +268,10 @@ class Xeno v0.0.1 {
         my $builder = $self->_make_builder(%$opts);
         my $built   = $builder->build_plan(
             $plan,
-            pin_roots => exists $opts->{pin_roots} ? $opts->{pin_roots} : true,
-            force     => true,
-            skip_test => $opts->{skip_test} // false
+            pin_roots   => exists $opts->{pin_roots} ? $opts->{pin_roots} : true,
+            force       => true,
+            skip_test   => $opts->{skip_test} // false,
+            strict_test => true
         );
         my @receipts = map { $built->{receipts}{$_} } $plan->{roots}->@*;
         return wantarray ? @receipts : ( @receipts > 1 ? $receipts[0]->combine( @receipts[ 1 .. $#receipts ] ) : $receipts[0] );
@@ -469,6 +465,21 @@ class Xeno v0.0.1 {
         my ( $self, $pattern, %opts ) = _dispatch( $first, @rest );
         $pattern //= '';
         return $self->repo->search( $pattern, %opts );
+    }
+
+    method clone_with (%ov) {
+        return __CLASS__->new(
+            store       => exists $ov{store}       ? $ov{store}       : $store,
+            target_abi  => exists $ov{target_abi}  ? $ov{target_abi}  : $target_abi,
+            host_abi    => exists $ov{host_abi}    ? $ov{host_abi}    : $host_abi,
+            no_system   => exists $ov{no_system}   ? $ov{no_system}   : $no_system,
+            dist_dirs   => exists $ov{dist_dirs}   ? $ov{dist_dirs}   : $dist_dirs,
+            recipe_dirs => exists $ov{recipe_dirs} ? $ov{recipe_dirs} : $recipe_dirs,
+            repo_dir    => exists $ov{repo_dir}    ? $ov{repo_dir}    : $repo_dir,
+            repo        => exists $ov{repo}        ? $ov{repo}        : $repo,
+            probe_opts  => exists $ov{probe_opts}  ? $ov{probe_opts}  : $probe_opts,
+            cmd_runner  => exists $ov{cmd_runner}  ? $ov{cmd_runner}  : $cmd_runner
+        );
     }
 };
 #

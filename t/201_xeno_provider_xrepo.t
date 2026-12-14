@@ -2,7 +2,7 @@ use v5.40;
 use Test2::V1 -ipP;
 use blib;
 use Xeno::ABI;
-use Xeno::Provider::xrepo;
+use Xeno::Provider::Xrepo;
 use Xeno::Receipt;
 use Xeno::Util qw[encode_json];
 #
@@ -22,7 +22,7 @@ subtest 'CLI argument formatting & xrepo fetch --json parsing' => sub {
         ],
         utf8 => false
     );
-    my $xp = Xeno::Provider::xrepo->new(
+    my $xp = Xeno::Provider::Xrepo->new(
         xrepo_bin   => '/usr/bin/xrepo',
         cmd_runner  => sub ($cmd) { push @ran, $cmd; return true; },
         capture_run => sub ($cmd) { push @ran, $cmd; return $fake_json; }
@@ -43,7 +43,7 @@ subtest 'CLI argument formatting & xrepo fetch --json parsing' => sub {
 };
 subtest 'Missing xrepo & bootstrap hook' => sub {
     local $ENV{PATH} = '';
-    my $missing = Xeno::Provider::xrepo->new( xrepo_bin => undef );
+    my $missing = Xeno::Provider::Xrepo->new( xrepo_bin => undef );
     like dies { $missing->ensure_xrepo }, qr[xrepo executable not found], 'dies cleanly when xrepo missing';
 };
 #

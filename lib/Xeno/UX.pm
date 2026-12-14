@@ -19,6 +19,11 @@ class Xeno::UX v0.0.1 {
     field $raw_active    = false;
     field $in_alt_screen = false;
 
+    # Handles
+    field $in  : param = \*STDIN;
+    field $out : param = \*STDOUT;
+    field $err : param = \*STDERR;
+
     # Accessibility
     field $no_color       : reader : param = undef;
     field $ascii_mode     : reader : param = undef;
@@ -112,7 +117,7 @@ class Xeno::UX v0.0.1 {
             else {
                 $self->_init_affix() || $self->_init_win32_api();
             }
-            if ( $win32_backend ne 'none' ) {
+            if ( $win32_backend ne 'none' && -t $in && -t $out ) {
                 state $cp_done = 0;
                 if ( !$cp_done ) {
                     $cp_done = 1;
@@ -155,13 +160,15 @@ class Xeno::UX v0.0.1 {
             }
         }
         $spinner_frames //= $ascii_mode ? [ '[ - ]', '[ \\ ]', '[ | ]', '[ / ]' ] : [ '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏' ];
-        if ( !$is_windows || $win32_backend ne 'none' || $self->_has_native_vt() ) {
-            binmode STDOUT, ':encoding(UTF-8)';
-            binmode STDERR, ':encoding(UTF-8)';
+        if ( -t $in && -t $out ) {
+            if ( !$is_windows || $win32_backend ne 'none' || $self->_has_native_vt() ) {
+                binmode $out, ':encoding(UTF-8)';
+                binmode $err, ':encoding(UTF-8)';
+            }
+            binmode $in;
         }
-        binmode STDIN;
-        STDOUT->autoflush(1);
-        STDERR->autoflush(1);
+        $out->autoflush(1);
+        $err->autoflush(1);
     }
     method DESTROY          { $self->cleanup_process }
     method bold($s)         { $no_color                                                  ? $s   : "\e[1m$s\e[0m" }
@@ -174,7 +181,7 @@ class Xeno::UX v0.0.1 {
     method cyan($s)         { $no_color                                                  ? $s   : "\e[36m$s\e[0m" }
     method gray($s)         { $no_color                                                  ? $s   : "\e[90m$s\e[0m" }
     method is_ci()          { ( exists $ENV{CI} || exists $ENV{CONTINUOUS_INTEGRATION} ) ? true : false }
-    method is_tty()         { ( -t STDIN && -t STDOUT && !$self->is_ci() )               ? true : false }
+    method is_tty()         { ( -t $in && -t $out && !$self->is_ci() )                   ? true : false }
     method supports_raw()   { $is_windows                                                ? ( $win32_backend ne 'none' ? true : false ) : $posix_ok }
     method is_interactive() { ( $self->is_tty() && $self->supports_raw() && !$ENV{XENO_NONINTERACTIVE} ) ? true                        : false }
 
@@ -226,10 +233,10 @@ class Xeno::UX v0.0.1 {
         else {
             return unless $posix_ok;
             $termios = POSIX::Termios->new;
-            $termios->getattr( fileno STDIN );
+            $termios->getattr( fileno $in );
             $orig_lflag = $termios->getlflag;
             $termios->setlflag( $orig_lflag & ~( POSIX::ECHO() | POSIX::ICANON() ) );
-            $termios->setattr( fileno STDIN, POSIX::TCSANOW() );
+            $termios->setattr( fileno $in, POSIX::TCSANOW() );
         }
         $self->hide_cursor();
         $raw_active = 1;
@@ -246,7 +253,7 @@ class Xeno::UX v0.0.1 {
         }
         elsif ( defined $termios && $raw_active ) {
             $termios->setlflag($orig_lflag);
-            $termios->setattr( fileno(STDIN), POSIX::TCSANOW() );
+            $termios->setattr( fileno($in), POSIX::TCSANOW() );
         }
         for my $sig ( keys %saved_sigs ) {
             my $prev = delete $saved_sigs{$sig};
@@ -266,20 +273,20 @@ class Xeno::UX v0.0.1 {
 
     method read_key( $timeout = undef ) {
         my $rin = '';
-        vec( $rin, fileno STDIN, 1 ) = 1;
+        vec( $rin, fileno $in, 1 ) = 1;
         if ( defined $timeout ) {
             my $found = select( my $rout = $rin, undef, undef, $timeout );
             return undef unless $found;
         }
-        sysread STDIN, my ($char), 1;
+        sysread $in, my ($char), 1;
         return undef unless defined $char && length($char);
         if ( $char eq "\e" ) {
             my $rin2 = '';
-            vec( $rin2, fileno STDIN, 1 ) = 1;
+            vec( $rin2, fileno $in, 1 ) = 1;
             if ( select( my $rout2 = $rin2, undef, undef, 0.04 ) ) {
-                sysread STDIN, my ($c2), 1;
+                sysread $in, my ($c2), 1;
                 if ( $c2 eq '[' ) {
-                    sysread STDIN, my ($c3), 1;
+                    sysread $in, my ($c3), 1;
                     return 'UP'    if $c3 eq 'A';
                     return 'DOWN'  if $c3 eq 'B';
                     return 'RIGHT' if $c3 eq 'C';
@@ -300,7 +307,7 @@ class Xeno::UX v0.0.1 {
         elsif ( ( $byte & 0xF8 ) == 0xF0 ) { $extra = 3; }
 
         if ( $extra > 0 ) {
-            sysread STDIN, my ($tail), $extra;
+            sysread $in, my ($tail), $extra;
             my $seq = $char . $tail;
             utf8::decode($seq);
             return $seq;
@@ -334,7 +341,7 @@ class Xeno::UX v0.0.1 {
         # Plain-text cooked line fallback when raw FFI / termios is unavailable
         if ( !$self->supports_raw() ) {
             printf '%s %s ', $prompt, $self->gray($hint);
-            my $line = <STDIN>;
+            my $line = <$in>;
             return $default unless defined $line;
             $line = trim($line);
             return $default if $line eq '';
@@ -369,7 +376,7 @@ class Xeno::UX v0.0.1 {
         # Plain-text cooked line fallback
         if ( !$self->supports_raw() ) {
             print length($default) ? "$prompt [$default]: " : "$prompt: ";
-            my $line = <STDIN>;
+            my $line = <$in>;
             return $default unless defined $line;
             $line =~ s/\r?\n\z//;
             return length($line) ? $line : $default;
@@ -432,7 +439,7 @@ class Xeno::UX v0.0.1 {
                 printf "  %d) %s\n", $i + 1, $options[$i];
             }
             printf "Select [1-%d] (default 1): ", scalar(@options);
-            my $line = <STDIN>;
+            my $line = <$in>;
             return $options[0] unless defined $line;
             $line = trim($line);
             return $options[ $line - 1 ] if $line =~ /\A\d+\z/ && $line >= 1 && $line <= @options;
@@ -548,7 +555,7 @@ class Xeno::UX v0.0.1 {
                     printf "  %2d) %s%s %s%s\n", $i + 1, $entry->{prefix}, $box, $node->{label}, $extra;
                 }
                 print "Enter number(s) to toggle, or press Enter to confirm: ";
-                my $line = <STDIN>;
+                my $line = <$in>;
                 last unless defined $line;
                 $line = trim($line);
                 last if $line eq '';

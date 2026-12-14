@@ -19,13 +19,9 @@ class Xeno::CLI v0.0.1 {
     #
     field $stdout : param : reader = \*STDOUT;
     field $stderr : param : reader = \*STDERR;
-    field $xeno   : param : reader = undef;
-    field $ux     : param : reader = undef;
+    field $xeno   : param : reader //= Xeno->default;
+    field $ux     : param : reader //= Xeno::UX->new( out => $stdout );
     #
-    ADJUST {
-        $xeno //= Xeno->default;
-        $ux   //= Xeno::UX->new;
-    }
     method _out (@msg) { print {$stdout} @msg, "\n"; }
     method _err (@msg) { print {$stderr} @msg, "\n"; }
     my sub make_parser () {
@@ -166,6 +162,13 @@ class Xeno::CLI v0.0.1 {
     }
 
     method _session_for ( $base_session, $spec_opts ) {
+        my $has_ov
+            = defined( $spec_opts->{target} ) ||
+            defined( $spec_opts->{plat} )     ||
+            defined( $spec_opts->{arch} )     ||
+            defined( $spec_opts->{linkage} )  ||
+            defined( $spec_opts->{sysroot} );
+        return $base_session unless $has_ov;
         my $target_abi = $base_session->target_abi;
         if ( defined $spec_opts->{target} ) {
             $target_abi = Xeno::ABI->parse( $spec_opts->{target} );
@@ -179,12 +182,7 @@ class Xeno::CLI v0.0.1 {
                 sysroot => $spec_opts->{sysroot}
             );
         }
-        return Xeno->new(
-            store      => $base_session->store,
-            target_abi => $target_abi,
-            host_abi   => $base_session->host_abi,
-            no_system  => $base_session->no_system
-        );
+        return $base_session->clone_with( target_abi => $target_abi );
     }
 
     method _print_receipt_flags ( $receipt, $flags ) {
@@ -242,7 +240,7 @@ class Xeno::CLI v0.0.1 {
         }
         my $session
             = ( defined $target_abi_str || defined $plat_str || defined $arch_str || defined $linkage_str || defined $no_system ) ?
-            Xeno->new( store => $xeno->store, target_abi => $target_abi, host_abi => $xeno->host_abi, no_system => $no_system // $xeno->no_system ) :
+            $xeno->clone_with( target_abi => $target_abi, ( defined($no_system) ? ( no_system => $no_system ) : () ) ) :
             $xeno;
         my %dispatch = (
             doctor        => sub { $self->cmd_doctor( $session, @argv ) },
@@ -394,9 +392,7 @@ class Xeno::CLI v0.0.1 {
         my %install_opts = (
             $spec_opts->%*, ( $locked ? ( locked => true ) : () ), ( defined $lock_file ? ( lockfile => $lock_file ) : () ),
             strict    => $strict,
-            pin_roots => true,
-            repo      => $eff_ses->repo,
-            store     => $eff_ses->store
+            pin_roots => true
         );
         my $resolver = $eff_ses->_make_resolver(%install_opts);
         my $plan     = $locked ? Xeno::Lockfile->read_file($lock_file)->to_plan( $resolver, strict => $strict, target_abi => $resolver->target_abi ) :
@@ -502,8 +498,9 @@ class Xeno::CLI v0.0.1 {
             @targets = @expanded if @expanded;
         }
         if ( $flags->{json} || $format eq 'json' ) {
-            my @all = map {
-                my $info = $eff_ses->info( $_, $spec_opts->%* );
+            my $resolver = $eff_ses->_make_resolver( $spec_opts->%* );
+            my @all      = map {
+                my $info = $resolver->info( $_, $spec_opts->%* );
                 ref($info) && eval { $info->can('to_hash') } ? $info->to_hash : $info;
             } @targets;
             $self->_out( json_encode( @all == 1 ? $all[0] : \@all ) );
@@ -632,10 +629,11 @@ class Xeno::CLI v0.0.1 {
         if ( $format eq 'dot' ) {
             $self->_out('digraph G {');
             for my $k ( sort keys %nodes ) {
-                my $n = $nodes{$k};
+                my $n   = $nodes{$k};
+                my $src = _dot_escape( $n->{name} );
+                $self->_out(qq{  "$src";});
                 for my $e ( ( $n->{edges} // [] )->@* ) {
                     my $lbl = $e->{role} eq 'tool' ? ' [style=dashed, label="host"]' : '';
-                    my $src = _dot_escape( $n->{name} );
                     my $dst = _dot_escape( $nodes{ $e->{key} }{name} // $e->{key} );
                     $self->_out(qq{  "$src" -> "$dst"$lbl;});
                 }
@@ -935,11 +933,12 @@ class Xeno::CLI v0.0.1 {
         my %parsed    = parse_spec_opts( \@args );
         my $spec_opts = $parsed{spec_opts};
         die "Usage: xeno download [options] packages...\n" unless @args;
-        my $eff_ses = $self->_session_for( $session, $spec_opts );
-        my $fetcher = Xeno::Fetch->new;
+        my $eff_ses  = $self->_session_for( $session, $spec_opts );
+        my $fetcher  = Xeno::Fetch->new;
+        my $resolver = $eff_ses->_make_resolver( $spec_opts->%* );
 
         for my $spec_str (@args) {
-            my $info = $eff_ses->info( $spec_str, $spec_opts->%* );
+            my $info = $resolver->info( $spec_str, $spec_opts->%* );
             my $src  = $info->{source_info};
             die "Cannot download '$spec_str': no source URL defined in recipe\n"
                 unless ref($src) eq 'HASH' && ( defined( $src->{url} ) || defined( $src->{git_url} ) );
@@ -967,7 +966,7 @@ class Xeno::CLI v0.0.1 {
         my $spec    = shift @args // die "Usage: xeno export [-o dest.tar.gz] <spec>\n";
         my $eff_ses = $self->_session_for( $session, $parsed{spec_opts} );
         if ( !defined $out_dest ) {
-            my $info = $eff_ses->info( $spec, $parsed{spec_opts}->%* );
+            my $info = $eff_ses->_make_resolver( $parsed{spec_opts}->%* )->info( $spec, $parsed{spec_opts}->%* );
             my $v    = $info->{version} // 'latest';
             ( my $sname = $spec ) =~ s{[^A-Za-z0-9._+-]}{_}g;
             $out_dest = "$sname-$v.tar.gz";

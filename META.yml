@@ -116,14 +116,14 @@ provides:
   Xeno::Provider::Winget:
     file: lib/Xeno/Provider/Winget.pm
     version: v0.0.1
+  Xeno::Provider::Xrepo:
+    file: lib/Xeno/Provider/Xrepo.pm
+    version: v0.0.1
   Xeno::Provider::Yum:
     file: lib/Xeno/Provider/Yum.pm
     version: v0.0.1
   Xeno::Provider::Zypper:
     file: lib/Xeno/Provider/Zypper.pm
-    version: v0.0.1
-  Xeno::Provider::xrepo:
-    file: lib/Xeno/Provider/xrepo.pm
     version: v0.0.1
   Xeno::Receipt:
     file: lib/Xeno/Receipt.pm

@@ -2,48 +2,49 @@ use v5.40;
 use experimental qw[class builtin];
 
 class Xeno::Build::Context {
-    use Config        qw[%Config];
-    use Cwd           ();
-    use File::Path    qw[make_path remove_tree];
-    use File::Spec    ();
-    use Xeno::ABI     ();
-    use Xeno::Receipt ();
-    use Xeno::Util    ();
+    use Config qw[%Config];
+    use Cwd;
+    use File::Path qw[make_path remove_tree];
+    use File::Spec;
+    use Xeno::ABI;
+    use Xeno::Receipt;
+    use Xeno::Util;
+    #
     my $SNIPPET_SEQ = 0;
     field $abi        : param : reader;
-    field $host_abi   : param : reader = undef;
+    field $host_abi   : param : reader //= Xeno::ABI->host_abi;
     field $name       : param : reader;
     field $version    : param : reader;
     field $kind       : param : reader = 'library';
     field $src_dir    : param : reader;
     field $build_dir  : param : reader;
     field $stage_dir  : param : reader;
-    field $prefix     : param : reader = undef;
+    field $prefix     : param : reader //= $stage_dir;
     field $options    : param = {};
     field $deps       : param = [];
     field $tools      : param = [];
     field $env        : param = {};
     field $jobs       : param : reader = 1;
-    field $cmd_runner : param = undef;
+    field $cmd_runner : param : reader = undef;
     field $builder    : param = undef;
     field $policies   : param = {};
     field $driver     : param : reader = undef;
     field $source     : param : reader = undef;
-    field $cflags                   = [];
-    field $cxxflags                 = [];
-    field $defines                  = [];
-    field $ldflags                  = [];
-    field $frameworks               = [];
-    field $libs                     = [];
-    field $include_dirs             = [];
-    field $lib_dirs                 = [];
-    field $bin_dirs                 = [];
-    field $shared_libs              = [];
-    field $static_libs              = [];
-    field $receipt : param : reader = undef;
+    field $cflags       = [];
+    field $cxxflags     = [];
+    field $defines      = [];
+    field $ldflags      = [];
+    field $frameworks   = [];
+    field $libs         = [];
+    field $include_dirs = [];
+    field $lib_dirs     = [];
+    field $bin_dirs     = [];
+    field $shared_libs  = [];
+    field $static_libs  = [];
+    field $receipt     : param : reader = undef;
+    field $strict_test : param : reader = false;
+    #
     ADJUST {
-        $host_abi //= Xeno::ABI->host_abi;
-        $prefix   //= $stage_dir;
         die "Build::Context 'abi' must be a Xeno::ABI\n"      unless $abi isa Xeno::ABI;
         die "Build::Context 'host_abi' must be a Xeno::ABI\n" unless $host_abi isa Xeno::ABI;
         $options  = { $options->%* };
@@ -313,6 +314,20 @@ class Xeno::Build::Context {
             return true;
         }
         return true if $self->is_cross && !$opts->{allow_cross};
+        #
+        my $caps    = Xeno::Capabilities->new( host_abi => $host_abi, env => $env );
+        my $has_cmp = $is_cxx ? $caps->has_cxx_compiler : $caps->has_c_compiler;
+        if ( !$has_cmp ) {
+            my $need  = $is_cxx ? 'cxx_compiler' : 'c_compiler';
+            my @hints = $caps->remediation_for($need);
+            my $hint  = @hints ? " ($hints[0])" : '';
+            if ( $strict_test || $opts->{strict} ) {
+                die "Snippet test requires a working " . ( $is_cxx ? 'C++' : 'C' ) . " compiler$hint\n";
+            }
+            warn "Skipping " . ( $is_cxx ? 'C++' : 'C' ) . " snippet test for '$name': no working compiler found$hint\n";
+            return true;
+        }
+        #
         require ExtUtils::CBuilder;
         my $host_os = $host_abi->os;
         my $is_msvc = ( $host_os eq 'windows' && ( $Config{ccname} // $Config{cc} // '' ) =~ /\Acl(?:\.exe)?\z/i ) ? true : false;

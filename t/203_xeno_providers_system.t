@@ -2,7 +2,7 @@ use v5.40;
 use experimental qw[builtin];
 use Test2::V0;
 use File::Temp qw[tempdir];
-use lib 'lib';
+use blib;
 use Xeno::ABI;
 use Xeno::Store;
 use Xeno::Provider::Apt;
@@ -15,12 +15,14 @@ use Xeno::Provider::Pkg;
 use Xeno::Provider::Winget;
 use Xeno::Provider::Zypper;
 use Xeno::Provider::Nix;
+#
 my $tmp         = tempdir( CLEANUP => 1 );
 my $store       = Xeno::Store->new( root_dir => $tmp );
 my $linux_abi   = Xeno::ABI->parse('linux-x64');
 my $darwin_abi  = Xeno::ABI->parse('macosx-a64');
 my $win_abi     = Xeno::ABI->parse('windows-x64');
 my $freebsd_abi = Xeno::ABI->parse('freebsd-x64');
+#
 subtest 'Apt info, version match/mismatch, and install' => sub {
     my @ran;
     my $apt = Xeno::Provider::Apt->new(

@@ -311,8 +311,11 @@ BAT
         }
         if ( $d eq 'autotools' ) {
             $ctx = ctx_with_env_flags( $ctx, %opts );
+            require Xeno::Capabilities;
+            my $caps      = Xeno::Capabilities->new( host_abi => $ctx->host_abi, env => $ctx->env );
             my $configure = File::Spec->catfile( $src_root, 'configure' );
-            my $sh        = $ctx->find_tool('sh') // ( $ctx->is_windows ? 'sh' : '/bin/sh' );
+            my $sh        = $ctx->find_tool('sh') // $caps->sh_bin // ( $ctx->is_windows ? 'sh' : '/bin/sh' );
+            my $make      = Xeno::Tool::Make->new->make_bin($ctx);
             my @cfg       = (
                 $sh,
                 $configure,
@@ -324,7 +327,6 @@ BAT
                 $self->_eval_driver_args( $driver_args, $ctx ),
                 norm_opt_list( $opts{configs} )
             );
-            my $make    = $ctx->find_tool('make') // $ctx->find_tool('gmake') // ( $ctx->is_windows ? 'mingw32-make' : 'make' );
             my $run_dir = ( $opts{in_source} // $src_meta->{in_source} ) ? $src_root : $ctx->build_dir;
             make_path($run_dir) unless -d $run_dir;
             $ctx->run_in( $run_dir, @cfg );
@@ -671,26 +673,27 @@ BAT
         if ( defined $recipe->test_hook && !$opts{skip_test} ) {
             $on_event->( 'log', $node, 'running test verification...' ) if $on_event;
             my $test_ctx = Xeno::Build::Context->new(
-                abi        => $abi,
-                host_abi   => $host_abi,
-                name       => $recipe->name,
-                version    => $node->{version},
-                kind       => $ctx->kind,
-                src_dir    => $work->{src},
-                build_dir  => $work->{bld},
-                stage_dir  => $work->{stage},
-                prefix     => $work->{stage},
-                options    => $node->{options} // {},
-                deps       => $dep_receipts,
-                tools      => $tool_receipts,
-                env        => $draft->build_env($env),
-                jobs       => $jobs,
-                cmd_runner => $cmd_runner,
-                builder    => $self,
-                policies   => $node->{policies} // $eval->{policies} // {},
-                receipt    => $draft,
-                driver     => $eff_driver,
-                source     => $first_src
+                abi         => $abi,
+                host_abi    => $host_abi,
+                name        => $recipe->name,
+                version     => $node->{version},
+                kind        => $ctx->kind,
+                src_dir     => $work->{src},
+                build_dir   => $work->{bld},
+                stage_dir   => $work->{stage},
+                prefix      => $work->{stage},
+                options     => $node->{options} // {},
+                deps        => $dep_receipts,
+                tools       => $tool_receipts,
+                env         => $draft->build_env($env),
+                jobs        => $jobs,
+                cmd_runner  => $cmd_runner,
+                builder     => $self,
+                policies    => $node->{policies} // $eval->{policies} // {},
+                receipt     => $draft,
+                driver      => $eff_driver,
+                source      => $first_src,
+                strict_test => ( $opts{strict_test} // false )
             );
             $recipe->test_hook->($test_ctx);
         }
@@ -739,7 +742,8 @@ BAT
                         tool_receipts => \@tool_receipts,
                         on_event      => $on_event,
                         force         => $opts{force},
-                        skip_test     => $opts{skip_test}
+                        skip_test     => $opts{skip_test},
+                        strict_test   => $opts{strict_test}
                     );
                 };
                 if ( my $err = $@ ) {

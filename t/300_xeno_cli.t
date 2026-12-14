@@ -1,5 +1,5 @@
 use v5.40;
-use File::Spec ();
+use File::Spec;
 use File::Temp qw[tempdir];
 use Test2::V1 -ipP;
 use blib;
@@ -8,8 +8,6 @@ use Xeno::CLI;
 use Xeno::Store;
 use Xeno::Util qw[ensure_dir write_text write_bytes];
 #
-binmode STDOUT;
-binmode STDERR;
 my $tmp        = tempdir( CLEANUP => 1 );
 my $recipe_dir = File::Spec->catdir( $tmp, 'recipes' );
 my $cache_dir  = File::Spec->catdir( $tmp, 'cache' );
@@ -58,7 +56,8 @@ subtest 'help, version, providers, and unknown command' => sub {
     #
     reset_out();
     is $cli->run('-V'), 0, 'xeno -V exit 0';
-    diag $out;
+
+    #diag $out;
     like $out, qr[Xeno v], 'version output printed';
     #
     reset_out();
@@ -205,11 +204,13 @@ subtest 'install, list, scan, and depgraph' => sub {
     is $cli->run( 'install', 'zlib' ), 0, 'install exit 0';
     reset_out();
     is $cli->run('list'), 0, 'list exit 0';
-    diag $out;
+
+    #diag $out;
     like $out, qr[zlib\s+\d\.\d\.\d\s+\S+\s+[0-9a-f]{8}], 'list prints package, version, abi, short digest';
     reset_out();
     is $cli->run( 'list', '--json' ), 0, 'list --json exit 0';
-    diag $out;
+
+    #diag $out;
     like $out, qr["name"\s*:\s*"zlib"], 'list JSON includes receipt';
     reset_out();
     is $cli->run('scan'), 0, 'scan exit 0';
@@ -220,7 +221,8 @@ subtest 'install, list, scan, and depgraph' => sub {
     like $out, qr["status"\s*:\s*"ok"], 'scan JSON reports ok';
     reset_out();
     is $cli->run( 'info', '--depgraph', 'zlib' ), 0, 'info --depgraph exit 0';
-    diag $out;
+
+    #diag $out;
     like $out, qr[zlib \d\.\d\.\d], 'plain depgraph lists root';
     reset_out();
     is $cli->run( 'info', '--depgraph', '--format', 'dot', 'zlib' ), 0, 'info depgraph dot exit 0';

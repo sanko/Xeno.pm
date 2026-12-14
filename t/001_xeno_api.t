@@ -1,5 +1,5 @@
 use v5.40;
-use File::Spec ();
+use File::Spec;
 use File::Temp qw[tempdir];
 use Test2::V1 -ipP;
 use blib;

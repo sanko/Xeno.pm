@@ -4,6 +4,7 @@ use experimental qw[class builtin];
 class Xeno::Resolver v0.0.1 {
     use builtin qw[load_module];
     use Xeno::ABI;
+    use Xeno::Capabilities;
     use Xeno::Probe;
     use Xeno::Recipe;
     use Xeno::Repo;
@@ -13,28 +14,34 @@ class Xeno::Resolver v0.0.1 {
     use Xeno::Version::Constraint;
     use Xeno::Util qw[values_equal];
     #
-    field $store              : param : reader = undef;
-    field $target_abi         : param : reader = undef;
-    field $host_abi           : param : reader = undef;
-    field $no_system          : param : reader = undef;
-    field $dist_dirs          : param = undef;
-    field $recipe_dirs        : param = undef;
-    field $repo_dir           : param = undef;
-    field $repo               : param = undef;
-    field $probe_opts         : param = {};
-    field $provider_resolver  : param = undef;
-    field $fallback_providers : param : reader = [];
-    field $providers_map      : param = {};
+    field $store                : param : reader //= Xeno::Store->new;
+    field $host_abi             : param : reader //= Xeno::ABI->host_abi;
+    field $target_abi           : param : reader //= $host_abi;
+    field $no_system            : param : reader //= ( $ENV{XENO_NO_SYSTEM} ? true : false );
+    field $dist_dirs            : param = undef;
+    field $recipe_dirs          : param = undef;
+    field $repo_dir             : param = undef;
+    field $repo                 : param = undef;
+    field $probe_opts           : param = {};
+    field $provider_resolver    : param = undef;
+    field $fallback_providers   : param : reader = [];
+    field $providers_map        : param = {};
+    field $capabilities         : param : reader //= Xeno::Capabilities->new( host_abi => $host_abi );
+    field $preflight            : param = true;
+    field $auto_bootstrap_tools : param = true;
     #
     my %SYSTEM_MUTATING_PROVS = map { $_ => true } qw[apt brew dnf yum pacman apk zypper pkg winget];
     my %PROBE_PROVS           = map { $_ => true } qw[pkgconfig cmake alien system];
     my %EXTERNAL_PROVS        = map { $_ => true } qw[xrepo vcpkg conan conda scoop github cargo nuget pip uv go npm bun nix];
+    my %TOOL_BOOTSTRAP        = (
+        cmake => [ [ 'xrepo', 'cmake' ], [ 'conda', 'cmake' ], [ 'uv', 'cmake' ], [ 'scoop', 'cmake' ], [ 'github', 'Kitware/CMake' ] ],
+        ninja => [ [ 'xrepo', 'ninja' ], [ 'conda', 'ninja' ], [ 'uv', 'ninja' ], [ 'scoop', 'ninja' ], [ 'github', 'ninja-build/ninja' ] ],
+        meson => [ [ 'uv', 'meson' ], [ 'conda', 'meson' ], [ 'scoop', 'meson' ], [ 'xrepo', 'meson' ] ],
+        zig   => [ [ 'scoop', 'zig' ], [ 'conda', 'zig' ], [ 'xrepo', 'zig' ], [ 'github', 'ziglang/zig' ] ],
+        git   => [ [ 'scoop', 'git' ], [ 'conda', 'git' ] ]
+    );
     #
     ADJUST {
-        $host_abi   //= Xeno::ABI->host_abi;
-        $target_abi //= $host_abi;
-        $store      //= Xeno::Store->new;
-        $no_system  //= ( $ENV{XENO_NO_SYSTEM} ? true : false );
         die "Resolver 'target_abi' must be a Xeno::ABI\n" unless $target_abi isa Xeno::ABI;
         die "Resolver 'host_abi' must be a Xeno::ABI\n"   unless $host_abi isa Xeno::ABI;
         die "Resolver 'store' must be a Xeno::Store\n"    unless $store isa Xeno::Store;
@@ -463,9 +470,12 @@ class Xeno::Resolver v0.0.1 {
         if ( defined $prov && $SYSTEM_MUTATING_PROVS{$prov} ) {
             die "System package manager '${prov}::' cannot be used for cross-target '$abi'\n" if $abi->is_cross($host_abi);
             return $provider_resolver->( $merged_spec, $abi, $role )                          if defined $provider_resolver;
-            my $p = $self->get_provider($prov);
-            die "Provider '${prov}::' is not supported on OS '" . $abi->os . "'\n" unless $p->supports_os( $abi->os );
-            die "Provider '${prov}::' is not available on this host\n"             unless $p->available;
+            my $injected = exists $providers_map->{$prov};
+            my $p        = $self->get_provider($prov);
+            if ( !$injected ) {
+                die "Provider '${prov}::' is not supported on OS '" . $abi->os . "'\n" unless $p->supports_os( $abi->os );
+                die "Provider '${prov}::' is not available on this host\n"             unless $p->available;
+            }
             return {
                 key           => $req->{key},
                 name          => $name,
@@ -518,9 +528,12 @@ class Xeno::Resolver v0.0.1 {
         }
         if ( defined $prov && $EXTERNAL_PROVS{$prov} ) {
             return $provider_resolver->( $merged_spec, $abi, $role ) if defined $provider_resolver;
-            my $p = $self->get_provider($prov);
-            die "Provider '${prov}::' is not supported on OS '" . $abi->os . "'\n" unless $p->supports_os( $abi->os );
-            die "Provider '${prov}::' is not available on this host\n"             unless $p->available;
+            my $injected = exists $providers_map->{$prov};
+            my $p        = $self->get_provider($prov);
+            if ( !$injected ) {
+                die "Provider '${prov}::' is not supported on OS '" . $abi->os . "'\n" unless $p->supports_os( $abi->os );
+                die "Provider '${prov}::' is not available on this host\n"             unless $p->available;
+            }
             die "Provider '${prov}::' does not support cross-target '$abi'\n" if $abi->is_cross($host_abi) && !$p->supports_cross;
             return {
                 key           => $req->{key},
@@ -649,60 +662,13 @@ class Xeno::Resolver v0.0.1 {
         }
         if ( !defined $prov && @$fallback_providers ) {
             for my $fp (@$fallback_providers) {
-                next if $fp eq 'recipe' || $fp eq 'dist';
-                my $cand_spec = Xeno::Spec->new( provider => $fp, name => $name, version => $con, options => $exp_opts );
-                if ( $fp eq 'xrepo' ) {
-                    my $has_xrepo = defined( $providers_map->{xrepo} ) ? $providers_map->{xrepo}->available :
-                        ( Xeno::Util::find_in_env_path( 'xrepo', \%ENV, $host_abi ) || $self->get_provider('xrepo')->ensure_xrepo );
-                    next unless $has_xrepo;
-                    return $provider_resolver->( $cand_spec, $abi, $role ) if defined $provider_resolver;
-                    return {
-                        key           => $req->{key},
-                        name          => $name,
-                        role          => $role,
-                        abi           => $abi,
-                        abi_key       => $abi->abi_key($kind),
-                        kind          => $kind,
-                        provider      => 'xrepo',
-                        action        => 'provider_install',
-                        spec          => $cand_spec,
-                        version       => defined($con) ? $con->raw : undef,
-                        options       => { $exp_opts->%* },
-                        requires      => [],
-                        requires_tool => [],
-                        recommends    => [],
-                        conflicts     => [],
-                        sources       => [],
-                        digest        => undef
-                    };
-                }
-                my $p = eval { $self->get_provider($fp) };
-                next unless defined $p && $p->supports_os( $abi->os ) && $p->available;
-                next                                                   if $p->is_system_mutating;
-                next                                                   if $abi->is_cross($host_abi) && !$p->supports_cross;
-                return $provider_resolver->( $cand_spec, $abi, $role ) if defined $provider_resolver;
-                my $p_info = eval { $p->info( $cand_spec, abi => $abi ) };
-                next unless defined $p_info;
-                return {
-                    key           => $req->{key},
-                    name          => $name,
-                    role          => $role,
-                    abi           => $abi,
-                    abi_key       => $abi->abi_key($kind),
-                    kind          => $kind,
-                    provider      => $fp,
-                    action        => 'provider_install',
-                    spec          => $cand_spec,
-                    version       => $p_info->version // ( defined($con) ? $con->raw : undef ),
-                    options       => { $exp_opts->%* },
-                    requires      => [],
-                    requires_tool => [],
-                    recommends    => [],
-                    conflicts     => [],
-                    sources       => [],
-                    digest        => undef
-                };
+                my $cand = $self->_try_provider_node( $fp, $name, $role, $abi, $con, $exp_opts, $req->{key}, $kind );
+                return $cand if defined $cand;
             }
+        }
+        if ( !defined $prov && $role eq 'tool' ) {
+            my $boot = $self->_resolve_tool_bootstrap($req);
+            return $boot if defined $boot;
         }
         die "Could not resolve '$merged_spec' for ABI '$abi' (not in store, system, or recipes)\n";
     }
@@ -858,6 +824,23 @@ class Xeno::Resolver v0.0.1 {
                             if ( !$eok ) {
                                 $disabled_optional{$edge_id} = true;
                                 push @warnings, "Skipping optional dependency '$cspec' for '$node->{name}': $@";
+                                next;
+                            }
+                        }
+                        elsif ( $crole eq 'tool' && ( $node->{action} // '' ) eq 'recipe_pending' ) {
+                            my $tok = eval {
+                                my ( $added_k, $changed ) = $self->_merge_request( \%reqs, $cspec, $crole, $cabi );
+                                if ( $reqs{$added_k}{dirty} ) {
+                                    my $had_node = exists $nodes{$added_k};
+                                    $reqs{$added_k}{dirty} = false;
+                                    $nodes{$added_k}       = $self->_resolve_single_node( $reqs{$added_k}, \@warnings, $pinned_versions, $decisions );
+                                    $need_repass           = true if $had_node && $changed;
+                                }
+                                1;
+                            };
+                            if ( !$tok ) {
+                                $node->{tool_errors}{$ckey} = $@;
+                                push @warnings, "Tool '$cspec' unavailable for '$node->{name}': $@";
                                 next;
                             }
                         }
@@ -1027,9 +1010,42 @@ class Xeno::Resolver v0.0.1 {
                 $node->{edges} = [ grep { $_->{role} ne 'tool' } ( $node->{edges} // [] )->@* ];
             }
         }
-        ( %topo_seen, @order ) = ( (), () );
-        $topo_visit->($_) for @root_keys;
-        %nodes = map { $_ => $nodes{$_} } @order;
+        if ($preflight) {
+            my $caps = $self->capabilities;
+            for my $k (@order) {
+                my $node = $nodes{$k};
+                next unless $node->{action} eq 'build';
+                my $eval       = $node->{evaluation} // {};
+                my $recipe     = $node->{recipe};
+                my $first_src  = ( $node->{sources} // [] )->[0];
+                my $eff_driver = ( ref($first_src) eq 'HASH' && defined $first_src->{driver} && $first_src->{driver} ne '' ) ? $first_src->{driver} :
+                    ( $eval->{driver} // ( defined($recipe) ? $recipe->driver : undef ) );
+                if ( !defined($eff_driver) || $eff_driver eq '' ) {
+                    $eff_driver = ( $node->{kind} eq 'header_only' || $node->{kind} eq 'meta' ) ? 'header_only' : 'custom';
+                }
+                my @avail_tools
+                    = map { $nodes{ $_->{key} }{name} } grep { $_->{role} eq 'tool' && exists $nodes{ $_->{key} } } ( $node->{edges} // [] )->@*;
+                my $tool_errs = $node->{tool_errors} // {};
+                my $drv_check = $caps->can_run_driver( $eff_driver, kind => $node->{kind}, available_tools => \@avail_tools );
+                if ( keys(%$tool_errs) || !$drv_check->{ok} ) {
+                    if ( my $fb = $self->_fallback_prebuilt_for_node( $node, \@warnings ) ) {
+                        $nodes{$k} = $fb;
+                        next;
+                    }
+                    my @reasons;
+                    push @reasons, values %$tool_errs if keys %$tool_errs;
+                    if ( !$drv_check->{ok} ) {
+                        push @reasons, "Driver '$eff_driver' requires missing host capabilities: " . join( ', ', $drv_check->{missing}->@* );
+                        push @reasons, $drv_check->{hints}->@*;
+                    }
+                    my $detail = join( "\n  ", map { my $s = $_; chomp $s; $s } @reasons );
+                    die "Cannot build '$node->{name}' on host '$host_abi':\n  $detail\n";
+                }
+            }
+            ( %topo_seen, @order ) = ( (), () );
+            $topo_visit->($_) for @root_keys;
+            %nodes = map { $_ => $nodes{$_} } @order;
+        }
         return {
             requests   => \@root_specs,
             roots      => \@root_keys,
@@ -1089,6 +1105,104 @@ class Xeno::Resolver v0.0.1 {
             license     => '',
             deps        => \@children
         };
+    }
+
+    method _try_provider_node ( $fp, $pkg_name, $role, $abi, $con, $exp_opts, $req_key, $kind ) {
+        return undef if $fp eq 'recipe' || $fp eq 'dist';
+        my $cand_spec = Xeno::Spec->new( provider => $fp, name => $pkg_name, version => $con, options => $exp_opts );
+        if ( $fp eq 'xrepo' ) {
+            my $p = eval { $self->get_provider('xrepo') };
+            return undef unless defined $p && $p->available;
+            return $provider_resolver->( $cand_spec, $abi, $role ) if defined $provider_resolver;
+            return {
+                key           => $req_key,
+                name          => $pkg_name,
+                role          => $role,
+                abi           => $abi,
+                abi_key       => $abi->abi_key($kind),
+                kind          => $kind,
+                provider      => 'xrepo',
+                action        => 'provider_install',
+                spec          => $cand_spec,
+                version       => defined($con) ? $con->raw : undef,
+                options       => { $exp_opts->%* },
+                requires      => [],
+                requires_tool => [],
+                recommends    => [],
+                conflicts     => [],
+                sources       => [],
+                digest        => undef
+            };
+        }
+        my $p = eval { $self->get_provider($fp) };
+        return undef unless defined $p && $p->supports_os( $abi->os ) && $p->available;
+        return undef                                           if $p->is_system_mutating;
+        return undef                                           if $abi->is_cross($host_abi) && !$p->supports_cross;
+        return $provider_resolver->( $cand_spec, $abi, $role ) if defined $provider_resolver;
+        my $p_info = eval { $p->info( $cand_spec, abi => $abi ) };
+        return undef unless defined $p_info;
+        return {
+            key           => $req_key,
+            name          => $pkg_name,
+            role          => $role,
+            abi           => $abi,
+            abi_key       => $abi->abi_key($kind),
+            kind          => $kind,
+            provider      => $fp,
+            action        => 'provider_install',
+            spec          => $cand_spec,
+            version       => $p_info->version // ( defined($con) ? $con->raw : undef ),
+            options       => { $exp_opts->%* },
+            requires      => [],
+            requires_tool => [],
+            recommends    => [],
+            conflicts     => [],
+            sources       => [],
+            digest        => undef
+        };
+    }
+
+    method _resolve_tool_bootstrap ($req) {
+        return undef unless $auto_bootstrap_tools;
+        my $cands = $TOOL_BOOTSTRAP{ lc( $req->{name} ) } // return undef;
+        my $kind  = $req->{role} eq 'tool' ? 'binary' : 'library';
+        for my $pair (@$cands) {
+            my ( $fp, $mapped_name ) = @$pair;
+            my $node = $self->_try_provider_node( $fp, $mapped_name, $req->{role}, $req->{abi}, $req->{constraint}, $req->{explicit_options},
+                $req->{key}, $kind );
+            return $node if defined $node;
+        }
+        return undef;
+    }
+
+    method _fallback_prebuilt_for_node ( $node, $warnings ) {
+        my $recipe = $node->{recipe};
+        if ( defined $recipe ) {
+            for my $ext ( ( $node->{extsources} // [] )->@* ) {
+                my $ep = $ext->provider // next;
+                next if $PROBE_PROVS{$ep} || $SYSTEM_MUTATING_PROVS{$ep};
+                my $con  = $ext->version // $node->{spec}->version;
+                my $opts = { ( $node->{spec}->options )->%*, ( $ext->options )->%* };
+                my $cand = $self->_try_provider_node( $ep, $ext->name, $node->{role}, $node->{abi}, $con, $opts, $node->{key}, $node->{kind} );
+                if ( defined $cand ) {
+                    push @$warnings, "Falling back to extsource '${ep}::" . $ext->name . "' for '$node->{name}'";
+                    return $cand;
+                }
+            }
+        }
+        for my $fp (@$fallback_providers) {
+            my $cand = $self->_try_provider_node(
+                $fp, $node->{name}, $node->{role}, $node->{abi},
+                $node->{spec}->version,
+                $node->{spec}->options,
+                $node->{key}, $node->{kind}
+            );
+            if ( defined $cand ) {
+                push @$warnings, "Falling back to provider '${fp}::$node->{name}' for '$node->{name}'";
+                return $cand;
+            }
+        }
+        return undef;
     }
 };
 #
