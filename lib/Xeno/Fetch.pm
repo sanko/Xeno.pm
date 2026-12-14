@@ -171,6 +171,7 @@ class Xeno::Fetch v0.0.1 {
         my $bin = $git_bin // die "git binary not found on PATH\n";
         my @cmd = ( defined $dir ? ( $bin, '-C', $self->_git_path($dir), @args ) : ( $bin, @args ) );
         my $rc  = system(@cmd);
+        die "Failed to execute '$bin': $!\n" if $rc == -1;
         die "git command failed (exit " . ( $rc >> 8 ) . "): @cmd\n" unless $rc == 0;
         return true;
     }
@@ -183,7 +184,8 @@ class Xeno::Fetch v0.0.1 {
 
     method git_head_commit ($dir) {
         my ( $out, $rc ) = $self->capture_git( $dir, 'rev-parse', 'HEAD' );
-        return $rc == 0 && $out =~ /\A[0-9a-f]{40}\z/i ? $out : undef;
+        $out = trim($out) if defined $out;
+        return $rc == 0 && defined($out) && $out =~ /\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z/i ? $out : undef;
     }
 
     method checkout_git ( $url, $dest_dir, %opts ) {
