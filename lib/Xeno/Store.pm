@@ -186,7 +186,7 @@ class Xeno::Store v0.0.1 {
         return \%dirs;
     }
 
-    method promote ( $stage_dir, $receipt ) {
+    method promote ( $stage_dir, $receipt, %opts ) {
         die "promote() requires a valid stage directory '$stage_dir'\n" unless defined $stage_dir && -d $stage_dir;
         die "promote() requires a Xeno::Receipt instance\n"             unless $receipt isa Xeno::Receipt;
         die "promote() receipt must have a digest\n"                    unless defined $receipt->digest && $receipt->digest ne '';
@@ -200,7 +200,7 @@ class Xeno::Store v0.0.1 {
         $self->lock_digest(
             $receipt->digest,
             sub {
-                if ( $self->has_slot($slot) ) {
+                if ( !$opts{force} && $self->has_slot($slot) ) {
                     $promoted = $self->load_receipt($slot);
                     return;
                 }
