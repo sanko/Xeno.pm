@@ -668,7 +668,10 @@ class Xeno::Build {
         $self->unnest_destdir( $work->{stage} );
         my $scanned = $self->scan_stage( $work->{stage}, $abi, $ctx->kind );
         $self->fixup_apple_rpaths( $ctx, $scanned->{shared_libs} );
-        my $draft = Xeno::Receipt->new(
+        my @explicit_libs = ( ( $eval->{explicit_libs} // [] )->@*, $ctx->libs );
+        my @base_libs     = @explicit_libs ? @explicit_libs : $scanned->{libs}->@*;
+        my @sys_libs      = ( ( $eval->{syslinks} // [] )->@*, $ctx->syslinks );
+        my $draft         = Xeno::Receipt->new(
             name              => $recipe->name,
             version           => $node->{version},
             kind              => $ctx->kind,
@@ -682,6 +685,7 @@ class Xeno::Build {
             bin_dirs          => [ Xeno::Util::dedup_first( $ctx->bin_dirs,     $scanned->{bin_dirs}->@* ) ],
             include_dirs      => [ Xeno::Util::dedup_first( $ctx->include_dirs, $scanned->{include_dirs}->@* ) ],
             lib_dirs          => [ Xeno::Util::dedup_first( $ctx->lib_dirs,     $scanned->{lib_dirs}->@* ) ],
+            libs              => [ Xeno::Util::dedup_last( @base_libs, @sys_libs ) ],
             pkgconfig_dirs    => $scanned->{pkgconfig_dirs},
             cmake_prefix_dirs => $scanned->{cmake_prefix_dirs},
             cflags            => [ Xeno::Util::dedup_first( ( $eval->{cflags} // [] )->@*, $ctx->cflags ) ],
@@ -699,6 +703,7 @@ class Xeno::Build {
             dependencies => $dep_digests,
             components   => $node->{components} // $eval->{components} // {}
         );
+
         if ( defined $recipe->test_hook && !$opts{skip_test} ) {
             $on_event->( 'log', $node, 'running test verification...' ) if $on_event;
             my $test_ctx = Xeno::Build::Context->new(
@@ -726,7 +731,7 @@ class Xeno::Build {
             );
             $recipe->test_hook->($test_ctx);
         }
-        return $store->promote( $work->{stage}, $draft );
+        return $store->promote( $work->{stage}, $draft, force => $opts{force} );
     }
 
     method build_plan ( $plan, %opts ) {
