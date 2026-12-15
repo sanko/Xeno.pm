@@ -5,4 +5,5 @@ on configure => sub {
 };
 on test => sub {
     requires 'Test2::V1';
+    recommends 'Affix';
 };
