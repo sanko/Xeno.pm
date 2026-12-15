@@ -55,7 +55,12 @@ class Xeno::Resolver v0.0.1 {
     my sub req_is_explicit_recipe ($req) { defined $req->{provider} && ( $req->{provider} eq 'recipe' || $req->{provider} eq 'dist' ) }
 
     method repo () {
-        return $repo //= Xeno::Repo->new( ( defined $recipe_dirs ? ( local_dirs => $recipe_dirs ) : () ) );
+        return $repo if defined $repo;
+        if ( defined $repo_dir && $repo_dir eq '' ) {
+            return undef unless defined $recipe_dirs;
+            return $repo = Xeno::Repo->new( local_dirs => $recipe_dirs, use_default_paths => false );
+        }
+        return $repo = Xeno::Repo->new( ( defined $recipe_dirs ? ( local_dirs => $recipe_dirs ) : () ) );
     }
 
     method known_providers () {
