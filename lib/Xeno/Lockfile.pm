@@ -2,15 +2,19 @@ use v5.40;
 use experimental qw[class builtin];
 
 class Xeno::Lockfile {
-    use Digest::SHA  qw[sha256_hex];
-    use Xeno::ABI    ();
-    use Xeno::Probe  ();
-    use Xeno::Recipe ();
-    use Xeno::Spec   ();
-    use Xeno::Util   ();
+    use Digest::SHA qw[sha256_hex];
+    use Xeno::ABI;
+    use Xeno::Probe;
+    use Xeno::Recipe;
+    use Xeno::Spec;
+    use Xeno::Util;
+    use Xeno::Version;
+    use Xeno::Version::Constraint;
+    #
     field $schema_version : param : reader = 1;
     field $requests : param = [];
     field $entries  : param = {};
+    #
     ADJUST {
         die "Unsupported lockfile schema_version '$schema_version'\n"
             unless defined $schema_version && $schema_version =~ /\A\d+\z/ && $schema_version >= 1;
@@ -252,12 +256,10 @@ class Xeno::Lockfile {
                     options  => $e->{options} // {}
                 )
             };
-            if ( ( $e->{action} // '' ) eq 'reuse_system' ) {
-                my $probe   = $resolver->_make_probe($abi);
-                my $receipt = $probe->probe( $node->{spec}, kind => $node->{kind}, allow_unverified_options => true );
-                die "Locked system package '$e->{name}\@" . ( $e->{version} // '?' ) . "' is not available on this host\n" unless defined $receipt;
-                $node->{action}  = 'reuse_system';
-                $node->{receipt} = $receipt;
+            my $spec_ver = $e->{version};
+            if ( ( $e->{action} // '' ) eq 'reuse_system' && defined $spec_ver && $spec_ver ne '' ) {
+                my $norm = Xeno::Version->normalize_distro($spec_ver) // $spec_ver;
+                $spec_ver = eval { Xeno::Version::Constraint->parse($norm); $norm } // undef;
             }
             elsif ( defined $e->{digest} && $e->{digest} ne '' ) {
                 my $slot = $store->slot_dir( name => $e->{name}, version => $e->{version}, abi_key => $e->{abi_key}, digest => $e->{digest} );
@@ -316,24 +318,25 @@ class Xeno::Lockfile {
     }
 
     method to_json (%opts) {
-        return Xeno::Util::encode_json( $self->to_hash, pretty => $opts{pretty} // true, utf8 => true );
+        Xeno::Util::encode_json( $self->to_hash, pretty => $opts{pretty} // true, utf8 => true );
     }
 
     sub from_hash ( $class, $hash ) {
         die "Lockfile data must be a HASH ref\n" unless ref($hash) eq 'HASH';
-        return $class->new( $hash->%* );
+        $class->new( $hash->%* );
     }
 
     sub from_json ( $class, $json_bytes ) {
-        return $class->from_hash( Xeno::Util::decode_json( $json_bytes, utf8 => true ) );
+        $class->from_hash( Xeno::Util::decode_json( $json_bytes, utf8 => true ) );
     }
 
     method write_file ($path) {
-        return Xeno::Util::write_bytes( $path, $self->to_json( pretty => true ) );
+        Xeno::Util::write_bytes( $path, $self->to_json( pretty => true ) );
     }
 
     sub read_file ( $class, $path ) {
-        return $class->from_json( Xeno::Util::read_bytes($path) );
+        $class->from_json( Xeno::Util::read_bytes($path) );
     }
-}
+};
+#
 1;
