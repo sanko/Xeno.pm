@@ -111,7 +111,8 @@ class Xeno::Patch v0.0.1 {
                 my $seen_new = 0;
                 while ( $i < $n ) {
                     my $hl = $raw_lines->[$i];
-                    last if $hl =~ /\A(?:@@ |diff --git |---\s)/;
+                    last if $hl =~ /\A(?:@@ |diff --git )/;
+                    last if $hl =~ /\A---\s/ && $seen_old >= $old_count && $seen_new >= $new_count;
                     if ( $hl eq '\ No newline at end of file' ) {
                         $no_eof_nl = true;
                         $i++;
