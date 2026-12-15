@@ -40,11 +40,12 @@ class Xeno::Provider::Vcpkg v0.0.1 : isa(Xeno::Provider) {
         return undef if $rc != 0 || $out !~ /\S/;
         my ( $ver, $desc ) = $out =~ /\A\Q@{[$spec->name]}\E\s+(\S+)(?:\s+(.+))?/m;
         return undef unless defined $ver;
-        return undef if $spec->has_version && !$spec->matches_version($ver);
+        ( my $clean_ver = $ver ) =~ s/#\d+\z//;
+        return undef if $spec->has_version && !eval { $spec->matches_version($clean_ver) };
         my $abi = $opts{abi} // Xeno::ABI->host_abi;
         return Xeno::Receipt->new(
             name        => $spec->name,
-            version     => $ver,
+            version     => $clean_ver,
             kind        => 'library',
             source      => 'sandbox',
             provider    => $self->id,
