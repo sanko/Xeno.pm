@@ -291,9 +291,41 @@ class Xeno::Fetch v0.0.1 {
         }
         return @extracted;
     }
+    my sub read_zip_unix_modes ($archive) {
+        open my $fh, '<:raw', $archive or return {};
+        my $size = -s $fh;
+        return {} unless defined $size && $size >= 22;
+        my $tail_len = $size < 65557 ? $size : 65557;
+        seek $fh, $size - $tail_len, 0 or return {};
+        read $fh, my ($tail), $tail_len;
+        my $eocd = rindex( $tail, "PK\x05\x06" );
+        return {} if $eocd < 0 || $eocd + 22 > length($tail);
+        my ( $cd_size, $cd_off ) = unpack( 'VV', substr( $tail, $eocd + 12, 8 ) );
+        return {} if $cd_off == 0xFFFFFFFF || $cd_size == 0xFFFFFFFF || $cd_off + $cd_size > $size;
+        seek $fh, $cd_off, 0 or return {};
+        read $fh, my ($cd), $cd_size;
+        close $fh;
+        my %modes;
+        my $pos = 0;
+
+        while ( $pos + 46 <= length($cd) ) {
+            last unless substr( $cd, $pos, 4 ) eq "PK\x01\x02";
+            my ( $made_by, $fn_len, $ex_len, $cm_len, $ext_attr ) = unpack( 'vx22vvvx4V', substr( $cd, $pos + 4, 38 ) );
+            last if $pos + 46 + $fn_len > length($cd);
+            my $name = substr( $cd, $pos + 46, $fn_len );
+            my $host = $made_by >> 8;
+            if ( $host == 3 || $host == 19 ) {
+                my $mode = ( $ext_attr >> 16 ) & 0777;
+                $modes{$name} = $mode if $mode;
+            }
+            $pos += 46 + $fn_len + $ex_len + $cm_len;
+        }
+        return \%modes;
+    }
 
     method _extract_zip ( $archive, $dest_dir, $strip ) {
-        my $u = IO::Uncompress::Unzip->new($archive) or die "Failed to open zip archive '$archive': $UnzipError\n";
+        my $u     = IO::Uncompress::Unzip->new($archive) or die "Failed to open zip archive '$archive': $UnzipError\n";
+        my $modes = Xeno::Util::is_windows_os($os) ? {} : read_zip_unix_modes($archive);
         my @extracted;
         my $status = 1;
         while ( $status > 0 ) {
@@ -317,6 +349,9 @@ class Xeno::Fetch v0.0.1 {
                         print {$fh} $buf;
                     }
                     close $fh or die "Failed to close '$out': $!\n";
+                    if ( !Xeno::Util::is_windows_os($os) && defined( my $m = $modes->{$raw_name} ) ) {
+                        chmod( $m, $out );
+                    }
                     push @extracted, $rel;
                 }
             }
