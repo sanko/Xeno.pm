@@ -34,10 +34,9 @@
          }
       },
       "test" : {
-         "recommends" : {
-            "Affix" : "0"
-         },
+         "recommends" : {},
          "requires" : {
+            "Affix" : "0",
             "Test2::V1" : "0"
          }
       }

@@ -3,6 +3,7 @@ abstract: Unknown
 author:
   - 'Sanko Robinson'
 build_requires:
+  Affix: '0'
   Test2::V1: '0'
 configure_requires:
   Module::Build::Tiny: '0.034'
