@@ -63,9 +63,9 @@ subtest 'Sync and install recipe from an actual local Git repository' => sub {
     run_git( 'config',   'commit.gpgsign', 'false' );
     run_git( 'add',      '.' );
     run_git( 'commit',   '-m', 'Initial recipes commit', '--quiet' );
-    ( my $git_url = File::Spec->rel2abs($origin_dir) ) =~ s{\\}{/}g;
-    $git_url = $git_url =~ m{\A/} ? "file://$git_url" : "file:///$git_url";
-    my $repo = Xeno::Repo->new(
+    ( my $git_path_str = $fetcher->can('_git_path') ? $fetcher->_git_path($origin_dir) : File::Spec->rel2abs($origin_dir) ) =~ s{\\}{/}g;
+    my $git_url = $git_path_str =~ m{\A/} ? "file://$git_path_str" : "file:///$git_path_str";
+    my $repo    = Xeno::Repo->new(
         cache_dir         => $cache_dir,
         use_default_paths => false,
         repos             => [ { name => 'local-git', url => $git_url, branch => 'main' } ]
