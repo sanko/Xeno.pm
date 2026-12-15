@@ -1,19 +1,23 @@
 use v5.40;
 use experimental qw[class builtin];
+#
 class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
     use Config qw[%Config];
-    use File::Spec     ();
-    use Xeno::ABI      ();
-    use Xeno::Provider ();
-    use Xeno::Receipt  ();
-    use Xeno::Spec     ();
-    use Xeno::Util     ();
-    use Xeno::Version  ();
+    use File::Spec;
+    use Xeno::ABI;
+    use Xeno::Provider;
+    use Xeno::Receipt;
+    use Xeno::Spec;
+    use Xeno::Util;
+    use Xeno::Version;
+    #
     my $METACPAN_SEARCH_URL
         = 'https://fastapi.metacpan.org/v1/release/_search' .
         '?q=status:latest+AND+distribution:Alien-*' .
         '&_source=distribution,version,abstract,author,license,resources&size=500';
     field $include_inc : param = true;
+    field $_catalog_cache = undef;
+    #
     method id ()                 {'alien'}
     method is_system_mutating () {false}
     method supports_cross ()     {false}
@@ -245,14 +249,13 @@ class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
         my $actual_dist = $dist;
         my @hits        = $fetch_versions->($dist);
         if ( !@hits ) {
-            state $catalog_cache;
-            if ( !defined $catalog_cache ) {
+            if ( !defined $_catalog_cache ) {
                 my $data = $self->get_json($METACPAN_SEARCH_URL);
-                $catalog_cache = $data->{hits}{hits} if ref($data) eq 'HASH' && ref( $data->{hits} ) eq 'HASH';
+                $_catalog_cache = $data->{hits}{hits} if ref($data) eq 'HASH' && ref( $data->{hits} ) eq 'HASH';
             }
-            if ( ref($catalog_cache) eq 'ARRAY' ) {
+            if ( ref($_catalog_cache) eq 'ARRAY' ) {
                 my $want_lc = lc($dist);
-                for my $entry (@$catalog_cache) {
+                for my $entry (@$_catalog_cache) {
                     my $src = $entry->{_source} // next;
                     my $d   = ref( $src->{distribution} ) eq 'ARRAY' ? $src->{distribution}[0] : $src->{distribution};
                     next unless defined $d && lc($d) eq $want_lc;
