@@ -148,7 +148,7 @@ class Xeno::Spec v0.0.1 {
         my ( $prov, $rest ) = ( undef, $head );
         if ( $head =~ /\A([^:]*)::(.*)\z/s ) {
             ( $prov, $rest ) = ( $1, $2 );
-            die "Missing provider name before '::' in spec '$input'\n" if $prov eq '';
+            die "Invalid provider name '$prov'\n" if $prov eq '';
         }
         die "Missing package name in spec '$input'\n" if $rest =~ m{\A\@[^/]*\z};
         #
