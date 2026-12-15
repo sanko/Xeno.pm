@@ -68,10 +68,11 @@ print {$fh1} <<~'RECIPE';
 
             my $cb      = ExtUtils::CBuilder->new( quiet => 1 );
             my $obj     = $cb->compile( source => $src, include_dirs => [$inc] );
-            my $dll_ext = $ctx->is_windows ? 'dll' : $ctx->is_apple ? 'dylib' : 'so';
+            my $is_pe   = $ctx->is_windows || $ctx->is_plat(qw[cygwin msys]);
+            my $dll_ext = $is_pe ? 'dll' : $ctx->is_apple ? 'dylib' : 'so';
             my $out_lib = File::Spec->catfile(
-                ( $ctx->is_windows ? $bin : $lib ),
-                ( $ctx->is_windows ? "tinymath.$dll_ext" : "libtinymath.$dll_ext" )
+                ( $is_pe ? $bin : $lib ),
+                ( $is_pe ? "tinymath.$dll_ext" : "libtinymath.$dll_ext" )
             );
 
             if ( $ctx->is_msvc ) {
@@ -81,7 +82,7 @@ print {$fh1} <<~'RECIPE';
             else {
                 my $cc = $Config{cc} // 'gcc';
                 my @cmd = ( $cc, ( $ctx->is_apple ? '-dynamiclib' : '-shared' ), $obj, '-o', $out_lib );
-                push @cmd, '-Wl,--out-implib,' . File::Spec->catfile( $lib, 'libtinymath.dll.a' ) if $ctx->is_windows;
+                push @cmd, '-Wl,--out-implib,' . File::Spec->catfile( $lib, 'libtinymath.dll.a' ) if $is_pe;
                 $ctx->run(@cmd);
             }
         };
@@ -129,15 +130,16 @@ print {$fh2} <<~'RECIPE';
 
             my $cb      = ExtUtils::CBuilder->new( quiet => 1 );
             my $obj     = $cb->compile( source => $src, include_dirs => [ $dep->include_dirs ] );
-            my $dll_ext = $ctx->is_windows ? 'dll' : $ctx->is_apple ? 'dylib' : 'so';
+            my $is_pe   = $ctx->is_windows || $ctx->is_plat(qw[cygwin msys]);
+            my $dll_ext = $is_pe ? 'dll' : $ctx->is_apple ? 'dylib' : 'so';
             my $out_lib = File::Spec->catfile(
-                ( $ctx->is_windows ? $bin : $lib ),
-                ( $ctx->is_windows ? "tinycalc.$dll_ext" : "libtinycalc.$dll_ext" )
+                ( $is_pe ? $bin : $lib ),
+                ( $is_pe ? "tinycalc.$dll_ext" : "libtinycalc.$dll_ext" )
             );
             my @lflags = $dep->link_flags_list(
                 msvc  => $ctx->is_msvc,
                 os    => $ctx->os,
-                rpath => !$ctx->is_windows,
+                rpath => !$is_pe,
             );
 
             if ( $ctx->is_msvc ) {
@@ -147,7 +149,7 @@ print {$fh2} <<~'RECIPE';
             else {
                 my $cc = $Config{cc} // 'gcc';
                 my @cmd = ( $cc, ( $ctx->is_apple ? '-dynamiclib' : '-shared' ), $obj, '-o', $out_lib );
-                push @cmd, '-Wl,--out-implib,' . File::Spec->catfile( $lib, 'libtinycalc.dll.a' ) if $ctx->is_windows;
+                push @cmd, '-Wl,--out-implib,' . File::Spec->catfile( $lib, 'libtinycalc.dll.a' ) if $is_pe;
                 push @cmd, @lflags;
                 $ctx->run(@cmd);
             }
