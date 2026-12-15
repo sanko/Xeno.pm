@@ -11,19 +11,20 @@ class Xeno::Build::Context {
     use Xeno::Util;
     #
     my $SNIPPET_SEQ = 0;
-    field $abi        : param : reader;
-    field $host_abi   : param : reader //= Xeno::ABI->host_abi;
-    field $name       : param : reader;
-    field $version    : param : reader;
-    field $kind       : param : reader = 'library';
-    field $src_dir    : param : reader;
-    field $build_dir  : param : reader;
-    field $stage_dir  : param : reader;
-    field $prefix     : param : reader //= $stage_dir;
-    field $options    : param = {};
-    field $deps       : param = [];
-    field $tools      : param = [];
-    field $env        : param = {};
+    field $abi       : param : reader;
+    field $host_abi  : param : reader //= Xeno::ABI->host_abi;
+    field $name      : param : reader;
+    field $version   : param : reader;
+    field $kind      : param : reader = 'library';
+    field $src_dir   : param : reader;
+    field $build_dir : param : reader;
+    field $stage_dir : param : reader;
+    field $prefix    : param : reader //= $stage_dir;
+    field $options   : param = {};
+    field $deps      : param = [];
+    field $tools     : param = [];
+    field $env       : param = {};
+    field $syslinks = [];
     field $jobs       : param : reader = 1;
     field $cmd_runner : param : reader = undef;
     field $builder    : param = undef;
@@ -92,6 +93,7 @@ class Xeno::Build::Context {
     method options ()  { +{ $options->%* } }
     method option ($k) { $options->{$k} }
     method env ()      { +{ $env->%* } }
+    method syslinks () { $syslinks->@* }
     method deps ()     { $deps->@* }
     method tools ()    { $tools->@* }
 
@@ -138,7 +140,7 @@ class Xeno::Build::Context {
     method add_ldflags      (@v) { push @$ldflags,      @v; }
     method add_frameworks   (@v) { push @$frameworks,   @v; }
     method add_libs         (@v) { push @$libs,         @v; }
-    method add_syslinks     (@v) { push @$libs,         @v; }
+    method add_syslinks     (@v) { push @$syslinks,     @v; }
     method add_include_dirs (@v) { push @$include_dirs, @v; }
     method add_lib_dirs     (@v) { push @$lib_dirs,     @v; }
     method add_bin_dirs     (@v) { push @$bin_dirs,     @v; }
@@ -227,6 +229,7 @@ class Xeno::Build::Context {
         $ctx->add_ldflags(@$ldflags)           if @$ldflags;
         $ctx->add_frameworks(@$frameworks)     if @$frameworks;
         $ctx->add_libs(@$libs)                 if @$libs;
+        $ctx->add_syslinks(@$syslinks)         if @$syslinks;
         $ctx->add_include_dirs(@$include_dirs) if @$include_dirs;
         $ctx->add_lib_dirs(@$lib_dirs)         if @$lib_dirs;
         $ctx->add_bin_dirs(@$bin_dirs)         if @$bin_dirs;

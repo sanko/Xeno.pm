@@ -831,6 +831,8 @@ class Xeno::Recipe v0.0.1 {
             ldflags            => [ $ctx->ldflags ],
             frameworks         => \@all_fw,
             libs               => \@all_libs,
+            explicit_libs      => [ $ctx->libs ],
+            syslinks           => [ @$syslinks, $ctx->syslinks ],
             components         => $self->components_spec,
             default_components => [ $self->default_components ]
         };
