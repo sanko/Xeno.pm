@@ -2,7 +2,7 @@ use v5.40;
 use experimental qw[class builtin];
 #
 class Xeno v0.0.1 {
-    use builtin qw[blessed];
+    use builtin qw[blessed weaken];
     use Exporter;
     use Xeno::ABI;
     use Xeno::Build;
@@ -56,7 +56,7 @@ class Xeno v0.0.1 {
     }
 
     method repo () {
-        return $repo //= Xeno::Repo->new;
+        return $repo //= Xeno::Repo->new( ( defined $recipe_dirs ? ( local_dirs => $recipe_dirs ) : () ) );
     }
 
     sub _dispatch ( $class_or_self, @args ) {
@@ -111,15 +111,27 @@ class Xeno v0.0.1 {
 
     method _make_builder (%ov) {
         my $res = $self->_make_resolver(%ov);
-        return Xeno::Build->new(
+        my $weak_builder;
+        my $builder = Xeno::Build->new(
             store              => $store,
             cmd_runner         => $ov{cmd_runner} // $cmd_runner,
             provider_installer => sub ( $node, $deps, $tools ) {
                 my $p    = $node->{provider};
-                my $inst = eval { $res->get_provider($p) } // die "Provider '${p}::' installer is not available for '$node->{name}'\n";
+                my $inst = eval { $res->get_provider($p) };
+                if ( my $err = $@ ) {
+                    die "Provider '${p}::' installer is not available for '$node->{name}': $err";
+                }
+                my $env_href
+                    = ( defined($weak_builder) && ( ( $deps && @$deps ) || ( $tools && @$tools ) ) ) ?
+                    $weak_builder->build_environment( $node->{abi}, $deps // [], $tools // [] ) :
+                    undef;
+                local %ENV = $env_href->%* if defined $env_href;
                 return $inst->install( $node->{spec}, abi => $node->{abi} );
             }
         );
+        $weak_builder = $builder;
+        weaken $weak_builder;
+        return $builder;
     }
 
     method _split_specs_and_opts (@args) {
@@ -450,8 +462,12 @@ class Xeno v0.0.1 {
     }
 
     sub list ( $first, @rest ) {
-        my ( $self, %opts ) = _dispatch( $first, @rest );
-        my @items = map { $_->{receipt} } $self->store->list_installed( $opts{name} );
+        my ( $self, @args ) = _dispatch( $first, @rest );
+        my $pos_name;
+        $pos_name = shift @args if @args % 2 == 1 && !ref( $args[0] );
+        my %opts  = ( @args == 1 && ref( $args[0] ) eq 'HASH' ) ? $args[0]->%* : @args;
+        my $name  = $opts{name} // $pos_name;
+        my @items = map { $_->{receipt} } $self->store->list_installed($name);
         @items = grep { ( $_->version // '' ) eq $opts{version} } @items if defined $opts{version};
         @items = grep { ( $_->abi_key // '' ) eq $opts{abi_key} } @items if defined $opts{abi_key};
         return @items;
