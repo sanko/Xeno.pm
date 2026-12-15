@@ -135,8 +135,8 @@ class Xeno::Build {
             next unless -d $nested;
             if ( -d "$nested/include" || -d "$nested/lib" || -d "$nested/lib64" || -d "$nested/bin" || -d "$nested/share" ) {
                 merge_move_tree $nested, $stage_dir;
-                remove_tree File::Spec->catdir( $stage_dir, 'usr' );
-                last;
+                rmdir $nested;
+                rmdir File::Spec->catdir( $stage_dir, 'usr' );
             }
         }
     }
