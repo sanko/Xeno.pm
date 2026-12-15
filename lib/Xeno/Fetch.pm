@@ -59,7 +59,15 @@ class Xeno::Fetch v0.0.1 {
         $git_bin //= find_bin( 'git', $os );
         if ( $os eq 'cygwin' && defined $git_bin ) {
             my ( $ep, $rc ) = $self->capture_git( undef, '--exec-path' );
-            $_git_is_win_on_cygwin = true if $rc == 0 && $ep =~ /\A[A-Za-z]:/;
+            my $win = ( $rc == 0 && $ep =~ /\A[A-Za-z]:/ );
+            if ( !$win ) {
+
+                # Some Windows Git builds report a non-drive exec-path but still
+                # require Windows-native paths (not Cygwin /tmp/...) for -C/URLs.
+                my ( $ver, $vrc ) = $self->capture_git( undef, '--version' );
+                $win = ( $vrc == 0 && $ver =~ /\bwindows\b/i );
+            }
+            $_git_is_win_on_cygwin = $win;
         }
     }
 
@@ -207,32 +215,11 @@ class Xeno::Fetch v0.0.1 {
         die "Cannot clone remote git repository '$url' in offline mode\n" if $offline && !$is_local;
         my $clean_url = $url;
         $clean_url =~ s{\Agit\+([a-z0-9_-]+://.+)}{$1}i;
-
-        # Convert local dirs to file:// URIs so git honors --depth locally
-        if ( $clean_url !~ m{://} && -d $clean_url ) {
-            my $abs = File::Spec->rel2abs($clean_url);
-            if ($_git_is_win_on_cygwin) {
-                $clean_url = $self->_git_path($abs);
-                $clean_url =~ s{\\}{/}g;
-            }
-            else {
-                ( my $p = $abs ) =~ s{\\}{/}g;
-                $clean_url = $p =~ m{\A/} ? "file://$p" : "file:///$p";
-            }
-        }
-        elsif ( $_git_is_win_on_cygwin && $clean_url =~ m{\Afile://(/.*)}i ) {
-            my $raw = $1;
-            if ( $raw =~ m{\A/([A-Za-z]:.*)} ) {
-                $clean_url = $1;
-            }
-            else {
-                $clean_url = $self->_git_path($raw);
-                $clean_url =~ s{\\}{/}g;
-            }
-        }
+        $clean_url = Xeno::Util::git_url_for_cmd( $clean_url, $_git_is_win_on_cygwin );
         my $ref        = $opts{ref}        // $opts{commit} // $opts{tag} // $opts{branch};
         my $depth      = $opts{depth}      // 1;
         my $submodules = $opts{submodules} // true;
+
         if ( !defined $git_bin ) {
             if ( !$is_local && ( my ( $gh_tar, $gh_fname ) = github_archive_url( $clean_url, $ref ) ) ) {
                 $self->fetch_and_extract( $gh_tar, $dest_dir, filename => $gh_fname, strip_components => 1, format => 'tar.gz' );

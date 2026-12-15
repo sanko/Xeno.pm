@@ -10,8 +10,10 @@ package Xeno::Util v0.0.1 {
     use File::Find     qw[find];
     use JSON::PP       ();
     our %EXPORT_TAGS = (
-        environment => [qw[is_windows_os detect_jobs find_in_env_path quote_flag default_cache_dir capture_cmd is_subhost]],
-        file        =>
+        environment => [
+            qw[is_windows_os detect_jobs find_in_env_path quote_flag default_cache_dir capture_cmd is_subhost git_windows_on_cygwin git_path_for_cmd git_url_for_cmd]
+        ],
+        file =>
             [qw[find_bin copy copy_tree ensure_dir ensure_parent_dir find merge_move_tree remove_tree read_bytes write_bytes read_text write_text]],
         json     => [qw[json_codec encode_json decode_json read_json write_json]],
         list     => [qw[dedup_first dedup_last]],
@@ -272,6 +274,55 @@ package Xeno::Util v0.0.1 {
         my $out = <$fh> // '';
         close $fh;
         return ( $out, $? >> 8 );
+    }
+
+    sub git_windows_on_cygwin ( $git_bin = undef, $os = $^O ) {
+        return false unless ( $os // '' ) eq 'cygwin';
+        $git_bin //= find_bin( 'git', $os );
+        return false unless defined $git_bin && $git_bin ne '';
+        my ( $ep, $rc ) = capture_cmd( $git_bin, '--exec-path' );
+        return true if $rc == 0 && defined($ep) && $ep =~ /\A[A-Za-z]:/;
+
+        # Some Windows Git builds report a non-drive exec-path but still require
+        # Windows-native paths (not Cygwin /tmp/...) for -C/URLs.
+        my ( $ver, $vrc ) = capture_cmd( $git_bin, '--version' );
+        return true if $vrc == 0 && defined($ver) && $ver =~ /\bwindows\b/i;
+        return false;
+    }
+
+    sub git_path_for_cmd ( $path, $win_git_on_cygwin = false ) {
+        return $path unless $win_git_on_cygwin && defined $path && $^O eq 'cygwin';
+        return Cygwin::posix_to_win_path($path);
+    }
+
+    sub git_url_for_cmd ( $url, $win_git_on_cygwin = false ) {
+        my $clean = $url;
+        return $clean unless defined $clean;
+
+        # Convert local dirs to file:// URIs so git honors --depth locally.
+        if ( $clean !~ m{://} && -d $clean ) {
+            my $abs = File::Spec->rel2abs($clean);
+            if ($win_git_on_cygwin) {
+                $clean = git_path_for_cmd( $abs, true );
+                $clean =~ s{\\}{/}g;
+            }
+            else {
+                ( my $p = $abs ) =~ s{\\}{/}g;
+                $clean = $p =~ m{\A/} ? "file://$p" : "file:///$p";
+            }
+            return $clean;
+        }
+        if ( $win_git_on_cygwin && $clean =~ m{\Afile://(/.*)}i ) {
+            my $raw = $1;
+            if ( $raw =~ m{\A/([A-Za-z]:.*)} ) {
+                $clean = $1;
+            }
+            else {
+                $clean = git_path_for_cmd( $raw, true );
+                $clean =~ s{\\}{/}g;
+            }
+        }
+        return $clean;
     }
 
     sub is_subhost ( $host_abi, @hosts ) {

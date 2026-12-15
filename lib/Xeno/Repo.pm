@@ -23,6 +23,7 @@ class Xeno::Repo v0.0.1 {
     field $http_client        : param = undef;
     field $git_bin            : param = undef;
     field $allow_raw_fallback : param = false;
+    field $_git_is_win_on_cygwin = false;
     #
     my sub safe_repo_name ($name) {
         die "Repository name must be non-empty\n" unless defined $name && $name =~ /\S/;
@@ -59,6 +60,18 @@ class Xeno::Repo v0.0.1 {
         $fetcher //= Xeno::Fetch->new( offline => $offline, ( defined($http_client) ? ( http_client => $http_client ) : () ) );
         $git_bin = Xeno::Util::find_bin( 'git', $^O ) unless defined $git_bin;
         $git_bin = undef if defined($git_bin) && $git_bin eq '';
+        if ( $^O eq 'cygwin' && defined $git_bin ) {
+            my ( $ep, $rc ) = Xeno::Util::capture_cmd( $git_bin, '--exec-path' );
+            my $win = ( $rc == 0 && $ep =~ /\A[A-Za-z]:/ );
+            if ( !$win ) {
+
+                # Some Windows Git builds report a non-drive exec-path but still
+                # require Windows-native paths (not Cygwin /tmp/...) for -C/URLs.
+                my ( $ver, $vrc ) = Xeno::Util::capture_cmd( $git_bin, '--version' );
+                $win = ( $vrc == 0 && $ver =~ /\bwindows\b/i );
+            }
+            $_git_is_win_on_cygwin = $win;
+        }
         #
         if ( !defined $local_dirs ) {
             my @dirs;
@@ -156,22 +169,24 @@ class Xeno::Repo v0.0.1 {
         my $entry = ref($repo) eq 'HASH' ? $repo : ( grep { $_->{name} eq $repo } $repos->@* )[0] // die "Unknown repository '$repo'\n";
         return undef                                                            unless defined $entry->{url};
         die "Cannot sync repository '$entry->{name}': 'git' is not available\n" unless defined $git_bin && $git_bin ne '';
-        my $dir = $self->repo_dir( $entry->{name} );
+        my $dir     = $self->repo_dir( $entry->{name} );
+        my $git_dir = $self->_git_path($dir);
+        my $git_url = $self->_git_url_for_cmd( $entry->{url} );
         if ( !-d File::Spec->catdir( $dir, '.git' ) ) {
             return undef if $offline || $opts{offline};
             make_path( File::Spec->catdir( $cache_dir, 'repos' ) );
             my @clone = ( $git_bin, 'clone', '--quiet', '--depth=1' );
-            push @clone, '--branch',    $entry->{branch} if defined $entry->{branch} && !defined $entry->{rev};
-            push @clone, $entry->{url}, $dir;
+            push @clone, '--branch', $entry->{branch} if defined $entry->{branch} && !defined $entry->{rev};
+            push @clone, $git_url,   $git_dir;
             _run_git_checked( "git clone failed for repository '$entry->{name}' ($entry->{url})", @clone );
         }
         elsif ( $opts{update} && !$offline && !$opts{offline} ) {
-            _run_git_checked( "git pull failed for repository '$entry->{name}'", $git_bin, '-C', $dir, 'pull', '--quiet', '--ff-only' );
+            _run_git_checked( "git pull failed for repository '$entry->{name}'", $git_bin, '-C', $git_dir, 'pull', '--quiet', '--ff-only' );
         }
         if ( defined $entry->{rev} && !$offline && !$opts{offline} ) {
-            eval { _run_git_checked( '', $git_bin, '-C', $dir, 'fetch', '--quiet', '--depth=1', 'origin', $entry->{rev} ) };
+            eval { _run_git_checked( '', $git_bin, '-C', $git_dir, 'fetch', '--quiet', '--depth=1', 'origin', $entry->{rev} ) };
             _run_git_checked( "git checkout failed for rev '$entry->{rev}' in '$entry->{name}'",
-                $git_bin, '-C', $dir, 'checkout', '--quiet', $entry->{rev} );
+                $git_bin, '-C', $git_dir, 'checkout', '--quiet', $entry->{rev} );
         }
         return $dir;
     }
@@ -237,6 +252,14 @@ class Xeno::Repo v0.0.1 {
             }
         }
         return undef;
+    }
+
+    method _git_path ($p) {
+        return Xeno::Util::git_path_for_cmd( $p, $_git_is_win_on_cygwin );
+    }
+
+    method _git_url_for_cmd ($url) {
+        return Xeno::Util::git_url_for_cmd( $url, $_git_is_win_on_cygwin );
     }
 
     method find_recipe_file ( $pkg, %opts ) {

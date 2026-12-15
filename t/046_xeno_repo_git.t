@@ -56,16 +56,21 @@ subtest 'Sync and install recipe from an actual local Git repository' => sub {
         my $rc         = system( $git, '-C', $target_dir, @args );
         die "git failed: @args (exit $rc)\n" unless $rc == 0;
     }
-    run_git( 'init',     '--quiet' );
-    run_git( 'checkout', '-b',             'main', '--quiet' ) if system( $git, '-C', $origin_dir, 'checkout', '-b', 'main', '--quiet' ) != 0;
+    run_git( 'init', '--quiet' );
+
+    # create/switch to main branch in a way that works across git versions
+    my $target_dir  = $fetcher->can('_git_path') ? $fetcher->_git_path($origin_dir) : $origin_dir;
+    my $checkout_rc = system( $git, '-C', $target_dir, 'checkout', '-b', 'main', '--quiet' );
+    run_git( 'checkout', '-B',             'main', '--quiet' ) if $checkout_rc != 0;
     run_git( 'config',   'user.email',     'test@xeno.invalid' );
     run_git( 'config',   'user.name',      'Xeno Test' );
     run_git( 'config',   'commit.gpgsign', 'false' );
     run_git( 'add',      '.' );
     run_git( 'commit',   '-m', 'Initial recipes commit', '--quiet' );
-    ( my $git_path_str = $fetcher->can('_git_path') ? $fetcher->_git_path($origin_dir) : File::Spec->rel2abs($origin_dir) ) =~ s{\\}{/}g;
+    ( my $git_path_str = $target_dir ) =~ s{\\}{/}g;
     my $git_url = $git_path_str =~ m{\A/} ? "file://$git_path_str" : "file:///$git_path_str";
-    my $repo    = Xeno::Repo->new(
+    $git_url = "file:///$git_path_str" if $git_path_str =~ m{\A[A-Za-z]:/};
+    my $repo = Xeno::Repo->new(
         cache_dir         => $cache_dir,
         use_default_paths => false,
         repos             => [ { name => 'local-git', url => $git_url, branch => 'main' } ]
