@@ -50,15 +50,24 @@ class Xeno::Repo v0.0.1 {
         return false if $pkg eq '.' || $pkg eq '..' || $pkg =~ m{[/\\]|\.\.};
         return true;
     }
-    my sub run_quiet (@cmd) {
+    my sub _run_git_checked ( $err_label, @cmd ) {
+        require File::Temp;
+        my ( $err_fh, $err_file ) = File::Temp::tempfile( UNLINK => 1 );
         open my $old_out, '>&', \*STDOUT;
         open my $old_err, '>&', \*STDERR;
         open STDOUT,      '>',  File::Spec->devnull;
-        open STDERR,      '>',  File::Spec->devnull;
+        open STDERR,      '>&', $err_fh;
         my $rc = system(@cmd);
         open STDOUT, '>&', $old_out if $old_out;
         open STDERR, '>&', $old_err if $old_err;
-        return $rc == 0;
+        close $old_out if $old_out;
+        close $old_err if $old_err;
+        close $err_fh;
+        my $err_txt = eval { Xeno::Util::read_text($err_file) } // '';
+        unlink $err_file if -f $err_file;
+        return true      if $rc == 0;
+        chomp $err_txt;
+        die "$err_label" . ( $err_txt ne '' ? ": $err_txt" : '' ) . "\n";
     }
     ADJUST {
         $cache_dir = File::Spec->canonpath( $cache_dir // Xeno::Util::default_cache_dir() );
@@ -170,15 +179,15 @@ class Xeno::Repo v0.0.1 {
             my @clone = ( $git_bin, 'clone', '--quiet', '--depth=1' );
             push @clone, '--branch',    $entry->{branch} if defined $entry->{branch} && !defined $entry->{rev};
             push @clone, $entry->{url}, $dir;
-            run_quiet(@clone) or die "git clone failed for repository '$entry->{name}' ($entry->{url})\n";
+            _run_git_checked( "git clone failed for repository '$entry->{name}' ($entry->{url})", @clone );
         }
         elsif ( $opts{update} && !$offline && !$opts{offline} ) {
-            run_quiet( $git_bin, '-C', $dir, 'pull', '--quiet', '--ff-only' ) or die "git pull failed for repository '$entry->{name}'\n";
+            _run_git_checked( "git pull failed for repository '$entry->{name}'", $git_bin, '-C', $dir, 'pull', '--quiet', '--ff-only' );
         }
         if ( defined $entry->{rev} && !$offline && !$opts{offline} ) {
-            run_quiet( $git_bin, '-C', $dir, 'fetch', '--quiet', '--depth=1', 'origin', $entry->{rev} );
-            run_quiet( $git_bin, '-C', $dir, 'checkout', '--quiet', $entry->{rev} ) or
-                die "git checkout failed for rev '$entry->{rev}' in '$entry->{name}'\n";
+            eval { _run_git_checked( '', $git_bin, '-C', $dir, 'fetch', '--quiet', '--depth=1', 'origin', $entry->{rev} ) };
+            _run_git_checked( "git checkout failed for rev '$entry->{rev}' in '$entry->{name}'",
+                $git_bin, '-C', $dir, 'checkout', '--quiet', $entry->{rev} );
         }
         return $dir;
     }
@@ -230,6 +239,17 @@ class Xeno::Repo v0.0.1 {
         return undef;
     }
 
+    method _find_cached_raw_recipe ( $pkg, $shard ) {
+        for my $entry ( $repos->@* ) {
+            my $dir = File::Spec->catdir( $self->raw_cache_dir( $entry->{name} ), $shard );
+            for my $ext (qw[pl pm]) {
+                my $p = File::Spec->catfile( $dir, "$pkg.$ext" );
+                return $p if -f $p;
+            }
+        }
+        return undef;
+    }
+
     method find_recipe_file ( $pkg, %opts ) {
         return undef unless validate_pkg_name($pkg);
         my $shard = $self->shard_for($pkg);
@@ -255,9 +275,10 @@ class Xeno::Repo v0.0.1 {
 
         # Raw HTTPS fallback when git is unavailable or explicitly requested
         if ( $opts{fetch_raw} // ( !defined($git_bin) || $allow_raw_fallback || $opts{allow_raw_fallback} ) ) {
-            my $raw = $self->_fetch_raw_recipe( $pkg, $shard );
+            my $raw = $self->_fetch_raw_recipe( $pkg, $shard ) // $self->_find_cached_raw_recipe( $pkg, $shard );
             return $raw if defined $raw;
         }
+        return $self->_find_cached_raw_recipe( $pkg, $shard ) if $offline;
         return undef;
     }
 

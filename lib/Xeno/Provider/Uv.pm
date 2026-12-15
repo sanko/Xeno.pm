@@ -42,8 +42,8 @@ class Xeno::Provider::Uv v0.0.1 : isa(Xeno::Provider) {
             push @compat, $v if $matches;
         }
         return undef unless @compat;
-        my ($best) = sort { Xeno::Version::compare( $b, $a ) } @compat;
-        my $abi    = $opts{abi}        // Xeno::ABI->host_abi;
+        my $best   = $self->select_best_version( $spec, @vers ) // return undef;
+        my $abi    = $self->normalize_abi( $opts{abi} );
         my $info_h = $data->{info}     // {};
         my $author = $info_h->{author} // $info_h->{author_email};
         return Xeno::Receipt->new(
@@ -63,7 +63,7 @@ class Xeno::Provider::Uv v0.0.1 : isa(Xeno::Provider) {
     method install ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec)                        unless $spec isa Xeno::Spec;
         die "Provider 'uv' requires 'uv' or 'python' on PATH\n" unless $self->available;
-        my $abi  = $opts{abi}                               // Xeno::ABI->host_abi;
+        my $abi  = $self->normalize_abi( $opts{abi} );
         my $info = $self->info( $spec, %opts, abi => $abi ) // die "PyPI package '" . $spec->to_string . "' not found\n";
         my $ver  = $info->version;
         return $self->install_staged(

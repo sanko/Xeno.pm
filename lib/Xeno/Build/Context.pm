@@ -199,30 +199,87 @@ class Xeno::Build::Context {
             }
         }
         my $ctx = __CLASS__->new(
-            abi        => $abi,
-            host_abi   => $host_abi,
-            name       => $name,
-            version    => $version,
-            kind       => $kind,
-            src_dir    => $src_dir,
-            build_dir  => $opts{build_dir} // $build_dir,
-            stage_dir  => $opts{stage_dir} // $stage_dir,
-            prefix     => $opts{prefix}    // $prefix,
-            options    => $options,
-            deps       => $deps,
-            tools      => $tools,
-            env        => \%merged_env,
-            jobs       => $opts{jobs} // $jobs,
-            cmd_runner => $cmd_runner,
-            builder    => $builder,
-            policies   => $policies,
-            driver     => $driver,
-            source     => $source
+            abi         => $abi,
+            host_abi    => $host_abi,
+            name        => $name,
+            version     => $version,
+            kind        => $kind,
+            src_dir     => $src_dir,
+            build_dir   => $opts{build_dir} // $build_dir,
+            stage_dir   => $opts{stage_dir} // $stage_dir,
+            prefix      => $opts{prefix}    // $prefix,
+            options     => $options,
+            deps        => $deps,
+            tools       => $tools,
+            env         => \%merged_env,
+            jobs        => $opts{jobs} // $jobs,
+            cmd_runner  => $cmd_runner,
+            builder     => $builder,
+            policies    => $policies,
+            driver      => $driver,
+            source      => $source,
+            receipt     => $receipt,
+            strict_test => exists $opts{strict_test} ? $opts{strict_test} : $strict_test
         );
-        $ctx->add_cflags(@$cflags)     if @$cflags;
-        $ctx->add_cxxflags(@$cxxflags) if @$cxxflags;
-        $ctx->add_ldflags(@$ldflags)   if @$ldflags;
+        $ctx->add_cflags(@$cflags)             if @$cflags;
+        $ctx->add_cxxflags(@$cxxflags)         if @$cxxflags;
+        $ctx->add_defines(@$defines)           if @$defines;
+        $ctx->add_ldflags(@$ldflags)           if @$ldflags;
+        $ctx->add_frameworks(@$frameworks)     if @$frameworks;
+        $ctx->add_libs(@$libs)                 if @$libs;
+        $ctx->add_include_dirs(@$include_dirs) if @$include_dirs;
+        $ctx->add_lib_dirs(@$lib_dirs)         if @$lib_dirs;
+        $ctx->add_bin_dirs(@$bin_dirs)         if @$bin_dirs;
+        $ctx->add_shared_libs(@$shared_libs)   if @$shared_libs;
+        $ctx->add_static_libs(@$static_libs)   if @$static_libs;
         return $ctx;
+    }
+
+    method _with_zig_cc ( $caps = undef, %opts ) {
+        return $self if defined($cmd_runner) && !defined($caps);
+        if ( !defined $caps ) {
+            require Xeno::Capabilities;
+            $caps = Xeno::Capabilities->new( host_abi => $host_abi, env => $env );
+        }
+        my $cc_info     = $caps->c_compiler;
+        my $cxx_info    = $caps->cxx_compiler;
+        my $use_zig_c   = !$opts{skip_c}   && ( ( $cc_info->{via}  // '' ) eq 'zig-cc' );
+        my $use_zig_cxx = !$opts{skip_cxx} && ( ( $cxx_info->{via} // '' ) eq 'zig-c++' );
+        return $self unless $use_zig_c || $use_zig_cxx;
+        my $shimdir = File::Spec->catdir( $build_dir, '.xeno-zig-cc' );
+        my %env_ov;
+
+        if ( $host_abi->is_windows ) {
+            if ($use_zig_c) {
+                my $zig = $cc_info->{tool};
+                my $bat = File::Spec->catfile( $shimdir, 'zig-cc.bat' );
+                Xeno::Util::write_bytes( $bat, "\@echo off\r\n\"$zig\" cc %*\r\n" );
+                $env_ov{CC} = $bat;
+            }
+            if ($use_zig_cxx) {
+                my $zig = $cxx_info->{tool};
+                my $bat = File::Spec->catfile( $shimdir, 'zig-cxx.bat' );
+                Xeno::Util::write_bytes( $bat, "\@echo off\r\n\"$zig\" c++ %*\r\n" );
+                $env_ov{CXX} = $bat;
+            }
+        }
+        else {
+            if ($use_zig_c) {
+                my $zig = $cc_info->{tool};
+                my $sh  = File::Spec->catfile( $shimdir, 'zig-cc' );
+                Xeno::Util::write_bytes( $sh, "#!/bin/sh\nexec \"$zig\" cc \"\$@\"\n" );
+                chmod 0755, $sh;
+                $env_ov{CC} = $sh;
+            }
+            if ($use_zig_cxx) {
+                my $zig = $cxx_info->{tool};
+                my $sh  = File::Spec->catfile( $shimdir, 'zig-cxx' );
+                Xeno::Util::write_bytes( $sh, qq[#!/bin/sh\nexec "$zig" c++ "\$@"\n] );
+                chmod 0755, $sh;
+                $env_ov{CXX} = $sh;
+            }
+        }
+        return %env_ov ? $self->_with_driver_opts( env => \%env_ov ) : $self;
     }
 
     method cmake_install ( $configs = [], %opts ) {
@@ -315,6 +372,7 @@ class Xeno::Build::Context {
         }
         return true if $self->is_cross && !$opts->{allow_cross};
         #
+        require Xeno::Capabilities;
         my $caps    = Xeno::Capabilities->new( host_abi => $host_abi, env => $env );
         my $has_cmp = $is_cxx ? $caps->has_cxx_compiler : $caps->has_c_compiler;
         if ( !$has_cmp ) {

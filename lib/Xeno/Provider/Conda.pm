@@ -78,9 +78,9 @@ class Xeno::Provider::Conda v0.0.1 : isa(Xeno::Provider) {
             }
         }
         return undef unless @compat;
-        my ($best)   = sort { Xeno::Version::compare( $b, $a ) } @compat;
-        my $best_rec = $rec_by_ver{$best} // {};
-        my $abi      = $opts{abi}         // Xeno::ABI->host_abi;
+        my $best     = $self->select_best_version( $spec, keys %versions ) // return undef;
+        my $best_rec = $rec_by_ver{$best}                                  // {};
+        my $abi      = $self->normalize_abi( $opts{abi} );
         return Xeno::Receipt->new(
             name        => $spec->name,
             version     => $best,
@@ -97,7 +97,7 @@ class Xeno::Provider::Conda v0.0.1 : isa(Xeno::Provider) {
     method install ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
         my $bin  = $self->conda_bin // die "Provider 'conda' is not available\n";
-        my $abi  = $opts{abi}       // Xeno::ABI->host_abi;
+        my $abi  = $self->normalize_abi( $opts{abi} );
         my $info = $self->info( $spec, %opts, abi => $abi );
         my $ver  = defined($info) ? $info->version : $spec->version_string;
         return $self->install_staged(

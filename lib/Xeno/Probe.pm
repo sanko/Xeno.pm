@@ -262,20 +262,35 @@ class Xeno::Probe v0.0.1 {
         $raw =~ s/\\\r?\n//g;
         my $sysroot = $opts{sysroot} // $target_abi->sysroot;
         my %vars    = ( pcfiledir => dirname($pc_path) );
-        my %fields;
+        my %raw_fields;
+        for my $line ( split /\r?\n/, $raw ) {
+            $line =~ s/\A\s+//;
+            next if $line eq '' || $line =~ /\A#/;
+            if ( $line =~ /\A([A-Za-z0-9_]+)\s*=\s*(.*)\z/ ) {
+                $vars{$1} = trim($2);
+            }
+            elsif ( $line =~ /\A([A-Za-z0-9_.]+)\s*:\s*(.*)\z/ ) {
+                $raw_fields{ lc($1) } = trim($2);
+            }
+        }
         my $expand;
         $expand = sub ( $val, $seen = {} ) {
             return '' unless defined $val;
-            return $val =~ s/\$\{([A-Za-z0-9_]+)\}/
-                my $k = $1;
-                if ( !$seen->{$k} && exists $vars{$k} ) {
-                    local $seen->{$k} = 1;
-                    $expand->( $vars{$k}, $seen );
-                } else {
-                    '';
-                }
-            /ger;
+            return $val =~ s/(\$\$|\$\{([A-Za-z0-9_]+)\})/
+                 my ( $tok, $k ) = ( $1, $2 );
+                 if ( $tok eq '$$' ) {
+                     '$';
+                 }
+                 elsif ( !$seen->{$k} && exists $vars{$k} ) {
+                     local $seen->{$k} = 1;
+                     $expand->( $vars{$k}, $seen );
+                 }
+                 else {
+                     '';
+                 }
+             /ger;
         };
+        my %fields = map { $_ => $expand->( $raw_fields{$_} ) } keys %raw_fields;
         for my $line ( split /\r?\n/, $raw ) {
             $line                        =~ s/\A\s+//;
             next if $line eq '' || $line =~ /\A#/;
@@ -360,10 +375,8 @@ class Xeno::Probe v0.0.1 {
             return \@reqs;
         };
         my @requires = $parse_reqs->( $fields{requires} )->@*;
-        if ( $opts{static} && defined $fields{'requires.private'} ) {
-            push @requires, $parse_reqs->( $fields{'requires.private'} )->@*;
-        }
-        my $prefix = defined $vars{prefix} ? apply_sysroot( $vars{prefix}, $sysroot ) : undef;
+        push @requires, $parse_reqs->( $fields{'requires.private'} )->@* if $opts{static} && defined $fields{'requires.private'};
+        my $prefix = defined $vars{prefix} ? apply_sysroot( $expand->( $vars{prefix} ), $sysroot ) : undef;
         my $url    = $fields{url};
         my $desc   = $fields{description};
         return {
@@ -475,6 +488,9 @@ class Xeno::Probe v0.0.1 {
                     $prefix_dir = dirname($cand_dir);
                     $prefix_dir = dirname($prefix_dir) if basename($prefix_dir) =~ /\A(?:cmake|lib|lib64|share)\z/i;
                     $prefix_dir = dirname($prefix_dir) if basename($prefix_dir) =~ /\A(?:cmake|lib|lib64|share)\z/i;
+                    if ( basename( dirname($prefix_dir) ) =~ /\Alib(?:64)?\z/i && basename($prefix_dir) =~ /\A[A-Za-z0-9_]+-[A-Za-z0-9_-]+\z/ ) {
+                        $prefix_dir = dirname( dirname($prefix_dir) );
+                    }
                     last;
                 }
             }
@@ -509,7 +525,7 @@ class Xeno::Probe v0.0.1 {
             ( $opts{use_cmake_cli} // true )  &&
             !$opts{has_version} ) {
             if ( my $cmake = Xeno::Util::find_in_env_path( 'cmake', \%ENV, $host_abi ) ) {
-                my $cid  = $target_abi->is_apple ? 'Clang' : 'GNU';
+                my $cid  = $target_abi->is_apple ? 'Clang' : ( $target_abi->is_windows && !$target_abi->is_mingw ) ? 'MSVC' : 'GNU';
                 my $lang = $opts{language} // 'CXX';
                 my ( $cout, $crc )
                     = Xeno::Util::capture_cmd( $cmake, '--find-package', "-DNAME=$name", "-DCOMPILER_ID=$cid", "-DLANGUAGE=$lang", '-DMODE=COMPILE' );
@@ -634,14 +650,18 @@ class Xeno::Probe v0.0.1 {
             }
             elsif ( !$target_abi->is_cross($host_abi) ) {
                 my $out = '';
+                open my $old_in,  '<&', \*STDIN;
                 open my $old_err, '>&', \*STDERR;
+                open STDIN,       '<',  File::Spec->devnull;
                 open STDERR,      '>&', \*STDOUT;
                 if ( open my $fh, '-|', $exe, '--version' ) {
                     local $/;
                     $out = <$fh> // '';
                     close $fh;
                 }
+                open STDIN,  '<&', $old_in  if $old_in;
                 open STDERR, '>&', $old_err if $old_err;
+                close $old_in  if $old_in;
                 close $old_err if $old_err;
                 if ( $out =~ /(\d+(?:\.\d+)+(?:-[A-Za-z0-9._-]+)?)/ ) {
                     $ver = $1;

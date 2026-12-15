@@ -58,8 +58,8 @@ class Xeno::Provider::Npm v0.0.1 : isa(Xeno::Provider) {
             push @compat, $v if $ok;
         }
         return undef unless @compat;
-        my ($best) = sort { Xeno::Version::compare( $b, $a ) } @compat;
-        my $abi = $opts{abi} // Xeno::ABI->host_abi;
+        my $best = $self->select_best_version( $spec, @vers ) // return undef;
+        my $abi  = $self->normalize_abi( $opts{abi} );
         return Xeno::Receipt->new(
             name        => $pkg,
             version     => $best,
@@ -76,8 +76,8 @@ class Xeno::Provider::Npm v0.0.1 : isa(Xeno::Provider) {
 
     method install ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
-        my $bin  = $self->node_pm_bin                       // die "Provider 'npm'/'bun' requires 'npm' or 'bun' on PATH\n";
-        my $abi  = $opts{abi}                               // Xeno::ABI->host_abi;
+        my $bin  = $self->node_pm_bin // die "Provider 'npm'/'bun' requires 'npm' or 'bun' on PATH\n";
+        my $abi  = $self->normalize_abi( $opts{abi} );
         my $info = $self->info( $spec, %opts, abi => $abi ) // die "npm package '" . $spec->to_string . "' not found\n";
         my $ver  = $info->version;
         return $self->install_staged(

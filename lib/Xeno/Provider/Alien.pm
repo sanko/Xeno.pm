@@ -279,9 +279,16 @@ class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
             }
         }
         return undef unless @vers;
-        my ($best) = sort { Xeno::Version::compare( $b, $a ) } @vers;
+        my %src_by_ver;
+        for my $entry (@hits) {
+            my $s = $entry->{_source} // {};
+            my $v = $s->{version}     // next;
+            $v = $v->[0] if ref($v) eq 'ARRAY';
+            $src_by_ver{"$v"} //= $s;
+        }
+        my $best = $self->select_best_version( $spec, keys %src_by_ver ) // return undef;
         ( my $actual_mod = $actual_dist ) =~ s/-/::/g;
-        my $top_src = $best_src{$best} // {};
+        my $top_src = $src_by_ver{$best} // {};
         my $lic     = ref( $top_src->{license} ) eq 'ARRAY' ? $top_src->{license}[0] : $top_src->{license};
         my $hp      = $top_src->{resources}{homepage} // "https://metacpan.org/dist/$actual_dist";
         return {
@@ -296,6 +303,77 @@ class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
         };
     }
 
+    method _probe_staged_subprocess ( $mod, $p5lib, $spec, %opts ) {
+        my $p5arch = File::Spec->catdir( $p5lib, $Config{archname} );
+        my $static = $opts{static} ? 1 : 0;
+        my $code   = q{
+               use JSON::PP ();
+               my ($mod, $static) = @ARGV;
+               eval "require $mod; 1" or die $@;
+               my $inv = $mod;
+               my $ver = eval { $inv->version };
+               if ( !defined $ver && $mod->can('new') ) {
+                   $inv = eval { $mod->new } // $mod;
+                   $ver = eval { $inv->version };
+               }
+               my $cf = ( $static && $inv->can('cflags_static') ) ? eval { $inv->cflags_static } : eval { $inv->cflags };
+               my $lf = ( $static && $inv->can('libs_static') )   ? eval { $inv->libs_static }   : eval { $inv->libs };
+               print JSON::PP::encode_json({
+                   version      => defined($ver) ? "$ver" : undef,
+                   install_type => ( $inv->can('install_type') ? $inv->install_type : 'system' ),
+                   dist_dir     => ( $inv->can('dist_dir')     ? eval { $inv->dist_dir } : undef ),
+                   cflags       => $cf // '',
+                   libs         => $lf // '',
+                   dynamic_libs => [ $inv->can('dynamic_libs') ? eval { $inv->dynamic_libs } : () ],
+                   bin_dir      => [ $inv->can('bin_dir')      ? eval { $inv->bin_dir }      : () ],
+               });
+           };
+        my ( $out, $rc ) = Xeno::Util::capture_cmd( $^X, '-I' . $p5lib, '-I' . $p5arch, '-e', $code, $mod, $static );
+        return undef unless $rc == 0 && $out =~ /\A\s*\{/;
+        my $d   = eval { Xeno::Util::decode_json( $out, utf8 => true ) } // return undef;
+        my $ver = defined( $d->{version} ) && $d->{version} =~ /\S/ ? trim("$d->{version}") : undef;
+
+        if ( $spec->has_version ) {
+            return undef unless defined $ver;
+            my $norm = $self->normalize_version($ver) // $ver;
+            return undef unless eval { $spec->matches_version($norm) };
+        }
+        my ( @inc, @def, @cflags );
+        for my $tok ( split_flags( $d->{cflags} // '' ) ) {
+            if    ( $tok =~ /\A-I(.+)\z/ ) { push @inc,    File::Spec->canonpath($1) }
+            elsif ( $tok =~ /\A-D(.+)\z/ ) { push @def,    $1 }
+            else                           { push @cflags, $tok }
+        }
+        my ( @ldirs, @libs, @ldflags );
+        for my $tok ( split_flags( $d->{libs} // '' ) ) {
+            if    ( $tok =~ /\A-L(.+)\z/ ) { push @ldirs,   File::Spec->canonpath($1) }
+            elsif ( $tok =~ /\A-l(.+)\z/ ) { push @libs,    $1 }
+            else                           { push @ldflags, $tok }
+        }
+        my @shared = grep { defined && $_ ne '' } ( $d->{dynamic_libs} // [] )->@*;
+        my @bins   = grep { defined && $_ ne '' } ( $d->{bin_dir}      // [] )->@*;
+        my $kind   = ( @libs || @shared || @inc ) ? ( ( @libs || @shared ) ? 'library' : 'header_only' ) : 'binary';
+        my $abi    = $self->normalize_abi( $opts{abi} );
+        my $itype  = $d->{install_type} // 'system';
+        return Xeno::Receipt->new(
+            name         => $spec->name,
+            version      => $ver,
+            kind         => $kind,
+            source       => ( $itype eq 'share' ? 'sandbox' : 'system' ),
+            provider     => $self->id,
+            abi_key      => $abi->abi_key($kind),
+            prefix       => ( $itype eq 'share' ? $d->{dist_dir} : undef ),
+            bin_dirs     => \@bins,
+            include_dirs => \@inc,
+            defines      => \@def,
+            cflags       => \@cflags,
+            lib_dirs     => \@ldirs,
+            libs         => \@libs,
+            ldflags      => \@ldflags,
+            shared_libs  => \@shared
+        );
+    }
+
     method info ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
         if ( my $mod = resolve_alien_module( $spec->name ) ) {
@@ -303,7 +381,7 @@ class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
             return $r if defined $r;
         }
         if ( !$opts{local_only} && ( my $mc = $self->_query_metacpan_dist($spec) ) ) {
-            my $abi = $opts{abi} // Xeno::ABI->host_abi;
+            my $abi = $self->normalize_abi( $opts{abi} );
             return Xeno::Receipt->new(
                 name        => $spec->name,
                 version     => $mc->{version},
@@ -323,7 +401,7 @@ class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
 
     method install ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
-        my $abi = $opts{abi} // Xeno::ABI->host_abi;
+        my $abi = $self->normalize_abi( $opts{abi} );
         if ( my $mod = resolve_alien_module( $spec->name ) ) {
             my $r = $self->_receipt_from_module( $mod, $spec, %opts, abi => $abi );
             return $r if defined $r;
@@ -349,10 +427,18 @@ class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
                 my $stage = $work->{stage};
                 my $p5lib = File::Spec->catdir( $stage, 'lib', 'perl5' );
                 $self->run_cmd( $cpanm, '--notest', '-L', $stage, $pkg_arg ) or die "cpanm failed to install '$pkg_arg'\n";
-                local @INC = ( $p5lib, File::Spec->catdir( $p5lib, $Config{archname} ), @INC );
-                my $loaded = resolve_alien_module($mod) // die "Installed '$mod' into '$stage' but could not load it from '$p5lib'\n";
-                my $r      = $self->_receipt_from_module( $loaded, $spec, %opts, abi => $abi )
-                    // die "Installed '$mod' failed version constraint '" . ( $spec->version_string // '*' ) . "'\n";
+                ( my $mod_rel = $mod ) =~ s{::}{/}g;
+                $mod_rel .= '.pm';
+                my $r;
+                if ( exists $INC{$mod_rel} ) {
+                    $r = $self->_probe_staged_subprocess( $mod, $p5lib, $spec, %opts, abi => $abi );
+                }
+                if ( !defined $r ) {
+                    local @INC = ( $p5lib, File::Spec->catdir( $p5lib, $Config{archname} ), @INC );
+                    my $loaded = resolve_alien_module($mod) // die "Installed '$mod' into '$stage' but could not load it from '$p5lib'\n";
+                    $r = $self->_receipt_from_module( $loaded, $spec, %opts, abi => $abi );
+                }
+                die "Installed '$mod' failed version constraint '" . ( $spec->version_string // '*' ) . "'\n" unless defined $r;
                 my $h = $r->to_hash;
                 $h->{env}{PERL5LIB} = [$p5lib];
                 return {

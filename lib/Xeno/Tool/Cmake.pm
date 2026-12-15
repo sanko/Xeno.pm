@@ -25,45 +25,11 @@ class Xeno::Tool::Cmake v0.0.1 {
 
     method _maybe_setup_zig_cc ( $ctx, $caps, $extra_args ) {
         return $ctx unless defined $caps;
-        my $cc_info     = $caps->c_compiler;
-        my $cxx_info    = $caps->cxx_compiler;
-        my $use_zig_c   = ( ( $cc_info->{via}  // '' ) eq 'zig-cc' )  && !grep {/\A-DCMAKE_C_COMPILER=/} @$extra_args;
-        my $use_zig_cxx = ( ( $cxx_info->{via} // '' ) eq 'zig-c++' ) && !grep {/\A-DCMAKE_CXX_COMPILER=/} @$extra_args;
-        return $ctx unless $use_zig_c || $use_zig_cxx;
-        my $shimdir = File::Spec->catdir( $ctx->build_dir, '.xeno-zig-cc' );
-        my %env_ov;
-
-        if ( $ctx->host_abi->is_windows ) {
-            if ($use_zig_c) {
-                my $zig = $cc_info->{tool};
-                my $bat = File::Spec->catfile( $shimdir, 'zig-cc.bat' );
-                Xeno::Util::write_bytes( $bat, "\@echo off\r\n\"$zig\" cc %*\r\n" );
-                $env_ov{CC} = $bat;
-            }
-            if ($use_zig_cxx) {
-                my $zig = $cxx_info->{tool};
-                my $bat = File::Spec->catfile( $shimdir, 'zig-cxx.bat' );
-                Xeno::Util::write_bytes( $bat, "\@echo off\r\n\"$zig\" c++ %*\r\n" );
-                $env_ov{CXX} = $bat;
-            }
-        }
-        else {
-            if ($use_zig_c) {
-                my $zig = $cc_info->{tool};
-                my $sh  = File::Spec->catfile( $shimdir, 'zig-cc' );
-                Xeno::Util::write_bytes( $sh, "#!/bin/sh\nexec \"$zig\" cc \"\$@\"\n" );
-                chmod 0755, $sh;
-                $env_ov{CC} = $sh;
-            }
-            if ($use_zig_cxx) {
-                my $zig = $cxx_info->{tool};
-                my $sh  = File::Spec->catfile( $shimdir, 'zig-cxx' );
-                Xeno::Util::write_bytes( $sh, "#!/bin/sh\nexec \"$zig\" c++ \"\$@\"\n" );
-                chmod 0755, $sh;
-                $env_ov{CXX} = $sh;
-            }
-        }
-        return %env_ov ? $ctx->_with_driver_opts( env => \%env_ov ) : $ctx;
+        return $ctx->_with_zig_cc(
+            $caps,
+            skip_c   => ( grep {/\A-DCMAKE_C_COMPILER=/} @$extra_args )   ? true : false,
+            skip_cxx => ( grep {/\A-DCMAKE_CXX_COMPILER=/} @$extra_args ) ? true : false
+        );
     }
 
     method configure ( $ctx, $driver_args = undef, %opts ) {

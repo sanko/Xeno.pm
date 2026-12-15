@@ -62,6 +62,7 @@ class Xeno::Version v0.0.1 {
         $clean =~ s/\A\d+://;                                                          # epoch (e.g. 1:)
         $clean =~ s/[+~](?:dfsg|ds|repack|git|svn|hg)[^-]*//i;
         $clean =~ s/-(?!(?:alpha|beta|rc|pre|dev)\b)(?:r?\d+[A-Za-z0-9.+_~]*)\z//i;    # distro/RPM/apk rev
+        $clean =~ s/~(?=(?:alpha|beta|rc|pre|dev)\b)/-/ig;
         return $clean;
     }
 

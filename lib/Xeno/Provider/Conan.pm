@@ -58,15 +58,8 @@ class Xeno::Provider::Conan v0.0.1 : isa(Xeno::Provider) {
         }
         return undef unless @found_vers;
         my %uniq = map { $_ => true } @found_vers;
-        my @compat;
-        for my $v ( keys %uniq ) {
-            if ( !$spec->has_version || $spec->matches_version($v) ) {
-                push @compat, $v;
-            }
-        }
-        return undef unless @compat;
-        my ($best) = sort { Xeno::Version::compare( $b, $a ) } @compat;
-        my $abi = $opts{abi} // Xeno::ABI->host_abi;
+        my $best = $self->select_best_version( $spec, keys %uniq ) // return undef;
+        my $abi  = $self->normalize_abi( $opts{abi} );
         return Xeno::Receipt->new(
             name     => $pkg,
             version  => $best,
@@ -80,7 +73,7 @@ class Xeno::Provider::Conan v0.0.1 : isa(Xeno::Provider) {
     method install ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
         my $bin  = $self->find_bin('conan') // die "Provider 'conan' is not available\n";
-        my $abi  = $opts{abi}               // Xeno::ABI->host_abi;
+        my $abi  = $self->normalize_abi( $opts{abi} );
         my $info = $self->info( $spec, %opts, abi => $abi );
         my $ver  = defined($info) ? $info->version : $spec->version_string;
         die "Cannot resolve version for conan package '" . $spec->to_string . "'\n" unless defined $ver;

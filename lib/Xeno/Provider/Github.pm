@@ -30,11 +30,11 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
         my $arch = $abi->arch // 'x86_64';
         my $crt  = $abi->libc // '';
         return -1 if $name =~ /\.(?:sha\d*|md5|asc|sig|pem|txt|sbom|json)\z/i;
-        return -1 if $name =~ /\b(?:source|src)\b/i && $name !~ /\b(?:bin|binary)\b/i;
+        return -1 if $name =~ /(?<![A-Za-z0-9])(?:source|src)(?![A-Za-z0-9])/i && $name !~ /(?<![A-Za-z0-9])(?:bin|binary)(?![A-Za-z0-9])/i;
         my $score = 0;
         if ( $os eq 'windows' ) {
-            return -1 if $name =~ /\b(?:linux|darwin|macos|osx|freebsd|android|ios)\b/i;
-            if ( $name =~ /\b(?:win|windows|win64|win32|pc-windows)\b/i || $name =~ /\.exe\z/i ) {
+            return -1 if $name =~ /(?<![A-Za-z0-9])(?:linux|darwin|macos|osx|freebsd|android|ios)(?![A-Za-z0-9])/i;
+            if ( $name =~ /(?<![A-Za-z0-9])(?:win|windows|win64|win32|pc-windows)(?![A-Za-z0-9])/i || $name =~ /\.exe\z/i ) {
                 $score += 40;
             }
             else {
@@ -42,8 +42,8 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
             }
         }
         elsif ( $os eq 'linux' ) {
-            return -1 if $name =~ /\b(?:win|windows|darwin|macos|osx|freebsd|android|ios)\b/i;
-            if ( $name =~ /\b(?:linux|unknown-linux)\b/i ) {
+            return -1 if $name =~ /(?<![A-Za-z0-9])(?:win|windows|darwin|macos|osx|freebsd|android|ios)(?![A-Za-z0-9])/i;
+            if ( $name =~ /(?<![A-Za-z0-9])(?:linux|unknown-linux)(?![A-Za-z0-9])/i ) {
                 $score += 40;
             }
             else {
@@ -51,8 +51,8 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
             }
         }
         elsif ( $os =~ /\A(?:macosx|darwin)\z/ ) {
-            return -1 if $name =~ /\b(?:win|windows|linux|freebsd|android)\b/i;
-            if ( $name =~ /\b(?:darwin|macos|osx|apple-darwin)\b/i ) {
+            return -1 if $name =~ /(?<![A-Za-z0-9])(?:win|windows|linux|freebsd|android)(?![A-Za-z0-9])/i;
+            if ( $name =~ /(?<![A-Za-z0-9])(?:darwin|macos|osx|apple-darwin)(?![A-Za-z0-9])/i ) {
                 $score += 40;
             }
             else {
@@ -60,19 +60,19 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
             }
         }
         else {
-            return -1 if $name =~ /\b(?:win|windows|darwin|macos|osx|linux)\b/i;
+            return -1 if $name =~ /(?<![A-Za-z0-9])(?:win|windows|darwin|macos|osx|linux)(?![A-Za-z0-9])/i;
         }
         if ( $arch eq 'x64' || $arch eq 'x86_64' ) {
-            return -1 if $name =~ /\b(?:aarch64|arm64|armv\d|i[3-6]86|x86_32)\b/i;
-            $score += 40 if $name =~ /\b(?:x86_64|amd64|x64|64[-_]?bit)\b/i;
+            return -1 if $name =~ /(?<![A-Za-z0-9])(?:aarch64|arm64|armv\d[a-z]*|i[3-6]86|x86_32)(?![A-Za-z0-9])/i;
+            $score += 40 if $name =~ /(?<![A-Za-z0-9])(?:x86_64|amd64|x64|64[-_]?bit)(?![A-Za-z0-9])/i;
         }
         elsif ( $arch eq 'a64' || $arch eq 'arm64' ) {
-            return -1 if $name =~ /\b(?:x86_64|amd64|x64|i[3-6]86)\b/i;
-            $score += 40 if $name =~ /\b(?:arm64|aarch64)\b/i;
+            return -1 if $name =~ /(?<![A-Za-z0-9])(?:x86_64|amd64|x64|i[3-6]86|x86_32|x86|win32)(?![A-Za-z0-9])/i;
+            $score += 40 if $name =~ /(?<![A-Za-z0-9])(?:arm64|aarch64)(?![A-Za-z0-9])/i;
         }
         elsif ( $arch eq 'x86' ) {
-            return -1 if $name =~ /\b(?:x86_64|amd64|x64|arm64|aarch64)\b/i;
-            $score += 40 if $name =~ /\b(?:i[3-6]86|x86\b|32[-_]?bit|win32)\b/i;
+            return -1 if $name =~ /(?<![A-Za-z0-9])(?:x86_64|amd64|x64|arm64|aarch64)(?![A-Za-z0-9])/i;
+            $score += 40 if $name =~ /(?<![A-Za-z0-9])(?:i[3-6]86|x86|32[-_]?bit|win32)(?![A-Za-z0-9])/i;
         }
         if ( $name =~ /\.(?:tar\.gz|tgz|zip|tar\.xz|tar\.bz2|7z)\z/i ) {
             $score += 15;
@@ -118,8 +118,9 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
         my $repo = $spec->name;
         die "github:: provider expects 'owner/repo' (got '$repo')\n" unless $repo =~ m{\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z};
-        my ($owner)  = split m{/}, $repo, 2;
-        my $abi      = $opts{abi} // Xeno::ABI->host_abi;
+        my ($owner) = split m{/}, $repo, 2;
+        my $abi     = $opts{abi} // Xeno::ABI->host_abi;
+        $abi = Xeno::ABI->parse($abi) unless $abi isa Xeno::ABI;
         my $releases = $self->_fetch_releases($repo);
         return undef unless $releases->@*;
         my @matched;
@@ -130,11 +131,18 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
             my $ver = clean_tag_version($tag);
             next unless defined $ver;
             if ( !$spec->has_version || $spec->matches_version($ver) ) {
-                push @matched, { release => $rel, version => $ver };
+                my $is_pre = $rel->{prerelease} ? true : ( eval { Xeno::Version->parse($ver)->is_prerelease } // false );
+                push @matched, { release => $rel, version => $ver, is_pre => $is_pre };
             }
         }
         return undef unless @matched;
-        @matched = sort { Xeno::Version::compare( $b->{version}, $a->{version} ) } @matched;
+        if ( !$spec->has_version ) {
+            my @stable = grep { !$_->{is_pre} } @matched;
+            @matched = @stable if @stable;
+        }
+        @matched = sort {
+            ( eval { Xeno::Version::compare( $b->{version}, $a->{version} ) } // 0 )
+        } @matched;
         for my $m (@matched) {
             my $rel    = $m->{release};
             my $ver    = $m->{version};
@@ -191,7 +199,8 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
     method install ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
         my $repo = $spec->name;
-        my $abi  = $opts{abi}                  // Xeno::ABI->host_abi;
+        my $abi  = $opts{abi} // Xeno::ABI->host_abi;
+        $abi = Xeno::ABI->parse($abi) unless $abi isa Xeno::ABI;
         my $info = $self->info( $spec, %opts ) // die "No compatible GitHub release asset found for '$repo' on " . $abi->os . '-' . $abi->arch . "\n";
         my $url   = $info->metadata->{asset_url}  // $info->env->{XENO_ASSET_URL}  // die "Missing GitHub asset URL for '$repo'\n";
         my $fname = $info->metadata->{asset_name} // $info->env->{XENO_ASSET_NAME} // basename($url);

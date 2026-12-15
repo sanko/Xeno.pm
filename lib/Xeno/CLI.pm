@@ -20,7 +20,7 @@ class Xeno::CLI v0.0.1 {
     field $stdout : param : reader = \*STDOUT;
     field $stderr : param : reader = \*STDERR;
     field $xeno   : param : reader //= Xeno->default;
-    field $ux     : param : reader //= Xeno::UX->new( out => $stdout );
+    field $ux     : param : reader //= Xeno::UX->new( out => $stdout, err => $stderr );
     #
     method _out (@msg) { print {$stdout} @msg, "\n"; }
     method _err (@msg) { print {$stderr} @msg, "\n"; }
@@ -844,7 +844,11 @@ class Xeno::CLI v0.0.1 {
         }
         local %ENV = $merged->%*;
         my $rc = system(@cmd);
-        return $rc == -1 ? 1 : ( $rc >> 8 );
+        if ( $rc == -1 ) {
+            $self->_err("Failed to execute '$cmd[0]': $!");
+            return 1;
+        }
+        return $rc >> 8;
     }
 
     method cmd_search ( $session, @args ) {

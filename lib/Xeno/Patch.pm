@@ -1,29 +1,24 @@
 use v5.40;
 use experimental qw[class builtin];
+#
 class Xeno::Patch v0.0.1 {
     use File::Basename qw[dirname];
-    use File::Find ();
     use File::Path qw[make_path];
-    use File::Spec ();
-    use Xeno::Util ();
+    use File::Spec;
+    use Xeno::Util;
+    #
     my sub sanitize_rel_path ( $raw, $strip = 1 ) {
         return undef unless defined $raw && $raw ne '' && $raw ne '/dev/null';
-        my $p = $raw;
-        $p =~ s{\A[ab]/}{} if $strip == 1 && $raw =~ m{\A[ab]/};
-        if ( $strip > 0 && $p eq $raw ) {
-            my @segs = grep { $_ ne '' && $_ ne '.' } split m{[\\/]+}, $raw;
-            return undef if @segs <= $strip;
-            splice @segs, 0, $strip;
-            $p = join( '/', @segs );
-        }
-        elsif ( $strip == 0 ) {
-            $p = $raw;
-        }
-        $p =~ s{\\}{/}g;
-        die "Unsafe absolute path in patch: '$raw'\n" if $p =~ m{\A/} || $p =~ m{\A[A-Za-z]:};
-        my @parts = grep { $_ ne '' && $_ ne '.' } split m{/}, $p;
-        for my $seg (@parts) {
+        ( my $norm = $raw ) =~ s{\\}{/}g;
+        die "Unsafe absolute path in patch: '$raw'\n" if $norm =~ m{\A/} || $norm =~ m{\A[A-Za-z]:};
+        my @raw_parts = grep { $_ ne '' && $_ ne '.' } split m{/}, $norm;
+        for my $seg (@raw_parts) {
             die "Unsafe traversal '..' in patch path: '$raw'\n" if $seg eq '..';
+        }
+        my @parts = @raw_parts;
+        if ( $strip > 0 ) {
+            return undef if @parts <= $strip;
+            splice @parts, 0, $strip;
         }
         return undef unless @parts;
         return File::Spec->catfile(@parts);
@@ -108,6 +103,12 @@ class Xeno::Patch v0.0.1 {
         my $n = scalar( $raw_lines->@* );
         while ( $i < $n ) {
             my $line = $raw_lines->[$i];
+            if ( $line =~ /\Adiff --git\s/ ) {
+                push @file_patches, $cur if defined $cur;
+                $cur = undef;
+                $i++;
+                next;
+            }
             if ( $line =~ /\A---\s+(.+)\z/ ) {
                 my $old_raw = parse_diff_path($1);
                 if ( $i + 1 < $n && $raw_lines->[ $i + 1 ] =~ /\A\+\+\+\s+(.+)\z/ ) {
@@ -171,21 +172,22 @@ class Xeno::Patch v0.0.1 {
     }
 
     sub apply_text ( $class, $diff_text, $target_dir, %opts ) {
-        die "Target directory '$target_dir' does not exist\n" unless defined $target_dir && -d $target_dir;
+        die qq[Target directory '$target_dir' does not exist\n] unless defined $target_dir && -d $target_dir;
         my $strip        = $opts{strip} // 1;
         my $file_patches = $class->parse($diff_text);
         $file_patches = [ map { reverse_file_patch($_) } @$file_patches ] if $opts{reverse};
-        die "No valid unified diff hunks found in patch\n" unless @$file_patches;
+        die qq[No valid unified diff hunks found in patch\n] unless @$file_patches;
         my @modified;
         for my $fp (@$file_patches) {
             my $is_create = ( $fp->{old_path} eq '/dev/null' );
             my $is_delete = ( $fp->{new_path} eq '/dev/null' );
             my $rel       = $is_create ? sanitize_rel_path( $fp->{new_path}, $strip ) : sanitize_rel_path( $fp->{old_path}, $strip );
-            die "Could not resolve target path in patch\n" unless defined $rel;
+            die qq[Could not resolve target path in patch\n] unless defined $rel;
             my $abs_path = File::Spec->catfile( $target_dir, $rel );
+            die qq[Refusing to patch symlink '$abs_path'\n] if -l $abs_path;
             my ( $lines, $has_nl ) = ( [], false );
             if ( !$is_create ) {
-                die "Patch target file '$abs_path' does not exist\n" unless -f $abs_path;
+                die qq[Patch target file '$abs_path' does not exist\n] unless -f $abs_path;
                 my $raw = Xeno::Util::read_bytes($abs_path);
                 ( $lines, $has_nl ) = split_lines($raw);
             }
@@ -213,8 +215,7 @@ class Xeno::Patch v0.0.1 {
             else {
                 my $pdir = dirname($abs_path);
                 make_path($pdir) unless -d $pdir;
-                my $out = join( "\n", @$lines ) . ( $has_nl && @$lines ? "\n" : '' );
-                Xeno::Util::write_bytes( $abs_path, $out );
+                Xeno::Util::write_bytes( $abs_path, join( "\n", @$lines ) . ( $has_nl && @$lines ? "\n" : '' ) );
             }
             push @modified, $rel;
         }

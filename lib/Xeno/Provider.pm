@@ -341,6 +341,38 @@ class Xeno::Provider v0.0.1 {
         return Xeno::Version->normalize_distro($raw) // $raw;
     }
 
+    method normalize_abi ( $abi = undef ) {
+        require Xeno::ABI;
+        return Xeno::ABI->host_abi unless defined $abi;
+        return $abi if $abi isa Xeno::ABI;
+        return Xeno::ABI->parse($abi);
+    }
+
+    method select_best_version ( $spec, @candidates ) {
+        require Xeno::Version;
+        my @compat;
+        for my $v (@candidates) {
+            next unless defined $v && $v =~ /\S/;
+            my $ok = false;
+            try { $ok = !$spec->has_version || $spec->matches_version("$v") } catch ($e) {
+                $ok = false;
+            };
+            push @compat, "$v" if $ok;
+        }
+        return undef unless @compat;
+        if ( !$spec->has_version ) {
+            my @stable = grep {
+                my $p = eval { Xeno::Version->parse($_) };
+                defined($p) && !$p->is_prerelease;
+            } @compat;
+            @compat = @stable if @stable;
+        }
+        my ($best) = sort {
+            ( eval { Xeno::Version::compare( $b, $a ) } // 0 )
+        } @compat;
+        return $best;
+    }
+
     method system_receipt ( $name, $version, %fields ) {
         require Xeno::ABI;
         require Xeno::Receipt;

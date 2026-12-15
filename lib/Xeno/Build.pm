@@ -293,6 +293,7 @@ BAT
         }
         if ( $d eq 'make' ) {
             $ctx = ctx_with_env_flags( $ctx, %opts );
+            $ctx = $ctx->_with_zig_cc() unless $ctx->cmd_runner;
             my @extra = ( $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
             my $mk    = Xeno::Tool::Make->new;
             $mk->build( $ctx, \@extra, %opts );
@@ -301,10 +302,12 @@ BAT
         }
         if ( $d eq 'meson' ) {
             $ctx = ctx_with_env_flags( $ctx, %opts );
-            my $build_type = $opts{build_type} // ( $ctx->is_debug ? 'debug' : 'release' );
+            $ctx = $ctx->_with_zig_cc() unless $ctx->cmd_runner;
+            my $meson      = $ctx->tool_bin('meson') // 'meson';
+            my $build_type = $opts{build_type}       // ( $ctx->is_debug ? 'debug' : 'release' );
             my $def_lib    = $ctx->is_shared ? 'shared' : 'static';
             my @cfg        = (
-                'meson',        'setup', $ctx->build_dir, $src_root, '--prefix=' . $ctx->stage_dir,
+                $meson, 'setup', $ctx->build_dir, $src_root, '--prefix=' . $ctx->stage_dir,
                 '--libdir=lib', "--buildtype=$build_type", "--default-library=$def_lib"
             );
             if ( $ctx->is_cross ) {
@@ -322,16 +325,20 @@ BAT
             }
             push @cfg, $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} );
             $ctx->run(@cfg);
-            $ctx->run( $ctx->tool_bin('meson') // 'meson', 'compile', '-C', $ctx->build_dir, '-j', $ctx->jobs );
-            $ctx->run( $ctx->tool_bin('meson') // 'meson', 'install', '-C', $ctx->build_dir );
+            $ctx->run( $meson, 'compile', '-C', $ctx->build_dir, '-j', $ctx->jobs );
+            $ctx->run( $meson, 'install', '-C', $ctx->build_dir );
             return true;
         }
         if ( $d eq 'autotools' ) {
             $ctx = ctx_with_env_flags( $ctx, %opts );
-            require Xeno::Capabilities;
-            my $caps      = Xeno::Capabilities->new( host_abi => $ctx->host_abi, env => $ctx->env );
+            my $caps;
+            if ( !$ctx->cmd_runner ) {
+                require Xeno::Capabilities;
+                $caps = Xeno::Capabilities->new( host_abi => $ctx->host_abi, env => $ctx->env );
+                $ctx  = $ctx->_with_zig_cc($caps);
+            }
             my $configure = File::Spec->catfile( $src_root, 'configure' );
-            my $sh        = $ctx->find_tool('sh') // $caps->sh_bin // ( $ctx->is_windows ? 'sh' : '/bin/sh' );
+            my $sh        = $ctx->find_tool('sh') // ( defined($caps) ? $caps->sh_bin : undef ) // ( $ctx->is_windows ? 'sh' : '/bin/sh' );
             my $make      = Xeno::Tool::Make->new->make_bin($ctx);
             my @cfg       = (
                 $sh,

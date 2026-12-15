@@ -93,11 +93,12 @@ class Xeno v0.0.1 {
         my $effective_repo_dir = exists $ov{repo_dir} ? $ov{repo_dir} : $repo_dir;
         my $repo_obj = exists $ov{repo} ? $ov{repo} : ( defined($effective_repo_dir) && $effective_repo_dir eq '' ? undef : $repo // $self->repo );
         return Xeno::Resolver->new(
-            store              => $store,
-            target_abi         => $abi,
-            host_abi           => $ov{host_abi}    // $host_abi,
-            no_system          => $ov{no_system}   // $no_system,
-            dist_dirs          => $ov{dist_dirs}   // $dist_dirs,
+            store      => $store,
+            target_abi => $abi,
+            host_abi   => $ov{host_abi}  // $host_abi,
+            no_system  => $ov{no_system} // $no_system,
+            dist_dirs  => $ov{dist_dirs} // $dist_dirs,
+            ( defined( $ov{dist_recipe_dirs} ) ? ( dist_recipe_dirs => $ov{dist_recipe_dirs} ) : () ),
             recipe_dirs        => $ov{recipe_dirs} // $recipe_dirs,
             repo_dir           => $effective_repo_dir,
             repo               => $repo_obj,
@@ -127,7 +128,7 @@ class Xeno v0.0.1 {
             if ( !ref($a) &&
                 defined($a) &&
                 $a
-                =~ /\A(?:abi|target_abi|host_abi|target|plat|arch|linkage|sysroot|no_system|dist_dirs|recipe_dirs|repo_dir|pin_roots|with|without|opts|version|provider|components|msvc|external|static|rpath|os|locked|strict|lockfile|force|skip_test|base_env)\z/
+                =~ /\A(?:abi|target_abi|host_abi|target|plat|arch|linkage|sysroot|no_system|dist_dirs|recipe_dirs|repo_dir|pin_roots|with|without|opts|version|provider|components|msvc|external|static|rpath|os|locked|strict|lockfile|force|skip_test|base_env|dist_recipe_dirs)\z/
                 && @args ) {
                 $opts{$a} = shift @args;
             }
@@ -347,16 +348,27 @@ class Xeno v0.0.1 {
         my $meta      = Xeno::Meta->from_file($meta_path) // die "No 'x_xeno' section found in '$meta_path'\n";
         my $xs_abi    = $opts{abi} // $opts{target_abi} // __PACKAGE__->perl_abi;
         my $specs     = $meta->resolve_specs( $xs_abi, host_abi => $self->host_abi );
-        my @dist_dirs = ( $meta->base_dir, ( $opts{dist_dirs} ? $opts{dist_dirs}->@* : () ) );
         my @all_specs = ( $specs->{requires}->@*, $specs->{requires_tool}->@* );
         return () unless @all_specs;
+        my @dist_dirs  = ( $meta->base_dir, ( $opts{dist_dirs} ? $opts{dist_dirs}->@* : () ) );
+        my @dist_rdirs = (
+            ( defined( $specs->{recipes_dir} ) && $specs->{recipes_dir} ne '' ? ( $specs->{recipes_dir} )   : () ),
+            ( $opts{dist_recipe_dirs}                                         ? $opts{dist_recipe_dirs}->@* : () )
+        );
+        my @rdirs = (
+            ( defined( $specs->{recipes_dir} ) && $specs->{recipes_dir} ne '' ? ( $specs->{recipes_dir} ) : () ),
+            ( $opts{recipe_dirs}                                              ? $opts{recipe_dirs}->@*    : () ),
+            ( defined( $self->recipe_dirs )                                   ? $self->recipe_dirs->@*    : () )
+        );
+        my %meta_ov
+            = ( dist_dirs => \@dist_dirs, ( @dist_rdirs ? ( dist_recipe_dirs => \@dist_rdirs ) : () ), ( @rdirs ? ( recipe_dirs => \@rdirs ) : () ) );
         my @lib_specs = $specs->{requires}->@*;
 
         if ( $specs->{requires_tool}->@* ) {
-            $self->resolve( $specs->{requires_tool}->@*, %opts, dist_dirs => \@dist_dirs );
+            $self->resolve( $specs->{requires_tool}->@*, %opts, \%meta_ov );
         }
         return () unless @lib_specs;
-        return $self->xs_args( @lib_specs, %opts, abi => $xs_abi, dist_dirs => \@dist_dirs );
+        return $self->xs_args( @lib_specs, %opts, abi => $xs_abi, \%meta_ov );
     }
 
     sub mb_args ( $first, @rest ) {
@@ -376,16 +388,27 @@ class Xeno v0.0.1 {
         my $meta      = Xeno::Meta->from_file($meta_path) // die "No 'x_xeno' section found in '$meta_path'\n";
         my $xs_abi    = $opts{abi} // $opts{target_abi} // __PACKAGE__->perl_abi;
         my $specs     = $meta->resolve_specs( $xs_abi, host_abi => $self->host_abi );
-        my @dist_dirs = ( $meta->base_dir, ( $opts{dist_dirs} ? $opts{dist_dirs}->@* : () ) );
         my @all_specs = ( $specs->{requires}->@*, $specs->{requires_tool}->@* );
         return () unless @all_specs;
+        my @dist_dirs  = ( $meta->base_dir, ( $opts{dist_dirs} ? $opts{dist_dirs}->@* : () ) );
+        my @dist_rdirs = (
+            ( defined( $specs->{recipes_dir} ) && $specs->{recipes_dir} ne '' ? ( $specs->{recipes_dir} )   : () ),
+            ( $opts{dist_recipe_dirs}                                         ? $opts{dist_recipe_dirs}->@* : () )
+        );
+        my @rdirs = (
+            ( defined( $specs->{recipes_dir} ) && $specs->{recipes_dir} ne '' ? ( $specs->{recipes_dir} ) : () ),
+            ( $opts{recipe_dirs}                                              ? $opts{recipe_dirs}->@*    : () ),
+            ( defined( $self->recipe_dirs )                                   ? $self->recipe_dirs->@*    : () )
+        );
+        my %meta_ov
+            = ( dist_dirs => \@dist_dirs, ( @dist_rdirs ? ( dist_recipe_dirs => \@dist_rdirs ) : () ), ( @rdirs ? ( recipe_dirs => \@rdirs ) : () ) );
         my @lib_specs = $specs->{requires}->@*;
 
         if ( $specs->{requires_tool}->@* ) {
-            $self->resolve( $specs->{requires_tool}->@*, %opts, dist_dirs => \@dist_dirs );
+            $self->resolve( $specs->{requires_tool}->@*, %opts, \%meta_ov );
         }
         return () unless @lib_specs;
-        return $self->mb_args( @lib_specs, %opts, abi => $xs_abi, dist_dirs => \@dist_dirs );
+        return $self->mb_args( @lib_specs, %opts, abi => $xs_abi, \%meta_ov );
     }
 
     sub env ( $first, @rest ) {

@@ -194,9 +194,10 @@ class Xeno::Fetch v0.0.1 {
             $url =~ m{\Agit\@github\.com:([^/]+)/([^/]+?)(?:\.git)?\z}i ) {
             my ( $owner, $repo ) = ( $1, $2 );
             my $target = ( defined($ref) && $ref ne '' ) ? $ref : 'HEAD';
-            return "https://github.com/$owner/$repo/archive/$target.tar.gz";
+            ( my $safe_ref = $target ) =~ s{[^A-Za-z0-9._-]+}{-}g;
+            return ( "https://github.com/$owner/$repo/archive/$target.tar.gz", "$owner-$repo-$safe_ref.tar.gz" );
         }
-        return undef;
+        return ();
     }
 
     method checkout_git ( $url, $dest_dir, %opts ) {
@@ -233,8 +234,8 @@ class Xeno::Fetch v0.0.1 {
         my $depth      = $opts{depth}      // 1;
         my $submodules = $opts{submodules} // true;
         if ( !defined $git_bin ) {
-            if ( !$is_local && ( my $gh_tar = github_archive_url( $clean_url, $ref ) ) ) {
-                $self->fetch_and_extract( $gh_tar, $dest_dir, strip_components => 1, format => 'tar.gz' );
+            if ( !$is_local && ( my ( $gh_tar, $gh_fname ) = github_archive_url( $clean_url, $ref ) ) ) {
+                $self->fetch_and_extract( $gh_tar, $dest_dir, filename => $gh_fname, strip_components => 1, format => 'tar.gz' );
                 return ( defined($ref) && $ref =~ /\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z/i ) ? $ref : undef;
             }
             die "git binary not found on PATH (cannot clone '$url')\n";
@@ -355,7 +356,12 @@ class Xeno::Fetch v0.0.1 {
             if ( my $tar = find_bin( 'tar', $os ) ) {
                 my @cmd = ( $tar, '-xf', $archive, '-C', $dest_dir );
                 push @cmd, "--strip-components=$strip" if $strip > 0;
-                return () if system(@cmd) == 0;
+                open my $old_err, '>&', \*STDERR;
+                open STDERR,      '>',  File::Spec->devnull;
+                my $rc = system(@cmd);
+                open STDERR, '>&', $old_err if $old_err;
+                close $old_err if $old_err;
+                return ()      if $rc == 0;
             }
             my $decomp = $format eq 'tar.xz' ? find_bin( 'xz', $os ) : $format eq 'tar.zst' ? find_bin( 'zstd', $os ) : find_bin( 'bzip2', $os );
             if ( defined $decomp ) {

@@ -219,6 +219,13 @@ class Xeno::Recipe v0.0.1 {
                     }
                 }
             }
+            if ( $opts{dist_recipe_dirs} ) {
+                for my $base ( $opts{dist_recipe_dirs}->@* ) {
+                    for my $ext (qw[pl pm]) {
+                        push @candidates, File::Spec->catfile( $base, $shard, "$pkg_name.$ext" ), File::Spec->catfile( $base, "$pkg_name.$ext" );
+                    }
+                }
+            }
         }
         else {
             my @local_dirs = $opts{recipe_dirs} ? $opts{recipe_dirs}->@* : ();

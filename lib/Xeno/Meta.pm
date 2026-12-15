@@ -1,17 +1,19 @@
 use v5.40;
 use experimental qw[class builtin];
-
+#
 class Xeno::Meta {
     use File::Basename qw[dirname];
-    use File::Spec     ();
-    use Xeno::ABI      ();
-    use Xeno::Spec     ();
-    use Xeno::Util     ();
+    use File::Spec;
+    use Xeno::ABI;
+    use Xeno::Spec;
+    use Xeno::Util;
+    #
     field $schema_version : param : reader = 1;
     field $recipes_dir    : param : reader = undef;
     field $base_dir       : param : reader = '.';
     field $requires       : param = [];
     field $requires_tool  : param = [];
+    #
     ADJUST {
         die "Unsupported x_xeno schema_version '$schema_version'\n"
             unless defined $schema_version && $schema_version =~ /\A\d+\z/ && $schema_version >= 1;
@@ -24,8 +26,8 @@ class Xeno::Meta {
     my sub eval_when ( $when, $target_abi, $host_abi ) {
         return true                              unless defined $when;
         die "x_xeno 'when' must be a HASH ref\n" unless ref($when) eq 'HASH';
-        if ( defined $when->{plat} ) {
-            my @plats = ref( $when->{plat} ) eq 'ARRAY' ? $when->{plat}->@* : ( $when->{plat} );
+        if ( defined( my $plat_spec = $when->{plat} // $when->{os} ) ) {
+            my @plats = ref($plat_spec) eq 'ARRAY' ? $plat_spec->@* : ($plat_spec);
             return false unless $target_abi->is_plat(@plats);
         }
         if ( defined $when->{arch} ) {
@@ -107,4 +109,6 @@ class Xeno::Meta {
         my $res = $self->resolve_specs( $target_abi, %opts );
         return ( $res->{requires}->@*, $res->{requires_tool}->@* );
     }
-}
+};
+#
+1;

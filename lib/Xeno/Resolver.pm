@@ -21,6 +21,7 @@ class Xeno::Resolver v0.0.1 {
     field $dist_dirs            : param = undef;
     field $recipe_dirs          : param = undef;
     field $repo_dir             : param = undef;
+    field $dist_recipe_dirs     : param = undef;
     field $repo                 : param = undef;
     field $probe_opts           : param = {};
     field $provider_resolver    : param = undef;
@@ -106,13 +107,12 @@ class Xeno::Resolver v0.0.1 {
 
     method _find_recipe ( $name, $provider ) {
         my %find_opts = (
-            ( defined $dist_dirs   ? ( dist_dirs   => $dist_dirs )   : () ),
-            ( defined $recipe_dirs ? ( recipe_dirs => $recipe_dirs ) : () ),
-            ( defined $repo_dir    ? ( repo_dir    => $repo_dir )    : () )
+            ( defined $dist_dirs        ? ( dist_dirs        => $dist_dirs )        : () ),
+            ( defined $dist_recipe_dirs ? ( dist_recipe_dirs => $dist_recipe_dirs ) : () ),
+            ( defined $recipe_dirs      ? ( recipe_dirs      => $recipe_dirs )      : () ),
+            ( defined $repo_dir         ? ( repo_dir         => $repo_dir )         : () )
         );
-        if ( defined $provider && $provider eq 'dist' ) {
-            return Xeno::Recipe->find_recipe( $name, %find_opts, dist => true );
-        }
+        return Xeno::Recipe->find_recipe( $name, %find_opts, dist => true ) if defined $provider && $provider eq 'dist';
         my $found = Xeno::Recipe->find_recipe( $name, %find_opts );
         return $found if defined $found;
         return undef  if defined $repo_dir && $repo_dir eq '';
@@ -261,15 +261,15 @@ class Xeno::Resolver v0.0.1 {
 
         # Explicit external sandbox providers or system package managers
         if ( defined $prov && ( $EXTERNAL_PROVS{$prov} || $SYSTEM_MUTATING_PROVS{$prov} ) ) {
-            my $p = $self->get_provider($prov);
-            die "Provider '$prov' is not available on this host\n" unless $p->available;
-            if ( $p->is_system_mutating && $abi->is_cross($host_abi) ) {
-                die "System provider '$prov' cannot target '$abi' from '$host_abi'\n";
-            }
+            my $injected = exists $providers_map->{$prov};
+            my $p        = $self->get_provider($prov);
+            die "Provider '$prov' is not available on this host\n" unless $injected || $p->available;
+            die "System provider '$prov' cannot target '$abi' from '$host_abi'\n" if $p->is_system_mutating && $abi->is_cross($host_abi);
             my $receipt = $p->info( $spec, abi => $abi, %opts );
             die "Package '" . $spec->to_string . "' not found via provider '$prov'\n" unless defined $receipt;
             my $is_installed = false;
             my $stored       = $self->_find_store_match( $name, $abi, $spec->version, $spec->options );
+
             if ( defined $stored && ( $stored->provider // '' ) eq $prov ) {
                 $is_installed = true;
                 $receipt      = $stored;
@@ -400,7 +400,9 @@ class Xeno::Resolver v0.0.1 {
         if ( !defined $prov && @$fallback_providers ) {
             for my $fp (@$fallback_providers) {
                 my $p = eval { $self->get_provider($fp) };
-                next unless defined $p && $p->available;
+                next unless defined $p && $p->supports_os( $abi->os ) && ( exists $providers_map->{$fp} || $p->available );
+                next if $p->is_system_mutating;
+                next if $abi->is_cross($host_abi) && !$p->supports_cross;
                 if ( my $r = eval { $p->info( $spec, abi => $abi, %opts ) } ) {
                     return {
                         name      => $r->name,

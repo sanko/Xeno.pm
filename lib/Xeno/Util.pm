@@ -137,14 +137,24 @@ package Xeno::Util v0.0.1 {
         for my $e (@entries) {
             my $sp = File::Spec->catfile( $src, $e );
             my $dp = File::Spec->catfile( $dst, $e );
-            if ( -d $sp && -d $dp ) {
+            if ( -d $sp && !-l $sp && -d $dp ) {
                 __SUB__->( $sp, $dp );
                 rmdir $sp;
             }
             else {
                 rename $sp, $dp or do {
-                    copy_tree( $sp, $dp ) if -d $sp;
-                    copy( $sp, $dp )      if -f $sp;
+                    if ( -l $sp && !is_windows_os($^O) ) {
+                        my $target = readlink($sp);
+                        unlink $dp if -l $dp || -e $dp;
+                        symlink $target, $dp and unlink $sp;
+                    }
+                    elsif ( -d $sp ) {
+                        copy_tree( $sp, $dp );
+                        remove_tree($sp);
+                    }
+                    elsif ( -f $sp ) {
+                        copy( $sp, $dp ) and unlink $sp;
+                    }
                 };
             }
         }

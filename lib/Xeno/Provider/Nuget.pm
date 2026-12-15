@@ -39,10 +39,10 @@ class Xeno::Provider::Nuget v0.0.1 : isa(Xeno::Provider) {
             push @compat, $v if $ok;
         }
         return undef unless @compat;
-        my ($best)    = sort { Xeno::Version::compare( $b, $a ) } @compat;
+        my $best      = $self->select_best_version( $spec, $data->{versions}->@* ) // return undef;
         my $lc_ver    = lc($best);
         my $nupkg_url = "https://api.nuget.org/v3-flatcontainer/$lc_pkg/$lc_ver/$lc_pkg.$lc_ver.nupkg";
-        my $abi       = $opts{abi} // Xeno::ABI->host_abi;
+        my $abi       = $self->normalize_abi( $opts{abi} );
         return Xeno::Receipt->new(
             name     => $pkg,
             version  => $best,
@@ -57,7 +57,7 @@ class Xeno::Provider::Nuget v0.0.1 : isa(Xeno::Provider) {
 
     method install ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
-        my $abi  = $opts{abi}                               // Xeno::ABI->host_abi;
+        my $abi  = $self->normalize_abi( $opts{abi} );
         my $info = $self->info( $spec, %opts, abi => $abi ) // die "NuGet package '" . $spec->to_string . "' not found\n";
         my $ver  = $info->version;
         my $url  = $info->metadata->{nupkg_url} // $info->env->{XENO_NUPKG_URL};

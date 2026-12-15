@@ -191,18 +191,18 @@ class Xeno::UX v0.0.1 {
         $cols = $ENV{COLUMNS} if defined $ENV{COLUMNS} && $ENV{COLUMNS} =~ /^\d+$/;
         return ( $rows, $cols );
     }
-    method show_cursor() { print "\e[?25h" if $self->is_interactive(); }
-    method hide_cursor() { print "\e[?25l" if $self->is_interactive(); }
+    method show_cursor() { print {$out} "\e[?25h" if $self->is_interactive(); }
+    method hide_cursor() { print {$out} "\e[?25l" if $self->is_interactive(); }
 
     method enter_alt_screen() {
         return if $in_alt_screen || !$self->is_interactive();
-        print "\e[?1049h\e[H";
+        print {$out} "\e[?1049h\e[H";
         $in_alt_screen = 1;
     }
 
     method leave_alt_screen() {
         return if !$in_alt_screen;
-        print "\e[?1049l";
+        print {$out} "\e[?1049l";
         $in_alt_screen = 0;
     }
 
@@ -340,7 +340,7 @@ class Xeno::UX v0.0.1 {
 
         # Plain-text cooked line fallback when raw FFI / termios is unavailable
         if ( !$self->supports_raw() ) {
-            printf '%s %s ', $prompt, $self->gray($hint);
+            printf {$out} '%s %s ', $prompt, $self->gray($hint);
             my $line = <$in>;
             return $default unless defined $line;
             $line = trim($line);
@@ -351,20 +351,24 @@ class Xeno::UX v0.0.1 {
         }
         $self->enable_raw();
         $self->hide_cursor();
-        printf '%s %s ', $prompt, $self->gray($hint);
+        printf {$out} '%s %s ', $prompt, $self->gray($hint);
         while (1) {
             my $k = $self->read_key();
+            if ( !defined $k ) {
+                print {$out} $default ? "yes\n" : "no\n";
+                return $default;
+            }
             exit 1 if $k eq 'CTRL_C';
             if ( $k eq 'ENTER' ) {
-                print $default ? "yes\n" : "no\n";
+                print {$out} $default ? "yes\n" : "no\n";
                 return $default;
             }
             elsif ( lc $k eq 'y' ) {
-                print "yes\n";
+                print {$out} "yes\n";
                 return true;
             }
             elsif ( lc $k eq 'n' ) {
-                print "no\n";
+                print {$out} "no\n";
                 return false;
             }
         }
@@ -375,7 +379,7 @@ class Xeno::UX v0.0.1 {
 
         # Plain-text cooked line fallback
         if ( !$self->supports_raw() ) {
-            print length($default) ? "$prompt [$default]: " : "$prompt: ";
+            print {$out} length($default) ? "$prompt [$default]: " : "$prompt: ";
             my $line = <$in>;
             return $default unless defined $line;
             $line =~ s/\r?\n\z//;
@@ -385,26 +389,32 @@ class Xeno::UX v0.0.1 {
         my $buffer     = '';
         my $cursor_pos = 0;
         my $render     = sub {
-            my $out = "\e[?25l\r\e[2K" . $self->bold($prompt) . ': ';
+            my $buf = "\e[?25l\r\e[2K" . $self->bold($prompt) . ': ';
             if ( length($buffer) == 0 && length($default) > 0 ) {
-                $out .= $self->gray($default) . "\e[" . length($default) . 'D';
+                $buf .= $self->gray($default) . "\e[" . length($default) . 'D';
             }
             else {
-                $out .= $buffer;
+                $buf .= $buffer;
                 my $shift = length($buffer) - $cursor_pos;
-                $out .= "\e[${shift}D" if $shift > 0;
+                $buf .= "\e[${shift}D" if $shift > 0;
             }
-            $out .= "\e[?25h";
-            print $out;
+            $buf .= "\e[?25h";
+            print {$out} $buf;
         };
         $render->();
         while (1) {
             my $k = $self->read_key();
+            if ( !defined $k ) {
+                $self->hide_cursor();
+                my $res = length($buffer) ? $buffer : $default;
+                print {$out} "\r\e[2K" . $self->bold($prompt) . ': ' . $self->green($res) . "\n";
+                return $res;
+            }
             exit 1 if $k eq 'CTRL_C';
             if ( $k eq 'ENTER' ) {
                 $self->hide_cursor();
                 my $res = length($buffer) ? $buffer : $default;
-                print "\r\e[2K" . $self->bold($prompt) . ': ' . $self->green($res) . "\n";
+                print {$out} "\r\e[2K" . $self->bold($prompt) . ': ' . $self->green($res) . "\n";
                 return $res;
             }
             elsif ( $k eq 'LEFT' ) {
@@ -434,11 +444,11 @@ class Xeno::UX v0.0.1 {
 
         # Plain-text numbered menu fallback
         if ( !$self->supports_raw() ) {
-            say $self->bold($title);
+            say {$out} $self->bold($title);
             for my $i ( 0 .. $#options ) {
-                printf "  %d) %s\n", $i + 1, $options[$i];
+                printf {$out} "  %d) %s\n", $i + 1, $options[$i];
             }
-            printf "Select [1-%d] (default 1): ", scalar(@options);
+            printf {$out} "Select [1-%d] (default 1): ", scalar(@options);
             my $line = <$in>;
             return $options[0] unless defined $line;
             $line = trim($line);
@@ -449,13 +459,13 @@ class Xeno::UX v0.0.1 {
         $self->hide_cursor();
         my $selected = 0;
         my $lines    = scalar @options;
-        print $self->bold($title) . "\n" . ( "\n" x $lines );
+        print {$out} $self->bold($title) . "\n" . ( "\n" x $lines );
         while (1) {
-            print "\e[${lines}A";
+            print {$out} "\e[${lines}A";
             for my $i ( 0 .. $#options ) {
-                print "\r\e[2K";
+                print {$out} "\r\e[2K";
                 my $opt_str = sprintf '  %-30s', $options[$i];
-                say $i == $selected ? $self->cyan('>') . ' ' . $self->rev($opt_str) : '  ' . $self->gray( $options[$i] );
+                say {$out} $i == $selected ? $self->cyan('>') . ' ' . $self->rev($opt_str) : '  ' . $self->gray( $options[$i] );
             }
             my $k = $self->read_key();
             exit 1 if $k eq 'CTRL_C';
@@ -545,16 +555,16 @@ class Xeno::UX v0.0.1 {
         # Plain-text cooked toggle menu fallback
         if ( !$self->supports_raw() ) {
             while (1) {
-                say $self->bold($title);
+                say {$out} $self->bold($title);
                 for my $i ( 0 .. $#entries ) {
                     my $entry    = $entries[$i];
                     my $node     = $entry->{node};
                     my $disabled = is_disabled($node);
                     my $box      = $disabled ? '[-]'                             : ( $node->{val} ? '[x]' : '[ ]' );
                     my $extra    = $disabled ? " (requires $node->{depends_on})" : '';
-                    printf "  %2d) %s%s %s%s\n", $i + 1, $entry->{prefix}, $box, $node->{label}, $extra;
+                    printf {$out} "  %2d) %s%s %s%s\n", $i + 1, $entry->{prefix}, $box, $node->{label}, $extra;
                 }
-                print "Enter number(s) to toggle, or press Enter to confirm: ";
+                print {$out} "Enter number(s) to toggle, or press Enter to confirm: ";
                 my $line = <$in>;
                 last unless defined $line;
                 $line = trim($line);
@@ -571,7 +581,7 @@ class Xeno::UX v0.0.1 {
         $self->hide_cursor();
         my $selected = 0;
         my $lines    = scalar @entries;
-        print $self->bold($title) . ' ' . $self->gray('(SPACE toggles, ENTER confirms)') . ( "\n" x ( $lines + 1 ) );
+        print {$out} $self->bold($title) . ' ' . $self->gray('(SPACE toggles, ENTER confirms)') . ( "\n" x ( $lines + 1 ) );
         if ( is_disabled( $entries[$selected]{node} ) ) {
             for my $i ( 0 .. $#entries ) {
                 if ( !is_disabled( $entries[$i]{node} ) ) {
@@ -581,20 +591,20 @@ class Xeno::UX v0.0.1 {
             }
         }
         while (1) {
-            print "\e[${lines}A";
+            print {$out} "\e[${lines}A";
             for my $i ( 0 .. $#entries ) {
                 my $entry    = $entries[$i];
                 my $node     = $entry->{node};
                 my $disabled = is_disabled($node);
                 my $box      = $node->{val}        ? $self->green('[x]') : '[ ]';
                 my $pointer  = ( $i == $selected ) ? $self->cyan('>')    : ' ';
-                print "\r\e[2K$pointer ";
+                print {$out} "\r\e[2K$pointer ";
                 if ($disabled) {
-                    say $entry->{prefix} . $self->gray("[-] $node->{label} (requires $node->{depends_on})");
+                    say {$out} $entry->{prefix} . $self->gray("[-] $node->{label} (requires $node->{depends_on})");
                 }
                 else {
                     my $lbl = ( $i == $selected ) ? $self->bold( $node->{label} ) : $node->{label};
-                    say "$entry->{prefix}$box $lbl";
+                    say {$out} "$entry->{prefix}$box $lbl";
                 }
             }
             my $k = $self->read_key();
@@ -665,7 +675,7 @@ class Xeno::UX v0.0.1 {
 
         # Plain-text fallback when raw FFI / termios is unavailable
         if ( !$self->supports_raw() ) {
-            say $summary;
+            say {$out} $summary;
             for my $entry ( $self->_flatten_deps($root) ) {
                 my $n  = $entry->{node};
                 my $st = lc( $n->{status} // 'install' );
@@ -675,8 +685,8 @@ class Xeno::UX v0.0.1 {
                     $st eq 'installed' ? '[CACHED]' :
                     $st eq 'system'    ? '[SYSTEM]' :
                     "[$st]";
-                printf "  %-32s %-12s %-8s %-14s %s\n", $entry->{prefix} . $n->{name}, ( $n->{version} // 'latest' ), ( $n->{type} // 'local' ),
-                    ( $n->{source} // 'default' ), $badge;
+                printf {$out} "  %-32s %-12s %-8s %-14s %s\n", $entry->{prefix} . $n->{name}, ( $n->{version} // 'latest' ),
+                    ( $n->{type} // 'local' ), ( $n->{source} // 'default' ), $badge;
             }
             return $self->ask_bool( 'Continue?', true ) ? 1 : 0;
         }
@@ -709,15 +719,15 @@ class Xeno::UX v0.0.1 {
                 $scroll_offset = 0 if $scroll_offset < 0;
             }
             if ( $rendered_lines > 0 && !$use_alt ) {
-                print "\e[${rendered_lines}A";
+                print {$out} "\e[${rendered_lines}A";
             }
             elsif ($use_alt) {
-                print "\e[H";
+                print {$out} "\e[H";
             }
             my $lines_drawn = 0;
-            say "\r\e[2K$summary";
-            say "\r\e[2K" . $self->gray( sprintf '  %-30s %-12s %-8s %-16s %s', qw[PACKAGE VERSION TYPE SOURCE STATUS] );
-            say "\r\e[2K" . $self->gray( $self->sym('rule_char') x 80 );
+            say {$out} "\r\e[2K$summary";
+            say {$out} "\r\e[2K" . $self->gray( sprintf '  %-30s %-12s %-8s %-16s %s', qw[PACKAGE VERSION TYPE SOURCE STATUS] );
+            say {$out} "\r\e[2K" . $self->gray( $self->sym('rule_char') x 80 );
             $lines_drawn += 3;
             my $end_idx = ( $scroll_offset + $max_window - 1 ) < $#flat ? ( $scroll_offset + $max_window - 1 ) : $#flat;
             for my $i ( $scroll_offset .. $end_idx ) {
@@ -738,8 +748,8 @@ class Xeno::UX v0.0.1 {
                 my $type_str = sprintf '%-8s', $n->{type} // 'local';
                 $type_str = ( $n->{type} // '' ) eq 'system' ? $self->magenta($type_str) : $self->cyan($type_str);
                 my $cell = sprintf '  %-30s', $pkg_col;
-                print "\r\e[2K" . ( $is_sel ? $self->rev($cell) : $cell );
-                printf " %-12s %s %-16s %s\n", $n->{version} // 'latest', $type_str, $n->{source} // 'default', $badge;
+                print {$out} "\r\e[2K" . ( $is_sel ? $self->rev($cell) : $cell );
+                printf {$out} " %-12s %s %-16s %s\n", $n->{version} // 'latest', $type_str, $n->{source} // 'default', $badge;
                 $lines_drawn++;
             }
             my $above      = $scroll_offset;
@@ -747,27 +757,28 @@ class Xeno::UX v0.0.1 {
             my $scroll_msg = '';
             $scroll_msg .= $self->sym('scroll_up') . " $above more above  " if $above > 0;
             $scroll_msg .= $self->sym('scroll_down') . " $below more below" if $below > 0;
-            say "\r\e[2K" . $self->dim( '  ' . $scroll_msg );
+            say {$out} "\r\e[2K" . $self->dim( '  ' . $scroll_msg );
             $lines_drawn++;
 
             if ( $show_details && @flat ) {
                 my $cur        = $flat[$selected]->{node};
                 my @prereqs    = map { $_->{name} } @{ $cur->{deps} // [] };
                 my $prereq_str = @prereqs ? join( ', ', @prereqs ) : 'none';
-                say "\r\e[2K" . $self->gray( $self->sym('rule_char') x 80 );
-                printf "\r\e[2K  %s (%s)\n", $self->bold( "Details: " . $self->cyan( $cur->{name} ) ), ( $cur->{license} // 'Proprietary / Unknown' );
-                printf "\r\e[2K    %s %-18s %s %-20s %s %s\n", $self->gray("Required:"), ( $cur->{req_version} // '*' ), $self->gray('Source:'),
-                    ( $cur->{source} // 'repo' ), $self->gray('Size:'), ( $cur->{size} // 'n/a' );
-                printf "\r\e[2K    %s %s\n", $self->gray('Prereqs:'), $prereq_str;
+                say {$out} "\r\e[2K" . $self->gray( $self->sym('rule_char') x 80 );
+                printf {$out} "\r\e[2K  %s (%s)\n", $self->bold( "Details: " . $self->cyan( $cur->{name} ) ),
+                    ( $cur->{license} // 'Proprietary / Unknown' );
+                printf {$out} "\r\e[2K    %s %-18s %s %-20s %s %s\n", $self->gray("Required:"), ( $cur->{req_version} // '*' ),
+                    $self->gray('Source:'), ( $cur->{source} // 'repo' ), $self->gray('Size:'), ( $cur->{size} // 'n/a' );
+                printf {$out} "\r\e[2K    %s %s\n", $self->gray('Prereqs:'), $prereq_str;
                 $lines_drawn += 4;
             }
-            say "\r\e[2K" . $self->gray( $self->sym('rule_char') x 80 );
-            say "\r\e[2K " . $self->gray('[↑/↓] Navigate  [SPACE] Toggle  [c/ENTER] Continue  [d] Details  [q] Abort');
+            say {$out} "\r\e[2K" . $self->gray( $self->sym('rule_char') x 80 );
+            say {$out} "\r\e[2K " . $self->gray('[↑/↓] Navigate  [SPACE] Toggle  [c/ENTER] Continue  [d] Details  [q] Abort');
             $lines_drawn += 2;
             if ( $rendered_lines > $lines_drawn ) {
                 my $diff = $rendered_lines - $lines_drawn;
-                say "\r\e[2K" for 1 .. $diff;
-                print "\e[${diff}A";
+                say   {$out} "\r\e[2K" for 1 .. $diff;
+                print {$out} "\e[${diff}A";
             }
             $rendered_lines = $lines_drawn;
             my $k = $self->read_key();
@@ -795,12 +806,12 @@ class Xeno::UX v0.0.1 {
             }
             elsif ( $k eq 'c' || $k eq 'ENTER' ) {
                 $self->leave_alt_screen() if $use_alt;
-                say '';
+                say {$out} '';
                 return 1;
             }
             elsif ( $k eq 'q' || $k eq 'ESC' ) {
                 $self->leave_alt_screen() if $use_alt;
-                say '';
+                say {$out} '';
                 return 0;
             }
         }
@@ -826,7 +837,7 @@ class Xeno::UX v0.0.1 {
                         $status eq 'fail'   ? $self->red( $self->sym('fail_icon') ) :
                         $status eq 'run'    ? $self->yellow('[RUN]') :
                         '[WAIT]';
-                    say "$tag $t->{label} $detail";
+                    say {$out} "$tag $t->{label} $detail";
                 }
                 $t->{status} = $status;
                 $t->{detail} = $detail;
@@ -837,7 +848,7 @@ class Xeno::UX v0.0.1 {
 
     method task_log($msg) {
         if ( !$self->is_interactive() ) {
-            say '    ' . ( $ascii_mode ? '>> ' : '» ' ) . $msg;
+            say {$out} '    ' . ( $ascii_mode ? '>> ' : '» ' ) . $msg;
             return;
         }
         push @$task_logs, $msg;
@@ -846,36 +857,36 @@ class Xeno::UX v0.0.1 {
 
     method task_render() {
         return unless $self->is_interactive();
-        print "\e[${task_rendered_lines}A" if $task_rendered_lines > 0;
+        print {$out} "\e[${task_rendered_lines}A" if $task_rendered_lines > 0;
         my $lines_drawn = 0;
         my $frames      = $self->spinner_frames();
         $task_spinner_idx = ( $task_spinner_idx + 1 ) % scalar(@$frames);
         my $spin = $frames->[$task_spinner_idx];
         for my $t (@$tasks) {
-            print "\r\e[2K";
+            print {$out} "\r\e[2K";
             if ( $t->{status} eq 'run' ) {
-                say '  ' . $self->yellow($spin) . " $t->{label} " . $self->gray( $t->{detail} );
+                say {$out} '  ' . $self->yellow($spin) . " $t->{label} " . $self->gray( $t->{detail} );
             }
             elsif ( $t->{status} eq 'pass' ) {
-                say '  ' . $self->green( $self->sym('pass_icon') ) . " $t->{label} " . $self->green( $t->{detail} );
+                say {$out} '  ' . $self->green( $self->sym('pass_icon') ) . " $t->{label} " . $self->green( $t->{detail} );
             }
             elsif ( $t->{status} eq 'fail' ) {
-                say '  ' . $self->red( $self->sym('fail_icon') ) . " $t->{label} " . $self->red( $t->{detail} );
+                say {$out} '  ' . $self->red( $self->sym('fail_icon') ) . " $t->{label} " . $self->red( $t->{detail} );
             }
             else {
-                say '  ' . $self->gray( $self->sym('wait_icon') . " $t->{label}" );
+                say {$out} '  ' . $self->gray( $self->sym('wait_icon') . " $t->{label}" );
             }
             $lines_drawn++;
         }
-        say "\r\e[2K" . $self->gray( $self->sym('rule_char') x 60 );
+        say {$out} "\r\e[2K" . $self->gray( $self->sym('rule_char') x 60 );
         $lines_drawn++;
         for my $i ( 0 .. $task_max_logs - 1 ) {
-            print "\r\e[2K";
+            print {$out} "\r\e[2K";
             if ( $i < scalar(@$task_logs) ) {
-                print '  ' . $self->dim("» $task_logs->[$i]") . "\n";
+                print {$out} '  ' . $self->dim("» $task_logs->[$i]") . "\n";
             }
             else {
-                print "\n";
+                print {$out} "\n";
             }
             $lines_drawn++;
         }
@@ -883,7 +894,7 @@ class Xeno::UX v0.0.1 {
     }
 
     method task_finish() {
-        print "\n" if $self->is_interactive();
+        print {$out} "\n" if $self->is_interactive();
     }
 };
 #

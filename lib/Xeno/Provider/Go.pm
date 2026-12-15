@@ -25,7 +25,7 @@ class Xeno::Provider::Go v0.0.1 : isa(Xeno::Provider) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
         my $bin = $self->find_bin('go') // return undef;
         my $mod = $spec->name;
-        my $abi = $opts{abi} // Xeno::ABI->host_abi;
+        my $abi = $self->normalize_abi( $opts{abi} );
         if ( $spec->has_version && $spec->version->is_ref ) {
             return Xeno::Receipt->new(
                 name     => $mod,
@@ -49,31 +49,28 @@ class Xeno::Provider::Go v0.0.1 : isa(Xeno::Provider) {
             }
         }
         return undef unless @tags;
-        my @compat;
+        my %raw_for_clean;
         for my $tag (@tags) {
             ( my $clean = $tag ) =~ s/\A[vV](?=\d)//;
-            if ( !$spec->has_version || $spec->matches_version($clean) ) {
-                push @compat, { raw => $tag, clean => $clean };
-            }
+            $raw_for_clean{$clean} //= $tag;
         }
-        return undef unless @compat;
-        my ($best) = sort { Xeno::Version::compare( $b->{clean}, $a->{clean} ) } @compat;
+        my $best_clean = $self->select_best_version( $spec, keys %raw_for_clean ) // return undef;
         return Xeno::Receipt->new(
             name     => $mod,
-            version  => $best->{clean},
+            version  => $best_clean,
             kind     => 'binary',
             source   => 'sandbox',
             provider => $self->id,
             abi_key  => $abi->abi_key('binary'),
             homepage => "https://$mod",
-            metadata => { go_tag => $best->{raw} }
+            metadata => { go_tag => $raw_for_clean{$best_clean} }
         );
     }
 
     method install ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
         my $bin  = $self->find_bin('go') // die "Provider 'go' is not available\n";
-        my $abi  = $opts{abi}            // Xeno::ABI->host_abi;
+        my $abi  = $self->normalize_abi( $opts{abi} );
         my $host = Xeno::ABI->host_abi;
         my $info = $self->info( $spec, %opts, abi => $abi ) // die "Go module '" . $spec->to_string . "' not found\n";
         my $tag  = $info->metadata->{go_tag} // $info->env->{XENO_GO_TAG} // ( 'v' . $info->version );

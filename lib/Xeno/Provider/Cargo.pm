@@ -37,12 +37,12 @@ class Xeno::Provider::Cargo v0.0.1 : isa(Xeno::Provider) {
             }
         }
         my @compat = grep { !$spec->has_version || $spec->matches_version($_) } @found;
-        my ($best) = sort { Xeno::Version::compare( $b, $a ) } @compat;
+        my $best   = $self->select_best_version( $spec, @found );
         if ( !defined($best) && $spec->has_version && $spec->version_string =~ /\A=?(\d+\.\d+\.\d+(?:-[A-Za-z0-9._-]+)?)\z/ ) {
             $best = $1;
         }
         return undef unless defined $best;
-        my $abi = $opts{abi} // Xeno::ABI->host_abi;
+        my $abi = $self->normalize_abi( $opts{abi} );
         return Xeno::Receipt->new(
             name     => $pkg,
             version  => $best,
@@ -70,7 +70,7 @@ class Xeno::Provider::Cargo v0.0.1 : isa(Xeno::Provider) {
     method install ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
         my $bin  = $self->find_bin('cargo') // die "Provider 'cargo' is not available\n";
-        my $abi  = $opts{abi}               // Xeno::ABI->host_abi;
+        my $abi  = $self->normalize_abi( $opts{abi} );
         my $host = Xeno::ABI->host_abi;
         my $info = $self->info( $spec, %opts, abi => $abi ) // die "Package '" . $spec->to_string . "' not found in cargo\n";
         my $ver  = $info->version;

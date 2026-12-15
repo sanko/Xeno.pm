@@ -3,18 +3,29 @@ use experimental qw[class builtin];
 class Xeno::Capabilities v0.0.1 {
     use Config qw[%Config];
     use File::Basename qw[dirname];
-    use File::Spec     ();
-    use Xeno::ABI      ();
-    use Xeno::Util     qw[find_in_env_path];
+    use File::Spec;
+    use Xeno::ABI;
+    use Xeno::Util qw[find_in_env_path];
+    #
     field $host_abi     : param : reader = undef;
     field $env          : param = undef;
     field $cache_probes : param = true;
     field %_cache;
+    #
     ADJUST {
         $host_abi //= Xeno::ABI->host_abi;
         $env      //= \%ENV;
         die "Capabilities 'host_abi' must be a Xeno::ABI\n" unless $host_abi isa Xeno::ABI;
         die "Capabilities 'env' must be a HASH ref\n"       unless ref($env) eq 'HASH';
+    }
+    my sub _resolve_env_compiler ( $raw, $self ) {
+        return undef unless defined $raw && $raw =~ /\S/;
+        my $trimmed = trim($raw);
+        return $trimmed if -f $trimmed && ( -x $trimmed || $self->host_abi->is_windows );
+        my ($first) = $trimmed =~ /\A"([^"]+)"/ ? ($1) : split /\s+/, $trimmed, 2;
+        return undef unless defined $first && $first ne '';
+        return $trimmed if -f $first && ( -x $first || $self->host_abi->is_windows );
+        return defined( $self->find_tool($first) ) ? $trimmed : undef;
     }
 
     method _memo ( $key, $cb ) {
@@ -43,6 +54,7 @@ class Xeno::Capabilities v0.0.1 {
 
     method _cbuilder_probe ($want_cxx) {
         return false unless eval { require ExtUtils::CBuilder; 1 };
+        local %ENV = $env->%*;
         my $cb = eval { ExtUtils::CBuilder->new( quiet => 1 ) } // return false;
         open my $old_err, '>&', \*STDERR;
         open STDERR,      '>',  File::Spec->devnull;
@@ -56,9 +68,8 @@ class Xeno::Capabilities v0.0.1 {
         return $self->_memo(
             'c_compiler',
             sub {
-                if ( defined $env->{CC} && $env->{CC} ne '' ) {
-                    my $cc_bin = -x $env->{CC} ? $env->{CC} : $self->find_tool( $env->{CC} );
-                    return { available => true, tool => $cc_bin, via => 'env:CC' } if defined $cc_bin;
+                if ( defined( my $cc_val = _resolve_env_compiler( $env->{CC}, $self ) ) ) {
+                    return { available => true, tool => $cc_val, via => 'env:CC' };
                 }
                 if ( $self->_cbuilder_probe(false) ) {
                     my $cc = $Config{cc} // 'cc';
@@ -78,9 +89,8 @@ class Xeno::Capabilities v0.0.1 {
         return $self->_memo(
             'cxx_compiler',
             sub {
-                if ( defined $env->{CXX} && $env->{CXX} ne '' ) {
-                    my $cxx_bin = -x $env->{CXX} ? $env->{CXX} : $self->find_tool( $env->{CXX} );
-                    return { available => true, tool => $cxx_bin, via => 'env:CXX' } if defined $cxx_bin;
+                if ( defined( my $cxx_val = _resolve_env_compiler( $env->{CXX}, $self ) ) ) {
+                    return { available => true, tool => $cxx_val, via => 'env:CXX' };
                 }
                 if ( $self->_cbuilder_probe(true) ) {
                     return { available => true, tool => ( $Config{cc} // 'c++' ), via => 'cbuilder' };
@@ -93,6 +103,29 @@ class Xeno::Capabilities v0.0.1 {
                 return { available => false, tool => undef, via => undef };
             }
         );
+    }
+
+    method _has_visual_studio () {
+        return false unless $host_abi->is_windows;
+        return $self->_memo(
+            'vs',
+            sub {
+                return true if defined( $env->{VSINSTALLDIR} ) || defined( $env->{VisualStudioVersion} ) || defined( $env->{VCToolsInstallDir} );
+                for my $pf ( grep { defined && $_ ne '' } $env->{'ProgramFiles(x86)'}, $env->{ProgramFiles} ) {
+                    my $vswhere = File::Spec->catfile( $pf, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe' );
+                    next unless -f $vswhere;
+                    my ( $out, $rc ) = Xeno::Util::capture_cmd( $vswhere, '-latest', '-products', '*', '-property', 'installationPath' );
+                    return true if $rc == 0 && defined($out) && $out =~ /\S/;
+                }
+                return false;
+            }
+        );
+    }
+
+    method has_cmake_backend () {
+        return true if $self->has_ninja || $self->has_make;
+        return true if $host_abi->is_windows && $host_abi->libc eq 'msvc' && $self->_has_visual_studio;
+        return false;
     }
     method has_c_compiler ()   { $self->c_compiler->{available}   ? true : false }
     method has_cxx_compiler () { $self->cxx_compiler->{available} ? true : false }
@@ -188,12 +221,6 @@ class Xeno::Capabilities v0.0.1 {
                 eval { require IO::Zlib; 1 } ? true : false;
             }
         );
-    }
-
-    method has_cmake_backend () {
-        return true if $self->has_ninja || $self->has_make;
-        return true if $host_abi->is_windows && $host_abi->libc eq 'msvc' && ( defined $env->{VSINSTALLDIR} || defined $env->{VisualStudioVersion} );
-        return false;
     }
 
     method remediation_for (@items) {
@@ -299,4 +326,5 @@ class Xeno::Capabilities v0.0.1 {
         };
     }
 };
+#
 1;
