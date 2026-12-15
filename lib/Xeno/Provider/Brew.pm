@@ -22,7 +22,7 @@ class Xeno::Provider::Brew v0.0.1 : isa(Xeno::Provider::System) {
 
     method _parse_info ( $out, $spec ) {
         my $data;
-        try { $data = Xeno::Util::decode_json( $out, utf8 => false ) } catch ($e) {
+        try { $data = Xeno::Util::decode_json( $out, utf8 => ( utf8::is_utf8($out) ? false : true ) ) } catch ($e) {
             return undef
         };
         return undef unless ref($data) eq 'HASH';

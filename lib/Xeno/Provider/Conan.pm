@@ -34,7 +34,7 @@ class Xeno::Provider::Conan v0.0.1 : isa(Xeno::Provider) {
         my @found_vers;
         if ( $rc == 0 && $out =~ /\A\s*\{/ ) {
             my $data;
-            try { $data = Xeno::Util::decode_json( $out, utf8 => false ) } catch ($e) {
+            try { $data = Xeno::Util::decode_json( $out, utf8 => ( utf8::is_utf8($out) ? false : true ) ) } catch ($e) {
                 $data = undef
             };
             if ( ref($data) eq 'HASH' ) {

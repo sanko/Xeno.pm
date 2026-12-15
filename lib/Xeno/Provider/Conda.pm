@@ -42,7 +42,7 @@ class Xeno::Provider::Conda v0.0.1 : isa(Xeno::Provider) {
         }
         return undef if $rc != 0 || $out !~ /\S/;
         my $data;
-        try { $data = Xeno::Util::decode_json( $out, utf8 => false ) } catch ($e) {
+        try { $data = Xeno::Util::decode_json( $out, utf8 => ( utf8::is_utf8($out) ? false : true ) ) } catch ($e) {
             return undef
         };
         return undef unless defined $data;

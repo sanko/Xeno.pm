@@ -41,7 +41,7 @@ class Xeno::Provider::Scoop v0.0.1 : isa(Xeno::Provider) {
         my ( $ver, $home );
         if ( $rc == 0 && $out =~ /\A\s*\{/ ) {
             my $manifest;
-            try { $manifest = Xeno::Util::decode_json( $out, utf8 => false ) } catch ($e) {
+            try { $manifest = Xeno::Util::decode_json( $out, utf8 => ( utf8::is_utf8($out) ? false : true ) ) } catch ($e) {
                 $manifest = undef
             };
             if ( ref($manifest) eq 'HASH' ) {

@@ -37,7 +37,7 @@ class Xeno::Provider::Npm v0.0.1 : isa(Xeno::Provider) {
             my ( $out, $rc ) = $self->capture( $bin, 'view', $pkg, 'versions', '--json' );
             if ( $rc == 0 && $out =~ /\S/ ) {
                 my $decoded;
-                try { $decoded = Xeno::Util::decode_json( $out, utf8 => false ) } catch ($e) {
+                try { $decoded = Xeno::Util::decode_json( $out, utf8 => ( utf8::is_utf8($out) ? false : true ) ) } catch ($e) {
                     $decoded = undef
                 };
                 if ( ref($decoded) eq 'ARRAY' ) {

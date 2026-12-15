@@ -317,7 +317,7 @@ class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
            };
         my ( $out, $rc ) = Xeno::Util::capture_cmd( $^X, '-I' . $p5lib, '-I' . $p5arch, '-e', $code, $mod, $static );
         return undef unless $rc == 0 && $out =~ /\A\s*\{/;
-        my $d   = eval { Xeno::Util::decode_json( $out, utf8 => true ) } // return undef;
+        my $d   = eval { Xeno::Util::decode_json( $out, utf8 => ( utf8::is_utf8($out) ? false : true ) ) } // return undef;
         my $ver = defined( $d->{version} ) && $d->{version} =~ /\S/ ? trim("$d->{version}") : undef;
 
         if ( $spec->has_version ) {

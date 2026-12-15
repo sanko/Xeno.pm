@@ -146,7 +146,7 @@ subtest 'xeno doctor' => sub {
         reset_out();
         my $rc = $cli->run( 'doctor', '--json' );
         is $rc, 0, 'doctor --json exited with 0';
-        my $data = eval { Xeno::Util::decode_json( $out, utf8 => true ) };
+        my $data = eval { Xeno::Util::decode_json( $out, utf8 => ( utf8::is_utf8($out) ? false : true ) ) };
         ok ref($data) eq 'HASH' && ref( $data->{checks} ) eq 'ARRAY', 'doctor emitted valid JSON checks array';
         my %checks = map { $_->{name} => $_->{status} } @{ $data->{checks} };
         is $checks{'Perl Version'},   'ok', 'Perl Version check passed';
