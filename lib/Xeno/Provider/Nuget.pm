@@ -38,7 +38,7 @@ class Xeno::Provider::Nuget v0.0.1 : isa(Xeno::Provider) {
             };
             push @compat, $v if $ok;
         }
-        return undef unless @compat;
+        return undef unless ref($data) eq 'HASH' && ref( $data->{versions} ) eq 'ARRAY';
         my $best      = $self->select_best_version( $spec, $data->{versions}->@* ) // return undef;
         my $lc_ver    = lc($best);
         my $nupkg_url = "https://api.nuget.org/v3-flatcontainer/$lc_pkg/$lc_ver/$lc_pkg.$lc_ver.nupkg";

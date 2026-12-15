@@ -71,13 +71,6 @@ class Xeno::Provider::Conda v0.0.1 : isa(Xeno::Provider) {
             $versions{$v} = true;
             $rec_by_ver{$v} //= $r;
         }
-        my @compat;
-        for my $v ( keys %versions ) {
-            if ( !$spec->has_version || $spec->matches_version($v) ) {
-                push @compat, $v;
-            }
-        }
-        return undef unless @compat;
         my $best     = $self->select_best_version( $spec, keys %versions ) // return undef;
         my $best_rec = $rec_by_ver{$best}                                  // {};
         my $abi      = $self->normalize_abi( $opts{abi} );

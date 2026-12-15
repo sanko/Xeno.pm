@@ -373,16 +373,23 @@ class Xeno::Build::Context {
         return true if $self->is_cross && !$opts->{allow_cross};
         #
         require Xeno::Capabilities;
-        my $caps    = Xeno::Capabilities->new( host_abi => $host_abi, env => $env );
-        my $has_cmp = $is_cxx ? $caps->has_cxx_compiler : $caps->has_c_compiler;
-        if ( !$has_cmp ) {
+        my $caps     = Xeno::Capabilities->new( host_abi => $host_abi, env => $env );
+        my $cmp_info = $is_cxx ? $caps->cxx_compiler : $caps->c_compiler;
+        my $has_cmp  = $cmp_info->{available};
+        my $is_zig   = ( ( $cmp_info->{via} // '' ) =~ /\Azig-c/ );
+        if ( !$has_cmp || $is_zig ) {
             my $need  = $is_cxx ? 'cxx_compiler' : 'c_compiler';
             my @hints = $caps->remediation_for($need);
             my $hint  = @hints ? " ($hints[0])" : '';
             if ( $strict_test || $opts->{strict} ) {
-                die "Snippet test requires a working " . ( $is_cxx ? 'C++' : 'C' ) . " compiler$hint\n";
+                my $reason = $is_zig ? 'ExtUtils::CBuilder does not support zig cc verification' : 'no working compiler found';
+                die "Snippet test requires a working " . ( $is_cxx ? 'C++' : 'C' ) . " compiler: $reason$hint\n";
             }
-            warn "Skipping " . ( $is_cxx ? 'C++' : 'C' ) . " snippet test for '$name': no working compiler found$hint\n";
+            warn "Skipping " .
+                ( $is_cxx ? 'C++' : 'C' ) .
+                " snippet test for '$name': " .
+                ( $is_zig ? 'ExtUtils::CBuilder does not support zig cc verification' : 'no working compiler found' ) .
+                "$hint\n";
             return true;
         }
         #
@@ -424,10 +431,18 @@ class Xeno::Build::Context {
             local %ENV = $effective->build_env( $env, os => $host_os )->%*;
             my $cb = ExtUtils::CBuilder->new( quiet => !( $opts->{verbose} // false ) );
             if ($is_cxx) {
-                die "check_cxxsnippets requires a working C++ compiler\n" unless $cb->have_cplusplus;
+                unless ( $cb->have_cplusplus ) {
+                    die "check_cxxsnippets requires a working C++ compiler\n" if $strict_test || $opts->{strict};
+                    warn "Skipping C++ snippet test for '$name': ExtUtils::CBuilder found no working C++ compiler\n";
+                    return 1;
+                }
             }
             else {
-                die "check_csnippets requires a working C compiler\n" unless $cb->have_compiler;
+                unless ( $cb->have_compiler ) {
+                    die "check_csnippets requires a working C compiler\n" if $strict_test || $opts->{strict};
+                    warn "Skipping C snippet test for '$name': ExtUtils::CBuilder found no working C compiler\n";
+                    return 1;
+                }
             }
             my $ext     = $is_cxx ? 'cpp' : 'c';
             my $do_link = $opts->{link} // !( $opts->{compile_only} // false );

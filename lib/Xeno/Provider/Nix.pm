@@ -47,12 +47,15 @@ class Xeno::Provider::Nix v0.0.1 : isa(Xeno::Provider::System) {
 
     method install ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
-        my $info = $self->info( $spec, %opts ) // die "Nix package '" . $spec->to_string . "' not found or fails its version constraint\n";
-        my $bin  = $self->find_bin('nix')      // die "Provider 'nix' is not available\n";
+        my $abi  = $self->normalize_abi( $opts{abi} );
+        my $info = $self->info( $spec, %opts, abi => $abi )
+            // die "Nix package '" . $spec->to_string . "' not found or fails its version constraint\n";
+        my $bin = $self->find_bin('nix') // die "Provider 'nix' is not available\n";
         my ( $out, $rc ) = $self->capture( $bin, 'build', '--no-link', '--print-out-paths', 'nixpkgs#' . $spec->name );
         die "nix build failed for '" . $spec->name . "'\n" unless $rc == 0 && $out =~ /\S/;
         my ($prefix) = split /\r?\n/, $self->trim_text($out);
         my ( @bin_dirs, @inc_dirs, @lib_dirs, @pc_dirs );
+
         if ( defined $prefix && -d $prefix ) {
             my $b = File::Spec->catdir( $prefix, 'bin' );
             push @bin_dirs, $b if -d $b;
@@ -65,13 +68,15 @@ class Xeno::Provider::Nix v0.0.1 : isa(Xeno::Provider::System) {
                 push @pc_dirs, $pc if -d $pc;
             }
         }
+        my $kind = ( @lib_dirs || @inc_dirs ) ? 'library' : 'binary';
         return Xeno::Receipt->new(
             name           => $spec->name,
             description    => $info->description,
             version        => $info->version,
-            kind           => ( @lib_dirs || @inc_dirs ) ? 'library' : 'binary',
+            kind           => $kind,
             source         => 'sandbox',
             provider       => $self->id,
+            abi_key        => $abi->abi_key($kind),
             prefix         => $prefix,
             bin_dirs       => \@bin_dirs,
             include_dirs   => \@inc_dirs,

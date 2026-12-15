@@ -104,7 +104,8 @@ class Xeno v0.0.1 {
             repo               => $repo_obj,
             probe_opts         => $ov{probe_opts}         // $probe_opts,
             fallback_providers => $ov{fallback_providers} // ['xrepo'],
-            ( exists $ov{preflight} ? ( preflight => $ov{preflight} ) : defined( $ov{cmd_runner} // $cmd_runner ) ? ( preflight => false ) : () )
+            ( exists $ov{preflight} ? ( preflight => $ov{preflight} ) : defined( $ov{cmd_runner} // $cmd_runner ) ? ( preflight => false ) : () ),
+            ( exists $ov{prune_reused_tools} ? ( prune_reused_tools => $ov{prune_reused_tools} ) : () )
         );
     }
 
@@ -260,7 +261,7 @@ class Xeno v0.0.1 {
                 $sp->with_overrides( map { exists $opts->{$_} ? ( $_ => $opts->{$_} ) : () } qw[with without opts version provider components] ) :
                 $sp;
         } @$raw_specs;
-        my $resolver = $self->_make_resolver(%$opts);
+        my $resolver = $self->_make_resolver( %$opts, prune_reused_tools => false );
         my $plan     = $resolver->plan(@specs);
         for my $key ( $plan->{order}->@* ) {
             my $node = $plan->{nodes}{$key};
@@ -363,10 +364,7 @@ class Xeno v0.0.1 {
         my %meta_ov
             = ( dist_dirs => \@dist_dirs, ( @dist_rdirs ? ( dist_recipe_dirs => \@dist_rdirs ) : () ), ( @rdirs ? ( recipe_dirs => \@rdirs ) : () ) );
         my @lib_specs = $specs->{requires}->@*;
-
-        if ( $specs->{requires_tool}->@* ) {
-            $self->resolve( $specs->{requires_tool}->@*, %opts, \%meta_ov );
-        }
+        $self->resolve( $specs->{requires_tool}->@*, %opts, abi => $self->host_abi, \%meta_ov ) if $specs->{requires_tool}->@*;
         return () unless @lib_specs;
         return $self->xs_args( @lib_specs, %opts, abi => $xs_abi, \%meta_ov );
     }
@@ -403,10 +401,7 @@ class Xeno v0.0.1 {
         my %meta_ov
             = ( dist_dirs => \@dist_dirs, ( @dist_rdirs ? ( dist_recipe_dirs => \@dist_rdirs ) : () ), ( @rdirs ? ( recipe_dirs => \@rdirs ) : () ) );
         my @lib_specs = $specs->{requires}->@*;
-
-        if ( $specs->{requires_tool}->@* ) {
-            $self->resolve( $specs->{requires_tool}->@*, %opts, \%meta_ov );
-        }
+        $self->resolve( $specs->{requires_tool}->@*, %opts, abi => $self->host_abi, \%meta_ov ) if $specs->{requires_tool}->@*;
         return () unless @lib_specs;
         return $self->mb_args( @lib_specs, %opts, abi => $xs_abi, \%meta_ov );
     }

@@ -30,6 +30,7 @@ class Xeno::Resolver v0.0.1 {
     field $capabilities         : param : reader //= Xeno::Capabilities->new( host_abi => $host_abi );
     field $preflight            : param = true;
     field $auto_bootstrap_tools : param = true;
+    field $prune_reused_tools   : param = true;
     #
     my %SYSTEM_MUTATING_PROVS = map { $_ => true } qw[apt brew dnf yum pacman apk zypper pkg winget];
     my %PROBE_PROVS           = map { $_ => true } qw[pkgconfig cmake alien system];
@@ -1006,10 +1007,12 @@ class Xeno::Resolver v0.0.1 {
         }
 
         # Reused store/system nodes do not need build-time tool dependencies
-        for my $k (@order) {
-            my $node = $nodes{$k};
-            if ( $node->{action} eq 'reuse_store' || $node->{action} eq 'reuse_system' ) {
-                $node->{edges} = [ grep { $_->{role} ne 'tool' } ( $node->{edges} // [] )->@* ];
+        if ($prune_reused_tools) {
+            for my $k (@order) {
+                my $node = $nodes{$k};
+                if ( $node->{action} eq 'reuse_store' || $node->{action} eq 'reuse_system' ) {
+                    $node->{edges} = [ grep { $_->{role} ne 'tool' } ( $node->{edges} // [] )->@* ];
+                }
             }
         }
         if ($preflight) {
@@ -1128,6 +1131,7 @@ class Xeno::Resolver v0.0.1 {
                 spec          => $cand_spec,
                 version       => defined($con) ? $con->raw : undef,
                 options       => { $exp_opts->%* },
+                edges         => [],
                 requires      => [],
                 requires_tool => [],
                 recommends    => [],
@@ -1155,6 +1159,7 @@ class Xeno::Resolver v0.0.1 {
             spec          => $cand_spec,
             version       => $p_info->version // ( defined($con) ? $con->raw : undef ),
             options       => { $exp_opts->%* },
+            edges         => [],
             requires      => [],
             requires_tool => [],
             recommends    => [],

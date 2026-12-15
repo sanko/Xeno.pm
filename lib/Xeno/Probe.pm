@@ -277,33 +277,20 @@ class Xeno::Probe v0.0.1 {
         $expand = sub ( $val, $seen = {} ) {
             return '' unless defined $val;
             return $val =~ s/(\$\$|\$\{([A-Za-z0-9_]+)\})/
-                 my ( $tok, $k ) = ( $1, $2 );
-                 if ( $tok eq '$$' ) {
-                     '$';
-                 }
-                 elsif ( !$seen->{$k} && exists $vars{$k} ) {
-                     local $seen->{$k} = 1;
-                     $expand->( $vars{$k}, $seen );
-                 }
-                 else {
-                     '';
-                 }
-             /ger;
+                     my ( $tok, $k ) = ( $1, $2 );
+                     if ( $tok eq '$$' ) {
+                         '$';
+                     }
+                     elsif ( !$seen->{$k} && exists $vars{$k} ) {
+                         local $seen->{$k} = 1;
+                         $expand->( $vars{$k}, $seen );
+                     }
+                     else {
+                         '';
+                     }
+                 /ger;
         };
-        my %fields = map { $_ => $expand->( $raw_fields{$_} ) } keys %raw_fields;
-        for my $line ( split /\r?\n/, $raw ) {
-            $line                        =~ s/\A\s+//;
-            next if $line eq '' || $line =~ /\A#/;
-            $line                        =~ s/\s+#.*\z//;
-            if ( $line =~ /\A([A-Za-z0-9_]+)\s*=\s*(.*)\z/ ) {
-                my ( $k, $v ) = ( $1, trim($2) );
-                $vars{$k} = $expand->($v);
-            }
-            elsif ( $line =~ /\A([A-Za-z0-9_.]+)\s*:\s*(.*)\z/ ) {
-                my ( $k, $v ) = ( lc($1), trim($2) );
-                $fields{$k} = $expand->($v);
-            }
-        }
+        my %fields        = map { $_ => $expand->( $raw_fields{$_} ) } keys %raw_fields;
         my @cflags_tokens = split_shell_words( $fields{cflags} );
         my @libs_tokens   = split_shell_words( $fields{libs} );
         push @libs_tokens, split_shell_words( $fields{'libs.private'} ) if $opts{static} && defined $fields{'libs.private'};

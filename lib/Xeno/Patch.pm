@@ -77,22 +77,6 @@ class Xeno::Patch v0.0.1 {
             ]
         };
     }
-    my sub patch_files_in_dir ($dir) {
-        my @preferred;
-        my @all;
-        File::Find::find(
-            {   no_chdir => 1,
-                wanted   => sub {
-                    my $p = $File::Find::name;
-                    return unless -f $p;
-                    push @all,       $p;
-                    push @preferred, $p if $p =~ /\.(?:patch|diff)(?:\.(?:gz|xz|bz2))?\z/i;
-                }
-            },
-            $dir
-        );
-        return sort( @preferred ? @preferred : @all );
-    }
 
     sub parse ( $class, $diff_text ) {
         die "Patch content must be defined\n" unless defined $diff_text;

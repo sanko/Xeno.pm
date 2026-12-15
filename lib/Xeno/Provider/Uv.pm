@@ -33,15 +33,6 @@ class Xeno::Provider::Uv v0.0.1 : isa(Xeno::Provider) {
         return undef unless ref($data) eq 'HASH';
         my @vers = keys( ( $data->{releases} // {} )->%* );
         push @vers, $data->{info}{version} if !@vers && defined $data->{info}{version};
-        my @compat;
-
-        for my $v (@vers) {
-            my $matches = false;
-            try { $matches = !$spec->has_version || $spec->matches_version($v) } catch ($e) {
-            };
-            push @compat, $v if $matches;
-        }
-        return undef unless @compat;
         my $best   = $self->select_best_version( $spec, @vers ) // return undef;
         my $abi    = $self->normalize_abi( $opts{abi} );
         my $info_h = $data->{info}     // {};

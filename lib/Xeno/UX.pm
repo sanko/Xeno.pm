@@ -468,6 +468,7 @@ class Xeno::UX v0.0.1 {
                 say {$out} $i == $selected ? $self->cyan('>') . ' ' . $self->rev($opt_str) : '  ' . $self->gray( $options[$i] );
             }
             my $k = $self->read_key();
+            last unless defined $k;
             exit 1 if $k eq 'CTRL_C';
             if ( $k eq 'UP' ) {
                 $selected = ( $selected - 1 ) % @options;
@@ -608,6 +609,7 @@ class Xeno::UX v0.0.1 {
                 }
             }
             my $k = $self->read_key();
+            last unless defined $k;
             exit 1 if $k eq 'CTRL_C';
             if ( $k eq 'UP' ) {
                 my $next = $selected;
@@ -782,6 +784,7 @@ class Xeno::UX v0.0.1 {
             }
             $rendered_lines = $lines_drawn;
             my $k = $self->read_key();
+            last unless defined $k;
             exit 1 if $k eq 'CTRL_C';
             if ( $k eq 'UP' ) {
                 $selected--;

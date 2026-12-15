@@ -263,22 +263,6 @@ class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
             }
         }
         return undef unless @hits;
-        my @vers;
-        my %best_src;
-        for my $entry (@hits) {
-            my $s = $entry->{_source} // {};
-            my $v = $s->{version}     // next;
-            $v = $v->[0] if ref($v) eq 'ARRAY';
-            my $ok = false;
-            try { $ok = !$spec->has_version || $spec->matches_version("$v") } catch ($e) {
-                $ok = false
-            };
-            if ($ok) {
-                push @vers, "$v";
-                $best_src{"$v"} = $s;
-            }
-        }
-        return undef unless @vers;
         my %src_by_ver;
         for my $entry (@hits) {
             my $s = $entry->{_source} // {};

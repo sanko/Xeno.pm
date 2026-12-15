@@ -24,21 +24,6 @@ class Xeno::Repo v0.0.1 {
     field $git_bin            : param = undef;
     field $allow_raw_fallback : param = false;
     #
-    my sub default_cache_dir () {
-        return File::Spec->canonpath( $ENV{XENO_CACHE} ) if defined $ENV{XENO_CACHE} && $ENV{XENO_CACHE} ne '';
-        if ( Xeno::Util::is_windows_os($^O) ) {
-            my $base = $ENV{LOCALAPPDATA} // $ENV{USERPROFILE};
-            return
-                defined($base) &&
-                $base ne '' ? File::Spec->catdir( $base, 'xeno', 'cache' ) : File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'cache' );
-        }
-        my $xdg = $ENV{XENO_CACHE_HOME};
-        return
-            defined($xdg) &&
-            $xdg ne '' ? File::Spec->catdir( $xdg, 'xeno' ) :
-            ( defined( $ENV{HOME} ) &&
-                $ENV{HOME} ne '' ? File::Spec->catdir( $ENV{HOME}, '.cache', 'xeno' ) : File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'cache' ) );
-    }
     my sub safe_repo_name ($name) {
         die "Repository name must be non-empty\n" unless defined $name && $name =~ /\S/;
         my $clean = trim($name);

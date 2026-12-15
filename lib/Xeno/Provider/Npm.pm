@@ -49,15 +49,6 @@ class Xeno::Provider::Npm v0.0.1 : isa(Xeno::Provider) {
             }
         }
         return undef unless @vers;
-        my @compat;
-        for my $v (@vers) {
-            my $ok = false;
-            try { $ok = !$spec->has_version || $spec->matches_version($v) } catch ($e) {
-                $ok = false
-            };
-            push @compat, $v if $ok;
-        }
-        return undef unless @compat;
         my $best = $self->select_best_version( $spec, @vers ) // return undef;
         my $abi  = $self->normalize_abi( $opts{abi} );
         return Xeno::Receipt->new(

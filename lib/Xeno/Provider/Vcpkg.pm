@@ -3,6 +3,7 @@ use experimental qw[class builtin];
 #
 class Xeno::Provider::Vcpkg v0.0.1 : isa(Xeno::Provider) {
     use File::Basename qw[dirname];
+    use File::Spec;
     use Xeno::ABI;
     use Xeno::Provider;
     use Xeno::Receipt;
