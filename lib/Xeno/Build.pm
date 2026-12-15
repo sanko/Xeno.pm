@@ -153,7 +153,8 @@ BAT
     }
 
     method scan_stage ( $stage_dir, $abi, $kind = 'library' ) {
-        my ( @bin_dirs, @inc_dirs, @lib_dirs, @pc_dirs, @cmake_dirs, @shared, @static, @lib_stems );
+        my ( @bin_dirs,       @inc_dirs,       @lib_dirs, @pc_dirs,   @cmake_dirs );
+        my ( @shared_runtime, @shared_implibs, @static,   @lib_stems, @dll_stems );
         my $bin = File::Spec->catdir( $stage_dir, 'bin' );
         push @bin_dirs, $bin if -d $bin;
         my $inc = File::Spec->catdir( $stage_dir, 'include' );
@@ -171,7 +172,8 @@ BAT
         push @pc_dirs, $spc if -d $spc;
         my $scm = File::Spec->catdir( $stage_dir, 'share', 'cmake' );
         push @cmake_dirs, $scm if -d $scm;
-        for my $dir ( @lib_dirs, @bin_dirs ) {
+        for my $pair ( ( map { [ $_, true ] } @lib_dirs ), ( map { [ $_, false ] } @bin_dirs ) ) {
+            my ( $dir, $in_lib_dir ) = @$pair;
             opendir( my $dh, $dir ) or next;
             my @files = sort readdir($dh);
             closedir($dh);
@@ -180,11 +182,12 @@ BAT
                 next unless -f $full;
                 if ( $abi->is_windows ) {
                     if ( $f =~ /\.dll\z/i ) {
-                        push @shared, $full;
+                        push @shared_runtime, $full;
+                        push @dll_stems,      $1 if $in_lib_dir && $f =~ /\A(?:lib)?(.+?)\.dll\z/i;
                     }
                     elsif ( $f =~ /\Alib(.+?)\.dll\.a\z/i ) {
-                        push @shared,    $full;
-                        push @lib_stems, $1;
+                        push @shared_implibs, $full;
+                        push @lib_stems,      $1;
                     }
                     elsif ( $f =~ /\Alib(.+?)\.a\z/i ) {
                         push @static,    $full;
@@ -197,15 +200,16 @@ BAT
                 }
                 elsif ( $abi->os eq 'cygwin' || $abi->os eq 'msys' ) {
                     if ( $f =~ /\.dll\z/i ) {
-                        push @shared, $full;
+                        push @shared_runtime, $full;
+                        push @dll_stems,      $1 if $in_lib_dir && $f =~ /\A(?:lib|cyg)?(.+?)\.dll\z/i;
                     }
                     elsif ( $f =~ /\Alib(.+?)\.dll\.a\z/i ) {
-                        push @shared,    $full;
-                        push @lib_stems, $1;
+                        push @shared_implibs, $full;
+                        push @lib_stems,      $1;
                     }
                     elsif ( $f =~ /\Alib(.+?)\.so(?:\.\d+)*\z/ ) {
-                        push @shared,    $full;
-                        push @lib_stems, $1;
+                        push @shared_runtime, $full;
+                        push @lib_stems,      $1;
                     }
                     elsif ( $f =~ /\Alib(.+?)\.a\z/i ) {
                         push @static,    $full;
@@ -214,8 +218,8 @@ BAT
                 }
                 elsif ( $abi->is_apple ) {
                     if ( $f =~ /\Alib(.+?)(?:\.\d+)*\.dylib\z/ ) {
-                        push @shared,    $full;
-                        push @lib_stems, $1;
+                        push @shared_runtime, $full;
+                        push @lib_stems,      $1;
                     }
                     elsif ( $f =~ /\Alib(.+?)\.a\z/ ) {
                         push @static,    $full;
@@ -224,8 +228,8 @@ BAT
                 }
                 else {
                     if ( $f =~ /\Alib(.+?)\.so(?:\.\d+)*\z/ ) {
-                        push @shared,    $full;
-                        push @lib_stems, $1;
+                        push @shared_runtime, $full;
+                        push @lib_stems,      $1;
                     }
                     elsif ( $f =~ /\Alib(.+?)\.a\z/ ) {
                         push @static,    $full;
@@ -234,7 +238,9 @@ BAT
                 }
             }
         }
-        @lib_stems = () if $kind eq 'binary' || $kind eq 'toolchain' || $kind eq 'header_only';
+        my @shared = @shared_runtime ? @shared_runtime : @shared_implibs;
+        @lib_stems = @dll_stems if !@lib_stems && @dll_stems;
+        @lib_stems = ()         if $kind eq 'binary' || $kind eq 'toolchain' || $kind eq 'header_only';
         return {
             bin_dirs          => [ Xeno::Util::dedup_first(@bin_dirs) ],
             include_dirs      => [ Xeno::Util::dedup_first(@inc_dirs) ],
