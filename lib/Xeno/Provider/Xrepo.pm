@@ -127,6 +127,7 @@ class Xeno::Provider::Xrepo v0.0.1 : isa(Xeno::Provider) {
         die "xrepo command failed (exit " . ( $rc >> 8 ) . "): @cmd\n" unless $rc == 0;
         return true;
     }
+    my $XREPO_TMP_SEQ = 0;
 
     method _capture_xrepo (@args) {
         my @cmd = $self->_xrepo_cmd(@args);
@@ -135,26 +136,25 @@ class Xeno::Provider::Xrepo v0.0.1 : isa(Xeno::Provider) {
             $out =~ s/\e\[[0-9;]*[A-Za-z]//g if defined $out;
             return $out;
         }
-        my ( $err_fh, $err_file ) = File::Temp::tempfile( UNLINK => 1 );
+        my $tmp_log = File::Spec->catfile( File::Spec->tmpdir, "xeno_xrepo_$$.tmp." . ( ++$XREPO_TMP_SEQ ) . ".log" );
         open my $old_err, '>&', \*STDERR;
-        open STDERR,      '>&', $err_fh;
+        open STDERR,      '>',  $tmp_log;
         local %ENV = ( %ENV, NO_COLOR => 1, XMAKE_COLORTERM => 'nocolor' );
         my $ok = open my $fh, '-|', @cmd;
         open STDERR, '>&', $old_err if $old_err;
         close $old_err if $old_err;
-        close $err_fh;
 
         if ( !$ok ) {
-            my $err_txt = eval { Xeno::Util::read_text($err_file) } // '';
-            unlink $err_file if -f $err_file;
+            my $err_txt = -f $tmp_log ? eval { Xeno::Util::read_text($tmp_log) } // '' : '';
+            unlink $tmp_log if -f $tmp_log;
             die "Failed to spawn '@cmd': $! $err_txt\n";
         }
         local $/;
         my $out = <$fh> // '';
         close $fh;
         my $status  = $?;
-        my $err_txt = eval { Xeno::Util::read_text($err_file) } // '';
-        unlink $err_file if -f $err_file;
+        my $err_txt = -f $tmp_log ? eval { Xeno::Util::read_text($tmp_log) } // '' : '';
+        unlink $tmp_log if -f $tmp_log;
         $out     =~ s/\e\[[0-9;]*[A-Za-z]//g;
         $err_txt =~ s/\e\[[0-9;]*[A-Za-z]//g;
 

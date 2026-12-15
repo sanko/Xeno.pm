@@ -10,8 +10,8 @@ class Xeno::Repo v0.0.1 {
     use Xeno::Util    ();
     use Xeno::Version ();
     #
-    my $DEFAULT_REPO_URL = 'https://github.com/sanko/xenofiles.git';
-    my $DEFAULT_RAW_URL  = 'https://raw.githubusercontent.com/sanko/xenofiles/main/recipes';
+    my $DEFAULT_REPO_URL = 'https://github.com/xenofiles/recipes.git';
+    my $DEFAULT_RAW_URL  = 'https://raw.githubusercontent.com/xenofiles/recipes/refs/heads/main';
     #
     field $cache_dir          : param : reader = undef;
     field $local_dirs         : param = undef;
@@ -35,22 +35,21 @@ class Xeno::Repo v0.0.1 {
         return false if $pkg eq '.' || $pkg eq '..' || $pkg =~ m{[/\\]|\.\.};
         return true;
     }
+    my $TMP_SEQ = 0;
     my sub _run_git_checked ( $err_label, @cmd ) {
-        require File::Temp;
-        my ( $err_fh, $err_file ) = File::Temp::tempfile( UNLINK => 1 );
+        my $tmp_log = File::Spec->catfile( File::Spec->tmpdir, "xeno_git_$$.tmp." . ( ++$TMP_SEQ ) . ".log" );
         open my $old_out, '>&', \*STDOUT;
         open my $old_err, '>&', \*STDERR;
         open STDOUT,      '>',  File::Spec->devnull;
-        open STDERR,      '>&', $err_fh;
+        open STDERR,      '>',  $tmp_log;
         my $rc = system(@cmd);
         open STDOUT, '>&', $old_out if $old_out;
         open STDERR, '>&', $old_err if $old_err;
         close $old_out if $old_out;
         close $old_err if $old_err;
-        close $err_fh;
-        my $err_txt = eval { Xeno::Util::read_text($err_file) } // '';
-        unlink $err_file if -f $err_file;
-        return true      if $rc == 0;
+        my $err_txt = -f $tmp_log ? eval { Xeno::Util::read_text($tmp_log) } // '' : '';
+        unlink $tmp_log if -f $tmp_log;
+        return true     if $rc == 0;
         chomp $err_txt;
         die "$err_label" . ( $err_txt ne '' ? ": $err_txt" : '' ) . "\n";
     }
@@ -84,10 +83,10 @@ class Xeno::Repo v0.0.1 {
         elsif ($use_default_paths) {
             $repos = [
                 {   name    => 'default',
-                    url     => $ENV{XENO_REPO_URL}    // $DEFAULT_REPO_URL,
+                    url     => $ENV{XENO_REPO_URL}    // 'https://github.com/xenofiles/recipes.git',
                     branch  => $ENV{XENO_REPO_BRANCH} // 'main',
                     rev     => $ENV{XENO_REPO_REV},
-                    raw_url => $ENV{XENO_RAW_URL} // $DEFAULT_RAW_URL
+                    raw_url => $ENV{XENO_RAW_URL} // 'https://raw.githubusercontent.com/xenofiles/recipes/refs/heads/main'
                 }
             ];
         }
@@ -210,15 +209,20 @@ class Xeno::Repo v0.0.1 {
         for my $entry ( $repos->@* ) {
             next unless defined $entry->{raw_url} && $entry->{raw_url} ne '';
             ( my $base = $entry->{raw_url} ) =~ s{/+\z}{};
-            for my $ext (qw[pl pm]) {
-                my $url = "$base/$shard/$pkg.$ext";
-                my $res = $fetcher->get( $url, soft_offline => true );
-                next unless $res->{success} && defined $res->{content};
-                my $dest_dir = File::Spec->catdir( $self->raw_cache_dir( $entry->{name} ), $shard );
-                Xeno::Util::ensure_dir($dest_dir);
-                my $dest = File::Spec->catfile( $dest_dir, "$pkg.$ext" );
-                Xeno::Util::write_bytes( $dest, $res->{content} );
-                return $dest;
+
+            # Try multiple common layouts: sharded, flat, and direct root
+            my @url_candidates = ( "$base/$shard/$pkg", "$base/$pkg" );
+            for my $u_base (@url_candidates) {
+                for my $ext (qw[pl pm]) {
+                    my $url = "$u_base.$ext";
+                    my $res = $fetcher->get( $url, soft_offline => true );
+                    next unless $res->{success} && defined $res->{content};
+                    my $dest_dir = File::Spec->catdir( $self->raw_cache_dir( $entry->{name} ), $shard );
+                    Xeno::Util::ensure_dir($dest_dir);
+                    my $dest = File::Spec->catfile( $dest_dir, "$pkg.$ext" );
+                    Xeno::Util::write_bytes( $dest, $res->{content} );
+                    return $dest;
+                }
             }
         }
         return undef;
@@ -248,8 +252,13 @@ class Xeno::Repo v0.0.1 {
             }
         }
 
-        # Cached / synced Git repositories
-        for my $root ( $self->_repo_recipe_roots(%opts) ) {
+        # Check local raw cache first (already downloaded individual recipes)
+        if ( my $cached = $self->_find_cached_raw_recipe( $pkg, $shard ) ) {
+            return $cached;
+        }
+
+        # Check already-synced Git repositories (local or remote)
+        for my $root ( $self->_repo_recipe_roots( %opts, auto_sync => false ) ) {
             for my $ext (qw[pl pm]) {
                 my $path = File::Spec->catfile( $root, $shard, "$pkg.$ext" );
                 return $path if -f $path;
@@ -258,7 +267,28 @@ class Xeno::Repo v0.0.1 {
             }
         }
 
-        # Raw HTTPS fallback when git is unavailable or explicitly requested
+        # If a repo has a Git URL but hasn't been cloned yet, try auto-syncing it shallowly on-demand
+        if ( !$offline && !$opts{offline} && defined($git_bin) ) {
+            for my $entry ( $repos->@* ) {
+                next unless defined $entry->{url} && $entry->{url} ne '';
+                my $dir = $self->repo_dir( $entry->{name} );
+                if ( !-d File::Spec->catdir( $dir, '.git' ) ) {
+                    eval { $self->sync_repo( $entry, offline => false ) };
+                }
+                if ( -d $dir ) {
+                    my $sub_recipes = File::Spec->catdir( $dir, 'recipes' );
+                    my $root        = -d $sub_recipes ? $sub_recipes : $dir;
+                    for my $ext (qw[pl pm]) {
+                        my $path = File::Spec->catfile( $root, $shard, "$pkg.$ext" );
+                        return $path if -f $path;
+                        my $flat = File::Spec->catfile( $root, "$pkg.$ext" );
+                        return $flat if -f $flat;
+                    }
+                }
+            }
+        }
+
+        # Raw HTTP/HTTPS fallback across all configured raw_url endpoints
         if ( $opts{fetch_raw} // ( !defined($git_bin) || $allow_raw_fallback || $opts{allow_raw_fallback} ) ) {
             my $raw = $self->_fetch_raw_recipe( $pkg, $shard ) // $self->_find_cached_raw_recipe( $pkg, $shard );
             return $raw if defined $raw;
