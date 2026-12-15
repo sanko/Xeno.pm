@@ -402,10 +402,17 @@ class Xeno::Repo v0.0.1 {
                 my @vers = $rec->available_versions;
                 my $latest;
                 if (@vers) {
-                    my @parsed = map  { Xeno::Version->parse($_) } @vers;
-                    my @stable = grep { !$_->is_prerelease } @parsed;
-                    my @pool   = @stable ? @stable : @parsed;
-                    $latest = ( sort { Xeno::Version::compare( $b, $a ) } @pool )[0]->raw;
+                    my @parsed = grep {defined} map {
+                        eval { Xeno::Version->parse($_) }
+                    } @vers;
+                    if (@parsed) {
+                        my @stable = grep { !$_->is_prerelease } @parsed;
+                        my @pool   = @stable ? @stable : @parsed;
+                        $latest = ( sort { Xeno::Version::compare( $b, $a ) } @pool )[0]->raw;
+                    }
+                    else {
+                        $latest = $vers[0];
+                    }
                 }
                 push @out,
                     {
