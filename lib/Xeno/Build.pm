@@ -75,9 +75,9 @@ class Xeno::Build {
     }
 
     method build_environment ( $abi, $dep_receipts, $tool_receipts ) {
-        my %env = %ENV;
-        my $os  = $abi->os;
-        my $sep = $abi->is_windows ? ';' : $Config{path_sep};
+        my %env      = %ENV;
+        my $host_os  = $^O;
+        my $host_sep = Xeno::Util::is_windows_os($host_os) ? ';' : $Config{path_sep};
 
         # Provide a lightweight 'rm' shim on native Windows for Unix-style Makefiles
         if ( Xeno::Util::is_windows_os($^O) ) {
@@ -107,10 +107,9 @@ class Xeno::Build {
             $env{PATH} = join( ';', Xeno::Util::dedup_first( $rm_shim_dir, @cur ) );
         }
         for my $dep ( reverse @$dep_receipts ) {
-            my $merged = $dep->build_env( \%env, os => $os, path_sep => $sep );
+            my $merged = $dep->build_env( \%env, os => $host_os, path_sep => $host_sep );
             %env = %$merged;
         }
-        my $host_sep  = Xeno::Util::is_windows_os($^O) ? ';' : $Config{path_sep};
         my @tool_bins = map { $_->bin_dirs } @$tool_receipts;
         if (@tool_bins) {
             my @cur = defined( $env{PATH} ) && $env{PATH} ne '' ? split( /\Q$host_sep\E/, $env{PATH} ) : ();
@@ -119,12 +118,12 @@ class Xeno::Build {
         my @pc_dirs    = Xeno::Util::dedup_first( map { $_->pkgconfig_dirs } @$dep_receipts );
         my @cmake_dirs = Xeno::Util::dedup_first( ( map { $_->cmake_prefix_dirs } @$dep_receipts ), ( map { $_->prefix // () } @$dep_receipts ) );
         if (@pc_dirs) {
-            my @cur = defined( $env{PKG_CONFIG_PATH} ) && $env{PKG_CONFIG_PATH} ne '' ? split( /\Q$sep\E/, $env{PKG_CONFIG_PATH} ) : ();
-            $env{PKG_CONFIG_PATH} = join( $sep, Xeno::Util::dedup_first( @pc_dirs, @cur ) );
+            my @cur = defined( $env{PKG_CONFIG_PATH} ) && $env{PKG_CONFIG_PATH} ne '' ? split( /\Q$host_sep\E/, $env{PKG_CONFIG_PATH} ) : ();
+            $env{PKG_CONFIG_PATH} = join( $host_sep, Xeno::Util::dedup_first( @pc_dirs, @cur ) );
         }
         if (@cmake_dirs) {
-            my @cur = defined( $env{CMAKE_PREFIX_PATH} ) && $env{CMAKE_PREFIX_PATH} ne '' ? split( /\Q$sep\E/, $env{CMAKE_PREFIX_PATH} ) : ();
-            $env{CMAKE_PREFIX_PATH} = join( $sep, Xeno::Util::dedup_first( @cmake_dirs, @cur ) );
+            my @cur = defined( $env{CMAKE_PREFIX_PATH} ) && $env{CMAKE_PREFIX_PATH} ne '' ? split( /\Q$host_sep\E/, $env{CMAKE_PREFIX_PATH} ) : ();
+            $env{CMAKE_PREFIX_PATH} = join( $host_sep, Xeno::Util::dedup_first( @cmake_dirs, @cur ) );
         }
         return \%env;
     }
