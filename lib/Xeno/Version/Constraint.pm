@@ -244,7 +244,7 @@ class Xeno::Version::Constraint v0.0.1 {
         }
         return $self if $self->equals($rhs);
         my %seen_b;
-        my @merged;
+        my ( @merged, @sat );
         for my $b1 ( $branches->@* ) {
             for my $b2 ( $rhs->branches ) {
                 my @terms = dedup_terms( $b1->{terms}->@*, $b2->{terms}->@* );
@@ -252,9 +252,11 @@ class Xeno::Version::Constraint v0.0.1 {
                 my $bk    = branch_key($cand);
                 next if $seen_b{$bk}++;
                 push @merged, $cand;
+                push @sat,    $cand if branch_is_satisfiable($cand);
             }
         }
-        my $res = __CLASS__->new( raw => format_branches(@merged), branches => \@merged );
+        my @final = @sat ? @sat : @merged;
+        my $res   = __CLASS__->new( raw => format_branches(@final), branches => \@final );
         return $self if $res->equals($self);
         return $res;
     }
