@@ -1,0 +1,101 @@
+=pod
+
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Repo - Multi-repository recipe registry, sharded lookup, and search
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::Repo;
+
+    my $repo = Xeno::Repo->new;
+    $repo->add_repo( name => 'custom', url => 'https://example.com/recipes.git' );
+    $repo->save_repos;
+    $repo->update;
+
+    my $recipe = $repo->load('libsdl3');
+    my @hits   = $repo->search_details('*sdl*');
+
+=head1 DESCRIPTION
+
+C<Xeno::Repo> manages local recipe override directories, persisted remote Git recipe repositories (C<repos.json>), and
+an optional raw-HTTPS fallback via L<HTTP::Tiny> when C<git> is unavailable.
+
+Recipes are looked up in priority order:
+
+=over
+
+=item 1. Local directories (C<$ENV{XENO_RECIPES}>, C<./recipes>, checking sharded C<recipes/E<lt>shardE<gt>/pkg.pl> then flat C<recipes/pkg.pl>).
+
+=item 2. Synced Git repositories in C<$cache_dir/repos/E<lt>nameE<gt>/>.
+
+=item 3. Raw HTTPS fetch (when C<git> is absent or C<allow_raw_fallback> is enabled), cached in C<$cache_dir/raw/>.
+
+=back
+
+=head1 CONSTRUCTOR AND ATTRIBUTES
+
+=head2 C<new( ... )>
+
+    my $repo = Xeno::Repo->new(
+        cache_dir          => $dir,
+        local_dirs         => \@dirs,
+        repos              => \@repo_specs,
+        use_default_paths  => true,
+        auto_sync          => false,
+        offline            => false,
+        allow_raw_fallback => false,
+    );
+
+=head1 METHODS
+
+=head2 C<list_repos( )> / C<add_repo( %spec )> / C<remove_repo( $name )>
+
+Inspects, adds/replaces (by C<name>, with optional C<url>, C<branch>, C<rev>, C<raw_url>, C<prepend>), or removes
+configured repositories (deleting their cached checkout directory).
+
+=head2 C<save_repos( )> / C<load_repos( )> / C<repos_config_path( )>
+
+Persists and loads the repository list from C<repos.json> under C<cache_dir>.
+
+=head2 C<sync_repo( $name_or_href, [...] )> / C<update( [...] )>
+
+Shallow-clones (C<git clone --depth=1>) or fast-forward pulls (C<git pull --ff-only>) configured repositories, honoring
+C<offline> mode and optional pinned C<rev> commits.
+
+=head2 C<shard_for( $pkg )>
+
+Returns the safe single-character shard directory (C<[a-z0-9]> or C<_>) for C<$pkg>, rejecting path traversal.
+
+=head2 C<find_recipe_file( $pkg, [...] )> / C<load( $pkg, [...] )> / C<load_from_dirs( $pkg, @dirs )>
+
+Locates and loads a L<Xeno::Recipe> by package name across configured sources or explicit distribution directories.
+
+=head2 C<list_names( [...] )> / C<search( $pattern, [...] )> / C<search_details( $pattern, [...] )>
+
+Enumerates and searches recipe names by glob (C<*>, C<?>) or substring/regex, returning detailed metadata hashes
+(C<name>, C<version>, C<description>, C<homepage>, C<provider>, C<repo>) in C<search_details>.
+
+=head1 ENVIRONMENT
+
+C<XENO_CACHE>, C<XENO_RECIPES>, C<XENO_REPO_URL>, C<XENO_REPO_BRANCH>, C<XENO_REPO_REV>, C<XENO_RAW_URL>,
+C<XENO_OFFLINE>.
+
+=head1 SEE ALSO
+
+L<Xeno>, L<Xeno::Recipe>, L<Xeno::Resolver>, L<Xeno::CLI>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

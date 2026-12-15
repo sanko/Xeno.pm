@@ -1,0 +1,159 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Lockfile - Reproducible lockfile serialization, multi-target merging, and strict verification
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::Build;
+    use Xeno::Lockfile;
+    use Xeno::Resolver;
+
+    my $resolver = Xeno::Resolver->new;
+    my $plan     = $resolver->plan('libsdl3@^3.4');
+
+    # Write lockfile from resolved plan without building
+    my $lock = Xeno::Lockfile->from_plan($plan);
+    $lock->write_file('xeno.lock');
+
+    # Later (or in CI): verify recipe hashes and build strictly from lockfile
+    my $loaded      = Xeno::Lockfile->read_file('xeno.lock');
+    my $locked_plan = $loaded->to_plan($resolver);
+    Xeno::Build->new( store => $resolver->store )->build_plan($locked_plan);
+
+=head1 DESCRIPTION
+
+C<Xeno::Lockfile> persists resolved L<Xeno::Resolver> DAGs to C<xeno.lock> as canonical JSON keyed by
+C<"$role:$abi_key:$name">. It supports merging multiple target ABIs into a single lockfile (C<xeno lock --merge>),
+strict C<recipe_hash> tamper verification (C<xeno install --locked>), reconstructing buildable plans, and exporting
+digests for store garbage collection (C<xeno gc --lock>).
+
+=head1 CONSTRUCTORS AND SERIALIZATION
+
+=head2 C<new( ... )>
+
+    my $lock = Xeno::Lockfile->new(
+        schema_version => 1,
+        requests       => \@requests,
+        entries        => \%entries
+    );
+
+Constructs and validates a C<Xeno::Lockfile> instance.
+
+=head2 C<from_plan( $plan )>
+
+    my $lock = Xeno::Lockfile->from_plan($plan);
+
+Builds a C<Xeno::Lockfile> directly from a L<Xeno::Resolver/plan( @specs )> hashref.
+
+=head2 C<from_hash( $hash )>
+
+    my $lock = Xeno::Lockfile->from_hash($href);
+
+Constructs a C<Xeno::Lockfile> from a plain hashref.
+
+=head2 C<from_json( $json_bytes )>
+
+    my $lock = Xeno::Lockfile->from_json($bytes);
+
+Decodes UTF-8 JSON bytes into a C<Xeno::Lockfile>.
+
+=head2 C<read_file( $path )>
+
+    my $lock = Xeno::Lockfile->read_file('xeno.lock');
+
+Reads and decodes a lockfile from disk via L<Xeno::Util>.
+
+=head1 ATTRIBUTES AND ACCESSORS
+
+=head2 C<schema_version( )>
+
+Returns the integer lockfile schema version (currently C<1>).
+
+=head2 C<entry_key( $name, $role, $abi_key )>
+
+    my $key = Xeno::Lockfile->entry_key( 'zlib', 'target', 'linux-x64-gnu-libstdcxx-shared' );
+
+Returns the canonical lockfile entry key C<"$role:$abi_key:$name">.
+
+=head2 C<requests( )>
+
+Returns the list of root request records (with defensive shallow copies).
+
+=head2 C<entries( )>
+
+Returns a shallow-copied hashref of all locked package entries.
+
+=head2 C<entry( $key )>
+
+    my $e = $lock->entry('target:linux-x64-gnu-libstdcxx-shared:zlib');
+
+Returns a shallow copy of the entry hashref for C<$key>, or C<undef>.
+
+=head2 C<all_digests( [$abi_or_key] )>
+
+    my @digests = $lock->all_digests;
+    my @arm     = $lock->all_digests( Xeno::ABI->parse('linux-a64-gnu') );
+
+Returns all unique non-empty Merkle digests in the lockfile (optionally filtered to a specific target ABI plus
+C<noarch> entries), suitable for passing as C<extra_roots> to L<Xeno::Store/gc( [...] )>.
+
+=head1 METHODS
+
+=head2 C<merge( $other, [...] )>
+
+    my $combined = $linux_lock->merge( $arm_lock, overwrite => false );
+
+Merges C<$other> (another C<Xeno::Lockfile>) into a new C<Xeno::Lockfile>. Deduplicates root requests and ensures
+shared entry keys agree unless C<overwrite =E<gt> true> is specified.
+
+=head2 C<verify( $resolver, [...] )>
+
+    my $warnings = $lock->verify( $resolver, strict => true );
+
+Verifies each locked C<recipe>/C<dist> entry against its on-disk recipe's SHA-256 C<recipe_hash>. Dies on missing
+recipes or hash tampering when C<strict> is true (the default); collects warnings when C<strict =E<gt> false>.
+
+=head2 C<to_plan( $resolver, [...] )>
+
+    my $plan = $lock->to_plan( $resolver, strict => true, target_abi => $abi );
+
+Verifies the lockfile via L<verify|/"verify( $resolver, [...] )">, filters entries matching C<target_abi> / C<host_abi>
+(plus C<noarch>), sorts topologically, checks L<Xeno::Store> for existing slots, and returns a plan hashref ready for
+L<Xeno::Build/build_plan( $plan, [...] )>.
+
+=head2 C<to_hash( )>
+
+    my $href = $lock->to_hash;
+
+Returns a plain hashref representation of the lockfile.
+
+=head2 C<to_json( [...] )>
+
+    my $bytes = $lock->to_json( pretty => true );
+
+Serializes the lockfile to canonical UTF-8 JSON bytes via L<Xeno::Util>.
+
+=head2 C<write_file( $path )>
+
+    $lock->write_file('xeno.lock');
+
+Atomically writes pretty-printed UTF-8 JSON to C<$path> via L<Xeno::Util>.
+
+=head1 SEE ALSO
+
+L<Xeno::Resolver>, L<Xeno::Build>, L<Xeno::Store>, L<Xeno::Recipe>, L<Xeno::Util>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

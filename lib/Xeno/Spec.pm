@@ -148,6 +148,7 @@ class Xeno::Spec v0.0.1 {
         my ( $prov, $rest ) = ( undef, $head );
         if ( $head =~ /\A([^:]*)::(.*)\z/s ) {
             ( $prov, $rest ) = ( $1, $2 );
+            die "Invalid provider name '$prov'\n" if $prov eq '';
         }
         die "Missing package name in spec '$input'\n" if $rest =~ m{\A\@[^/]*\z};
         #
@@ -160,7 +161,7 @@ class Xeno::Spec v0.0.1 {
         else {
             $pkg_name = $rest;
         }
-        my %NO_SLASH_COMP = map { $_ => true } qw(github clib go conan);
+        my %NO_SLASH_COMP = map { $_ => true } qw[github git clib go conan];
         if ( $pkg_name =~ m{\A([^/]+)/([^/]+)\z} && !$NO_SLASH_COMP{ lc( $prov // '' ) } && $pkg_name !~ /\A\@/ && $1 !~ /\./ ) {
             $pkg_name = $1;
             push @parsed_components, split( /[,+]/, $2 );
@@ -197,8 +198,12 @@ class Xeno::Spec v0.0.1 {
             $new_ver = defined $new_ver ? $new_ver->and($ov_c) : $ov_c;
         }
         my %merged = $options->%*;
-        $merged{$_} = true  for ( $ov{with}    // [] )->@*;
-        $merged{$_} = false for ( $ov{without} // [] )->@*;
+        for my $w ( ref( $ov{with} ) eq 'ARRAY' ? $ov{with}->@* : defined( $ov{with} ) ? split( /,/, $ov{with} ) : () ) {
+            $merged{$w} = true if $w ne '';
+        }
+        for my $wo ( ref( $ov{without} ) eq 'ARRAY' ? $ov{without}->@* : defined( $ov{without} ) ? split( /,/, $ov{without} ) : () ) {
+            $merged{$wo} = false if $wo ne '';
+        }
         if ( defined $ov{opts} ) {
             for my ( $k, $v )( $ov{opts}->%* ) {
                 $merged{$k} = $v;

@@ -2,12 +2,19 @@ use v5.40;
 use experimental qw[class builtin];
 class Xeno::Receipt v0.0.1 {
     use Config qw[%Config];
-    use Xeno::Util ();
+    use Xeno::Util;
+    #
     my %VALID_KINDS   = map { $_ => true } qw[library header_only binary toolchain meta];
     my %VALID_SOURCES = map { $_ => true } qw[sandbox system];
+    #
     field $schema_version : param : reader = 1;
     field $name              : param : reader;
     field $version           : param : reader = undef;
+    field $description       : param : reader = undef;
+    field $homepage          : param : reader = undef;
+    field $license           : param : reader = undef;
+    field $authors           : param = [];
+    field $metadata          : param = {};
     field $kind              : param : reader = 'library';
     field $source            : param : reader = 'sandbox';
     field $provider          : param : reader = 'recipe';
@@ -33,6 +40,7 @@ class Xeno::Receipt v0.0.1 {
     field $env               : param = {};
     field $components        : param = {};
     field $active_components : param = [];
+    #
     my sub copy_list ( $ref, $field_name ) {
         die "Receipt field '$field_name' must be an ARRAY ref\n" unless ref($ref) eq 'ARRAY';
         return [ map { ref($_) eq 'HASH' ? { $_->%* } : ref($_) eq 'ARRAY' ? [ $_->@* ] : $_ } $ref->@* ];
@@ -83,6 +91,9 @@ class Xeno::Receipt v0.0.1 {
         die "Receipt 'name' must be a non-empty string\n" unless defined $name   && $name =~ /\S/;
         die "Invalid receipt kind '$kind'\n"              unless defined $kind   && $VALID_KINDS{$kind};
         die "Invalid receipt source '$source'\n"          unless defined $source && $VALID_SOURCES{$source};
+        $authors = copy_list( $authors, 'authors' );
+        die "Receipt field 'metadata' must be a HASH ref\n" unless ref($metadata) eq 'HASH';
+        $metadata          = { $metadata->%* };
         $provider          = lc($provider) if defined $provider;
         $bin_dirs          = copy_list( $bin_dirs,          'bin_dirs' );
         $include_dirs      = copy_list( $include_dirs,      'include_dirs' );
@@ -118,10 +129,12 @@ class Xeno::Receipt v0.0.1 {
     method shared_libs ()       { $shared_libs->@* }
     method static_libs ()       { $static_libs->@* }
     method dependencies ()      { $dependencies->@* }
+    method authors ()           { $authors->@* }
 
     # Hash accessors
-    method options () { +{ $options->%* } }
-    method env ()     { copy_env($env) }
+    method options ()  { +{ $options->%* } }
+    method env ()      { copy_env($env) }
+    method metadata () { +{ $metadata->%* } }
 
     # FFI helpers
     method ffi_libs ()           { $shared_libs->@* }
@@ -217,6 +230,20 @@ class Xeno::Receipt v0.0.1 {
         return ( INC => $self->cflags_string(%opts), LIBS => [ length($libs_str) ? ($libs_str) : () ] );
     }
 
+    # Module::Build helper
+    method mb_args (%opts) {
+        my $msvc = $opts{msvc} // false;
+        my @defs = map {
+            if   ($msvc) { /\A[-\/]D(.+)\z/i ? "/D$1" : "/D$_" }
+            else         { /\A[-\/]D(.+)\z/i ? "-D$1" : "-D$_" }
+        } $defines->@*;
+        return (
+            include_dirs         => [ $include_dirs->@* ],
+            extra_compiler_flags => [ @defs, $cflags->@* ],
+            extra_linker_flags   => [ $self->link_flags_list(%opts) ]
+        );
+    }
+
     # Runtime environment merger (non-destructive; returns a new hashref)
     method build_env ( $base = \%ENV, %opts ) {
         my $os     = lc( $opts{os} // $^O );
@@ -227,7 +254,8 @@ class Xeno::Receipt v0.0.1 {
             my @cur = defined( $merged{$var} ) && $merged{$var} ne '' ? split( /\Q$sep\E/, $merged{$var} ) : ();
             $merged{$var} = join( $sep, Xeno::Util::dedup_first( @dirs, @cur ) );
         }
-        prepend_path( 'PATH', $bin_dirs->@*, ( Xeno::Util::is_windows_os($os) ? $lib_dirs->@* : () ) );
+        my $is_dll_os = Xeno::Util::is_windows_os($os) || $os eq 'cygwin' || $os eq 'msys';
+        prepend_path( 'PATH', $bin_dirs->@*, ( $is_dll_os ? $lib_dirs->@* : () ) );
         if ( is_apple_os($os) && $os !~ /ios|watchos|tvos/ ) {
             prepend_path( 'DYLD_LIBRARY_PATH', $lib_dirs->@* );
         }
@@ -272,6 +300,11 @@ class Xeno::Receipt v0.0.1 {
             schema_version    => $schema_version,
             name              => $name,
             version           => $version,
+            description       => $description,
+            homepage          => $homepage,
+            license           => $license,
+            authors           => [ $authors->@* ],
+            metadata          => +{ $metadata->%* },
             kind              => $kind,
             source            => $source,
             provider          => $provider,
@@ -305,6 +338,11 @@ class Xeno::Receipt v0.0.1 {
             schema_version    => int($schema_version),
             name              => $name,
             version           => $version,
+            description       => $description,
+            homepage          => $homepage,
+            license           => $license,
+            authors           => [ $authors->@* ],
+            metadata          => +{ $metadata->%* },
             kind              => $kind,
             source            => $source,
             provider          => $provider,
@@ -395,6 +433,11 @@ class Xeno::Receipt v0.0.1 {
             schema_version    => $schema_version,
             name              => $name,
             version           => $version,
+            description       => $description,
+            homepage          => $homepage,
+            license           => $license,
+            authors           => [ $authors->@* ],
+            metadata          => +{ $metadata->%* },
             kind              => $kind,
             source            => $source,
             provider          => $provider,

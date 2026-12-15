@@ -5,11 +5,16 @@ package Xeno::Util v0.0.1 {
     use Encode         qw[encode FB_CROAK];
     use Exporter       qw[import];
     use File::Basename qw[dirname];
-    use File::Path     qw[make_path];
+    use File::Path     qw[make_path remove_tree];
+    use File::Copy     qw[copy];
+    use File::Find     qw[find];
     use JSON::PP       ();
     our %EXPORT_TAGS = (
-        flags    => [qw[is_windows_os quote_flag]],
-        file     => [qw[ensure_dir ensure_parent_dir read_bytes write_bytes read_text write_text]],
+        environment => [
+            qw[is_windows_os detect_jobs find_in_env_path quote_flag default_cache_dir capture_cmd is_subhost git_windows_on_cygwin git_path_for_cmd git_url_for_cmd]
+        ],
+        file =>
+            [qw[find_bin copy copy_tree ensure_dir ensure_parent_dir find merge_move_tree remove_tree read_bytes write_bytes read_text write_text]],
         json     => [qw[json_codec encode_json decode_json read_json write_json]],
         list     => [qw[dedup_first dedup_last]],
         equality => [qw[values_equal]]
@@ -23,16 +28,64 @@ package Xeno::Util v0.0.1 {
     #
     my $TMP_SEQ = 0;
 
-    sub is_windows_os ( $os = $^O ) {
-        return false unless defined $os;
-        return lc($os) =~ /\A(?:mswin32|windows|win32|win64)\z/;
-    }
-
     sub values_equal ( $a, $b ) {
         return true                 if !defined($a) && !defined($b);
         return false                if !defined($a)         || !defined($b);
         return ( !!$a ) == ( !!$b ) if builtin::is_bool($a) || builtin::is_bool($b);
         return "$a" eq "$b";
+    }
+
+    sub is_windows_os ( $os = $^O ) {
+        return false unless defined $os;
+        return lc($os) =~ /\A(?:mswin32|windows|win32|win64)\z/;
+    }
+
+    sub detect_jobs () {
+        return int( $ENV{XENO_JOBS} ) if defined $ENV{XENO_JOBS} && $ENV{XENO_JOBS} =~ /\A\d+\z/ && $ENV{XENO_JOBS} >= 1;
+        return int( $ENV{NUMBER_OF_PROCESSORS} ) if defined $ENV{NUMBER_OF_PROCESSORS} && $ENV{NUMBER_OF_PROCESSORS} =~ /\A\d+\z/;
+        if ( !Xeno::Util::is_windows_os($^O) ) {
+            my $n = qx(nproc 2>/dev/null) || qx(sysctl -n hw.ncpu 2>/dev/null) || '';
+            return int($1) if $n =~ /(\d+)/ && $1 >= 1;
+        }
+        return 4;
+    }
+
+    sub find_in_env_path ( $bin, $env_hash = \%ENV, $abi_or_os = $^O ) {
+        my $is_win = ( ref($abi_or_os) && builtin::blessed($abi_or_os) && $abi_or_os->can('is_windows') ) ? $abi_or_os->is_windows :
+            is_windows_os($abi_or_os);
+        my $sep  = $is_win ? ';' : ':';
+        my @exts = ('');
+        if ( $is_win && $bin !~ /\.[A-Za-z0-9]+\z/ ) {
+            my $pe = ( ref($env_hash) eq 'HASH' ? $env_hash->{PATHEXT} : undef ) // $ENV{PATHEXT} // '.COM;.EXE;.BAT;.CMD';
+            @exts = ( '', map { lc($_) } split /;/, $pe );
+        }
+        my $path_str = ref($env_hash) eq 'HASH' ? ( $env_hash->{PATH} // '' ) : '';
+        for my $dir ( split /\Q$sep\E/, $path_str ) {
+            next unless defined $dir && $dir ne '';
+            for my $ext (@exts) {
+                my $p = File::Spec->catfile( $dir, "$bin$ext" );
+                return $p if -f $p && !-d $p && ( -x $p || ( $is_win && $ext ne '' ) );
+            }
+        }
+        return undef;
+    }
+
+    sub find_bin ( $bin, $target_os = $^O ) {
+        my $is_win = is_windows_os($target_os);
+        my $sep    = $is_win ? ';' : ':';
+        my @exts   = ('');
+        if ( $is_win && $bin !~ /\.[A-Za-z0-9]+\z/ ) {
+            my $pathext = $ENV{PATHEXT} // '.COM;.EXE;.BAT;.CMD';
+            @exts = ( '', split /;/, $pathext );
+        }
+        for my $dir ( split /\Q$sep\E/, ( $ENV{PATH} // '' ) ) {
+            next unless defined $dir && $dir ne '';
+            for my $ext (@exts) {
+                my $p = File::Spec->catfile( $dir, "$bin$ext" );
+                return $p if -f $p && !-d $p && ( -x $p || ( $is_win && $ext ne '' ) );
+            }
+        }
+        return undef;
     }
 
     sub dedup_first (@items) {
@@ -50,6 +103,63 @@ package Xeno::Util v0.0.1 {
         return $flag unless $flag =~ /[\s"]/;
         my $escaped = $flag =~ s/"/\\"/gr;
         return qq{"$escaped"};
+    }
+
+    sub copy_tree ( $src, $dst ) {
+        return unless defined $src && -d $src;
+        ensure_dir($dst);
+        opendir( my $dh, $src ) or die "Cannot opendir '$src': $!\n";
+        my @entries = grep { $_ ne '.' && $_ ne '..' } readdir($dh);
+        closedir($dh);
+        for my $e (@entries) {
+            my $sp = File::Spec->catfile( $src, $e );
+            my $dp = File::Spec->catfile( $dst, $e );
+            if ( -l $sp && !is_windows_os($^O) ) {
+                my $target = readlink($sp);
+                unlink $dp if -l $dp || -e $dp;
+                symlink $target, $dp or die "Cannot symlink '$dp': $!\n";
+            }
+            elsif ( -d $sp ) {
+                __SUB__->( $sp, $dp );
+            }
+            elsif ( -f $sp ) {
+                copy( $sp, $dp ) or die "Cannot copy '$sp' to '$dp': $!\n";
+                my $mode = ( stat($sp) )[2];
+                chmod( $mode & 0777, $dp ) if defined $mode && !is_windows_os($^O);
+            }
+        }
+    }
+
+    sub merge_move_tree ( $src, $dst ) {
+        return unless -d $src;
+        ensure_dir($dst);
+        opendir( my $dh, $src ) or return;
+        my @entries = grep { $_ ne '.' && $_ ne '..' } readdir($dh);
+        closedir($dh);
+        for my $e (@entries) {
+            my $sp = File::Spec->catfile( $src, $e );
+            my $dp = File::Spec->catfile( $dst, $e );
+            if ( -d $sp && !-l $sp && -d $dp ) {
+                __SUB__->( $sp, $dp );
+                rmdir $sp;
+            }
+            else {
+                rename $sp, $dp or do {
+                    if ( -l $sp && !is_windows_os($^O) ) {
+                        my $target = readlink($sp);
+                        unlink $dp if -l $dp || -e $dp;
+                        symlink $target, $dp and unlink $sp;
+                    }
+                    elsif ( -d $sp ) {
+                        copy_tree( $sp, $dp );
+                        remove_tree($sp);
+                    }
+                    elsif ( -f $sp ) {
+                        copy( $sp, $dp ) and unlink $sp;
+                    }
+                };
+            }
+        }
     }
 
     sub ensure_dir ($dir) {
@@ -136,6 +246,96 @@ package Xeno::Util v0.0.1 {
     sub write_json ( $path, $data, %opts ) {
         my $pretty = exists $opts{pretty} ? $opts{pretty} : true;
         return write_bytes( $path, encode_json( $data, %opts, utf8 => true, pretty => $pretty ) );
+    }
+
+    sub default_cache_dir () {
+        return File::Spec->canonpath( $ENV{XENO_CACHE} ) if defined $ENV{XENO_CACHE} && $ENV{XENO_CACHE} ne '';
+        if ( is_windows_os($^O) ) {
+            my $base = $ENV{LOCALAPPDATA} // $ENV{USERPROFILE};
+            return
+                defined($base) &&
+                $base ne '' ? File::Spec->catdir( $base, 'xeno', 'cache' ) : File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'cache' );
+        }
+        my $xdg = $ENV{XDG_CACHE_HOME};
+        return File::Spec->catdir( $xdg, 'xeno' ) if defined $xdg && $xdg ne '';
+        return
+            defined( $ENV{HOME} ) &&
+            $ENV{HOME} ne '' ? File::Spec->catdir( $ENV{HOME}, '.cache', 'xeno' ) : File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'cache' );
+    }
+
+    sub capture_cmd (@cmd) {
+        open my $old_err, '>&', \*STDERR;
+        open STDERR,      '>',  File::Spec->devnull;
+        my $ok = open my $fh, '-|', @cmd;
+        open STDERR, '>&', $old_err if $old_err;
+        close $old_err if $old_err;
+        return ( '', -1 ) unless $ok;
+        local $/;
+        my $out = <$fh> // '';
+        close $fh;
+        return ( $out, $? >> 8 );
+    }
+
+    sub git_windows_on_cygwin ( $git_bin = undef, $os = $^O ) {
+        return false unless ( $os // '' ) eq 'cygwin';
+        $git_bin //= find_bin( 'git', $os );
+        return false unless defined $git_bin && $git_bin ne '';
+        my ( $ep, $rc ) = capture_cmd( $git_bin, '--exec-path' );
+        return true if $rc == 0 && defined($ep) && $ep =~ /\A[A-Za-z]:/;
+
+        # Some Windows Git builds report a non-drive exec-path but still require
+        # Windows-native paths (not Cygwin /tmp/...) for -C/URLs.
+        my ( $ver, $vrc ) = capture_cmd( $git_bin, '--version' );
+        return true if $vrc == 0 && defined($ver) && $ver =~ /\bwindows\b/i;
+        return false;
+    }
+
+    sub git_path_for_cmd ( $path, $win_git_on_cygwin = false ) {
+        return $path unless $win_git_on_cygwin && defined $path && $^O eq 'cygwin';
+        return Cygwin::posix_to_win_path($path);
+    }
+
+    sub git_url_for_cmd ( $url, $win_git_on_cygwin = false ) {
+        my $clean = $url;
+        return $clean unless defined $clean;
+
+        # Convert local dirs to file:// URIs so git honors --depth locally.
+        if ( $clean !~ m{://} && -d $clean ) {
+            my $abs = File::Spec->rel2abs($clean);
+            if ($win_git_on_cygwin) {
+                $clean = git_path_for_cmd( $abs, true );
+                $clean =~ s{\\}{/}g;
+            }
+            else {
+                ( my $p = $abs ) =~ s{\\}{/}g;
+                $clean = $p =~ m{\A/} ? "file://$p" : "file:///$p";
+            }
+            return $clean;
+        }
+        if ( $win_git_on_cygwin && $clean =~ m{\Afile://(/.*)}i ) {
+            my $raw = $1;
+            if ( $raw =~ m{\A/([A-Za-z]:.*)} ) {
+                $clean = $1;
+            }
+            else {
+                $clean = git_path_for_cmd( $raw, true );
+                $clean =~ s{\\}{/}g;
+            }
+        }
+        return $clean;
+    }
+
+    sub is_subhost ( $host_abi, @hosts ) {
+        my $hos = ( ref($host_abi) && $host_abi->can('os') ) ? $host_abi->os : lc( $host_abi // $^O );
+        for my $raw (@hosts) {
+            my $h = lc($raw);
+            return true if $h eq 'msys'   && $^O eq 'MSWin32' && ( ( $ENV{MSYSTEM} // '' ) ne '' );
+            return true if $h eq 'cygwin' && $^O eq 'cygwin';
+            return true if $h eq $hos;
+            return true if ( $h eq 'macosx' || $h eq 'macos' ) && ( $hos eq 'macosx' || $hos eq 'darwin' );
+            return true if ref($host_abi) && $host_abi->can('is_plat') && $host_abi->is_plat($h);
+        }
+        return false;
     }
 };
 1

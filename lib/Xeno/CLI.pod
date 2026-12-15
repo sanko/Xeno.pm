@@ -1,0 +1,116 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::CLI - Command-line interface dispatcher for the xeno executable
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::CLI;
+
+    my $cli  = Xeno::CLI->new;
+    my $exit = $cli->run(@ARGV);
+    exit $exit;
+
+=head1 DESCRIPTION
+
+C<Xeno::CLI> handles argument parsing, global ABI/color option propagation, and subcommand dispatch for the C<xeno>
+command-line tool.
+
+Supported subcommands: C<install>, C<info>, C<exec>, C<env>, C<lock>, C<remove>, C<gc>, C<providers>, C<update>,
+C<help>, and C<version>.
+
+=head1 CONSTRUCTOR AND ATTRIBUTES
+
+=head2 C<new( ... )>
+
+    my $cli = Xeno::CLI->new(
+        stdout => $custom_out_fh, # defaults to \*STDOUT
+        stderr => $custom_err_fh, # defaults to \*STDERR
+        xeno   => $xeno_session   # defaults to Xeno->default
+    );
+
+Constructs a new C<Xeno::CLI> instance.
+
+=head2 C<stdout( )>
+
+Returns the output filehandle.
+
+=head2 C<stderr( )>
+
+Returns the error filehandle.
+
+=head2 C<xeno( )>
+
+Returns the underlying L<Xeno> facade instance.
+
+=head1 METHODS
+
+=head2 C<run( @argv )>
+
+    my $exit_code = $cli->run( 'install', 'zlib@^1.3', '--no-system' );
+
+Parses global flags (C<--abi>, C<--plat>, C<--arch>, C<--linkage>, C<--no-system>, C<--color>, C<--help>,
+C<--version>), routes to the requested subcommand, and returns an integer process exit code (C<0> on success, non-zero
+on failure).
+
+=head2 C<cmd_install( $session, @args )>
+
+Implements C<xeno install>.
+
+=head2 C<cmd_info( $session, @args )>
+
+Implements C<xeno info>.
+
+=head2 C<cmd_exec( $session, @args )>
+
+Implements C<xeno exec>.
+
+=head2 C<cmd_env( $session, @args )>
+
+Implements C<xeno env>.
+
+=head2 C<cmd_lock( $session, @args )>
+
+Implements C<xeno lock>.
+
+=head2 C<cmd_remove( $session, @args )>
+
+Implements C<xeno remove>.
+
+=head2 C<cmd_gc( $session, @args )>
+
+Implements C<xeno gc>.
+
+=head2 C<cmd_providers( $session, @args )>
+
+Implements C<xeno providers>.
+
+=head2 C<cmd_update( $session, @args )>
+
+Implements C<xeno update>.
+
+=head2 C<cmd_help( [@args] )>
+
+Implements C<xeno help> / C<xeno --help>.
+
+=head2 C<cmd_version( )>
+
+Implements C<xeno version> / C<xeno --version>.
+
+=head1 SEE ALSO
+
+L<Xeno>, L<Xeno::Spec>, L<Xeno::Store>, L<Xeno::Lockfile>, L<Xeno::Recipe>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

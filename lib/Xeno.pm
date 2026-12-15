@@ -1,1344 +1,521 @@
 use v5.40;
-use Data::Dump;
-use experimental qw[builtin class];
-use utf8;
-$|++;
-
-package Xeno v0.0.1 {
-    use Exporter ();
-    our @ISA       = qw[Exporter];
-    our @EXPORT_OK = qw[];
-    sub import { __PACKAGE__->export_to_level( 1, @_ ) }
+use experimental qw[class builtin];
+#
+class Xeno v0.0.1 {
+    use builtin qw[blessed weaken];
+    use Exporter;
+    use Xeno::ABI;
+    use Xeno::Build;
+    use Xeno::Lockfile;
+    use Xeno::Meta;
+    use Xeno::Provider;
+    use Xeno::Receipt;
+    use Xeno::Repo;
+    use Xeno::Resolver;
+    use Xeno::Spec;
+    use Xeno::Store;
     #
-    my $DEFAULT_RESOLVER;
-    sub resolver($class) { $DEFAULT_RESOLVER //= Xeno::Resolver->new }
-
-    sub set_resolver( $class, $resolver ) {
-        die "Expected a Xeno::Resolver\n" unless $resolver isa Xeno::Resolver;
-        $DEFAULT_RESOLVER = $resolver;
-        $class;
+    our @EXPORT_OK   = qw[install resolve receipt xs_args xs_args_from_meta mb_args mb_args_from_meta env activate_env];
+    our %EXPORT_TAGS = ( dsl => \@EXPORT_OK );
+    #
+    field $store       : param : reader = undef;
+    field $target_abi  : param : reader = undef;
+    field $host_abi    : param : reader = undef;
+    field $no_system   : param : reader = undef;
+    field $dist_dirs   : param : reader = undef;
+    field $recipe_dirs : param : reader = undef;
+    field $repo_dir    : param : reader = undef;
+    field $repo        : param = undef;
+    field $probe_opts  : param : reader = {};
+    field $cmd_runner  : param : reader = undef;
+    #
+    ADJUST {
+        $host_abi   //= Xeno::ABI->host_abi;
+        $target_abi //= $host_abi;
+        $store      //= Xeno::Store->new;
+        $no_system  //= ( $ENV{XENO_NO_SYSTEM} ? true : false );
+    }
+    #
+    sub import ( $class, @args ) {
+        my ( $pkg, $file, $line ) = caller(0);
+        if ( !@args && $pkg eq 'main' && ( $file eq '-e' || $file eq '-' ) ) {
+            @args = (':dsl');
+        }
+        return unless @args;
+        $class->Exporter::export_to_level( 1, $class, @args );
     }
 
-    sub reset_resolver($class) {
-        undef $DEFAULT_RESOLVER;
-        $class;
-    }
-    sub install ( $class, $spec, %opts ) { $class->resolver->resolve( $spec, %opts ) }
-    sub ensure  ( $class, $spec, %opts ) { $class->install( $spec, %opts ) }
-
-    sub info ( $class, $spec, %opts ) {
-        $class->resolver->info( $spec, %opts );
+    sub export {
+        require Exporter;
+        goto &Exporter::export;
     }
 
-    sub test ( $class, $spec, %opts ) {
-        $class->resolver->resolve( $spec, %opts, skip_test => false, force => ( $opts{force} // true ) );
+    sub default ($class) {
+        state $inst;
+        return $inst //= $class->new;
     }
 
-    sub cflags ( $class, $spec, %opts ) {
-        my $r = $class->ensure( $spec, %opts );
-        return $r->cflags_string(%opts);
+    method repo () {
+        return $repo //= Xeno::Repo->new( ( defined $recipe_dirs ? ( local_dirs => $recipe_dirs ) : () ) );
     }
 
-    sub libs ( $class, $spec, %opts ) {
-        my $r = $class->ensure( $spec, %opts );
-        return $r->libs_string(%opts);
+    sub _dispatch ( $class_or_self, @args ) {
+        if ( blessed($class_or_self) && $class_or_self isa Xeno ) {
+            return ( $class_or_self, @args );
+        }
+        if ( defined $class_or_self && !ref($class_or_self) && $class_or_self eq __PACKAGE__ ) {
+            return ( __PACKAGE__->default, @args );
+        }
+        return ( __PACKAGE__->default, $class_or_self, @args );
     }
 
-    sub ffi_libs ( $class, $spec, %opts ) {
-        my $r = $class->ensure( $spec, %opts );
+    sub perl_abi ( $class = __PACKAGE__, %ov ) {
+        return Xeno::ABI->perl_abi(%ov);
+    }
+
+    sub _provider_registry () {
+        return Xeno::Provider->registry;
+    }
+
+    sub providers ( $self_or_class, %opts ) {
+        my ( $self, %rest ) = ( blessed($self_or_class) && $self_or_class isa Xeno ) ? ( $self_or_class, %opts ) : ( undef, %opts );
+        my @all = _provider_registry();
+        return @all if $rest{all};
+        my $abi = $rest{abi} // ( defined $self ? $self->target_abi : Xeno::ABI->host_abi );
+        return grep {
+            my $oses = $_->{os};
+            ( grep { $_ eq 'all' || $abi->is_plat($_) } @$oses ) ? true : false;
+        } @all;
+    }
+
+    method _make_resolver (%ov) {
+        my $abi                = $ov{abi} // $ov{target_abi} // $target_abi;
+        my $effective_repo_dir = exists $ov{repo_dir} ? $ov{repo_dir} : $repo_dir;
+        my $repo_obj = exists $ov{repo} ? $ov{repo} : ( defined($effective_repo_dir) && $effective_repo_dir eq '' ? undef : $repo // $self->repo );
+        return Xeno::Resolver->new(
+            store      => $store,
+            target_abi => $abi,
+            host_abi   => $ov{host_abi}  // $host_abi,
+            no_system  => $ov{no_system} // $no_system,
+            dist_dirs  => $ov{dist_dirs} // $dist_dirs,
+            ( defined( $ov{dist_recipe_dirs} ) ? ( dist_recipe_dirs => $ov{dist_recipe_dirs} ) : () ),
+            recipe_dirs        => $ov{recipe_dirs} // $recipe_dirs,
+            repo_dir           => $effective_repo_dir,
+            repo               => $repo_obj,
+            probe_opts         => $ov{probe_opts}         // $probe_opts,
+            fallback_providers => $ov{fallback_providers} // ['xrepo'],
+            ( exists $ov{preflight} ? ( preflight => $ov{preflight} ) : defined( $ov{cmd_runner} // $cmd_runner ) ? ( preflight => false ) : () ),
+            ( exists $ov{prune_reused_tools} ? ( prune_reused_tools => $ov{prune_reused_tools} ) : () )
+        );
+    }
+
+    method _make_builder (%ov) {
+        my $res = $self->_make_resolver(%ov);
+        my $weak_builder;
+        my $builder = Xeno::Build->new(
+            store              => $store,
+            cmd_runner         => $ov{cmd_runner} // $cmd_runner,
+            provider_installer => sub ( $node, $deps, $tools ) {
+                my $p    = $node->{provider};
+                my $inst = eval { $res->get_provider($p) };
+                if ( my $err = $@ ) {
+                    die "Provider '${p}::' installer is not available for '$node->{name}': $err";
+                }
+                my $env_href
+                    = ( defined($weak_builder) && ( ( $deps && @$deps ) || ( $tools && @$tools ) ) ) ?
+                    $weak_builder->build_environment( $node->{abi}, $deps // [], $tools // [] ) :
+                    undef;
+                local %ENV = $env_href->%* if defined $env_href;
+                return $inst->install( $node->{spec}, abi => $node->{abi} );
+            }
+        );
+        $weak_builder = $builder;
+        weaken $weak_builder;
+        return $builder;
+    }
+
+    method _split_specs_and_opts (@args) {
+        my ( @specs, %opts );
+        while (@args) {
+            my $a = shift @args;
+            if ( !ref($a) &&
+                defined($a) &&
+                $a
+                =~ /\A(?:abi|target_abi|host_abi|target|plat|arch|linkage|sysroot|no_system|dist_dirs|recipe_dirs|repo_dir|pin_roots|with|without|opts|version|provider|components|msvc|external|static|rpath|os|locked|strict|lockfile|force|skip_test|base_env|dist_recipe_dirs)\z/
+                && @args ) {
+                $opts{$a} = shift @args;
+            }
+            elsif ( ref($a) eq 'HASH' ) {
+                %opts = ( %opts, %$a );
+            }
+            elsif ( ref($a) eq 'ARRAY' ) {
+                push @specs, @$a;
+            }
+            else {
+                push @specs, $a;
+            }
+        }
+        return ( \@specs, \%opts );
+    }
+
+    sub install ( $first, @rest ) {
+        my ( $self,      @args ) = _dispatch( $first, @rest );
+        my ( $raw_specs, $opts ) = $self->_split_specs_and_opts(@args);
+        my @specs = map {
+            my $sp = $_ isa Xeno::Spec ? $_ : Xeno::Spec->parse($_);
+            ( $opts->{with} || $opts->{without} || $opts->{opts} || $opts->{version} || $opts->{provider} || $opts->{components} ) ?
+                $sp->with_overrides( map { exists $opts->{$_} ? ( $_ => $opts->{$_} ) : () } qw[with without opts version provider components] ) :
+                $sp;
+        } @$raw_specs;
+        die "install() requires at least one spec\n" unless @specs || $opts->{locked};
+        my $resolver = $self->_make_resolver(%$opts);
+        my $plan
+            = $opts->{locked} ?
+            Xeno::Lockfile->read_file( $opts->{lockfile} // 'xeno.lock' )
+            ->to_plan( $resolver, strict => exists $opts->{strict} ? $opts->{strict} : true, target_abi => $resolver->target_abi ) :
+            $resolver->plan(@specs);
+        my $builder = $self->_make_builder(%$opts);
+        my $built   = $builder->build_plan(
+            $plan,
+            pin_roots => exists $opts->{pin_roots} ? $opts->{pin_roots} : true,
+            force     => $opts->{force}     // false,
+            skip_test => $opts->{skip_test} // false
+        );
+        my @root_keys  = ( $plan->{roots}    // [] )->@*;
+        my @root_specs = ( $plan->{requests} // [] )->@*;
+        my @closures;
+
+        if (@$raw_specs) {
+            for my $i ( 0 .. $#$raw_specs ) {
+                my $sp = $specs[$i];
+                my $rk;
+                if ( $opts->{locked} ) {
+                    ($rk) = grep { ( $plan->{nodes}{$_}{name} // '' ) eq $sp->name } @root_keys;
+                    $rk //= ( grep { $plan->{nodes}{$_}{role} eq 'target' && $plan->{nodes}{$_}{name} eq $sp->name } $plan->{order}->@* )[0];
+                    die "Locked plan does not contain requested package '" . $sp->name . "'\n" unless defined $rk;
+                }
+                else {
+                    $rk = $root_keys[$i];
+                }
+                my $root         = $built->{receipts}{$rk};
+                my @dep_receipts = _collect_target_deps( $rk, $plan, $built->{receipts} );
+                if ( $sp->has_components ) {
+                    $root = $root->for_components( $sp->components );
+                }
+                elsif ( $root->has_components ) {
+                    my @def_comp = ( $plan->{nodes}{$rk}{default_components} // [] )->@*;
+                    $root = $root->for_components(@def_comp) if @def_comp;
+                }
+                my $combined = @dep_receipts ? $root->combine(@dep_receipts) : $root;
+                push @closures, $combined;
+            }
+        }
+        else {
+            for my $i ( 0 .. $#root_keys ) {
+                my $rk           = $root_keys[$i];
+                my $root         = $built->{receipts}{$rk} // next;
+                my $sp           = $root_specs[$i]         // $plan->{nodes}{$rk}{spec};
+                my @dep_receipts = _collect_target_deps( $rk, $plan, $built->{receipts} );
+                if ( defined($sp) && $sp->has_components ) {
+                    $root = $root->for_components( $sp->components );
+                }
+                elsif ( $root->has_components ) {
+                    my @def_comp = ( $plan->{nodes}{$rk}{default_components} // [] )->@*;
+                    $root = $root->for_components(@def_comp) if @def_comp;
+                }
+                my $combined = @dep_receipts ? $root->combine(@dep_receipts) : $root;
+                push @closures, $combined;
+            }
+        }
+        return wantarray ? @closures : ( @closures > 1 ? $closures[0]->combine( @closures[ 1 .. $#closures ] ) : $closures[0] );
+    }
+
+    sub _collect_target_deps ( $root_key, $plan, $receipts ) {
+        my ( %seen, @deps );
+        $seen{$root_key} = true;
+        my @queue = grep { $_->{role} eq 'target' && !$_->{private} } ( $plan->{nodes}{$root_key}{edges} // [] )->@*;
+        while ( my $e = shift @queue ) {
+            my $ek = $e->{key};
+            next if $seen{$ek}++;
+            push @deps, $receipts->{$ek} if defined $receipts->{$ek};
+            push @queue, grep { $_->{role} eq 'target' && !$_->{private} } ( $plan->{nodes}{$ek}{edges} // [] )->@*;
+        }
+        return @deps;
+    }
+
+    sub resolve ( $first, @rest ) {
+        my ( $self, @args ) = _dispatch( $first, @rest );
+        return $self->install( @args, pin_roots => false );
+    }
+
+    sub receipt ( $first, @rest ) {
+        my ( $self, @args ) = _dispatch( $first, @rest );
+        return scalar $self->resolve(@args);
+    }
+
+    sub ensure ( $first, @rest ) {
+        my ( $self, @args ) = _dispatch( $first, @rest );
+        return $self->install(@args);
+    }
+
+    sub info ( $first, @rest ) {
+        my ( $self, @args ) = _dispatch( $first, @rest );
+        return scalar $self->receipt(@args);
+    }
+
+    sub test ( $first, @rest ) {
+        my ( $self,      @args ) = _dispatch( $first, @rest );
+        my ( $raw_specs, $opts ) = $self->_split_specs_and_opts(@args);
+        die "test() requires at least one spec\n" unless @$raw_specs;
+        my @specs = map {
+            my $sp = $_ isa Xeno::Spec ? $_ : Xeno::Spec->parse($_);
+            ( $opts->{with} || $opts->{without} || $opts->{opts} || $opts->{version} || $opts->{provider} || $opts->{components} ) ?
+                $sp->with_overrides( map { exists $opts->{$_} ? ( $_ => $opts->{$_} ) : () } qw[with without opts version provider components] ) :
+                $sp;
+        } @$raw_specs;
+        my $resolver = $self->_make_resolver( %$opts, prune_reused_tools => false );
+        my $plan     = $resolver->plan(@specs);
+        for my $key ( $plan->{order}->@* ) {
+            my $node = $plan->{nodes}{$key};
+            $node->{action} = 'build' if $node->{action} eq 'reuse_store' && defined $node->{recipe};
+        }
+        my $builder = $self->_make_builder(%$opts);
+        my $built   = $builder->build_plan(
+            $plan,
+            pin_roots   => exists $opts->{pin_roots} ? $opts->{pin_roots} : true,
+            force       => true,
+            skip_test   => $opts->{skip_test} // false,
+            strict_test => true
+        );
+        my @receipts = map { $built->{receipts}{$_} } $plan->{roots}->@*;
+        return wantarray ? @receipts : ( @receipts > 1 ? $receipts[0]->combine( @receipts[ 1 .. $#receipts ] ) : $receipts[0] );
+    }
+
+    sub cflags ( $first, @rest ) {
+        my ( $self,  @args ) = _dispatch( $first, @rest );
+        my ( $specs, $opts ) = $self->_split_specs_and_opts(@args);
+        my $r = scalar $self->receipt( @$specs, %$opts );
+        return $r->cflags_string(%$opts);
+    }
+
+    sub libs ( $first, @rest ) {
+        my ( $self,  @args ) = _dispatch( $first, @rest );
+        my ( $specs, $opts ) = $self->_split_specs_and_opts(@args);
+        my $r = scalar $self->receipt( @$specs, %$opts );
+        return $r->libs_string(%$opts);
+    }
+
+    sub ffi_libs ( $first, @rest ) {
+        my ( $self,  @args ) = _dispatch( $first, @rest );
+        my ( $specs, $opts ) = $self->_split_specs_and_opts(@args);
+        my $r = scalar $self->receipt( @$specs, %$opts );
         return wantarray ? $r->ffi_libs : $r->primary_shared_lib;
     }
 
-    sub xs_args ( $class, $spec, %opts ) {
-        my $r = $class->ensure( $spec, %opts );
-        return $r->xs_args(%opts);
-    }
-    sub search    ( $class, $pattern = '', %opts ) { $class->resolver->repo->search( $pattern, %opts ) }
-    sub list      ( $class, %filter )              { $class->resolver->store->list(%filter) }
-    sub update    ( $class, %opts )                { $class->resolver->repo->update(%opts) }
-    sub providers ( $class, %opts )                { $class->resolver->list_providers(%opts) }
-
-    sub lock ( $class, $specs, %opts ) {
-        my $file     = delete $opts{file} // 'exotic.lock';
-        my $existing = ( $opts{merge} && -f $file ) ? Exotic::Lockfile->read_file($file) : undef;
-        my $lock     = Exotic::Lockfile->generate( $class->resolver, ( ref($specs) eq 'ARRAY' ? $specs : [$specs] ),
-            %opts, ( $existing ? ( existing => $existing ) : () ) );
-        $lock->write_file($file) unless $opts{no_write};
-        return $lock;
-    }
-
-    sub install_locked ( $class, $file = 'exotic.lock', %opts ) {
-        my $lock = Exotic::Lockfile->read_file($file);
-        return $lock->install( $class->resolver, %opts );
-    }
-
-    sub env_for ( $class, $specs, %opts ) {
-        my $base      = delete $opts{base_env} // \%ENV;
-        my @spec_list = ref($specs) eq 'ARRAY' ? $specs->@* : ($specs);
-        die "env_for requires at least one package spec\n" unless @spec_list;
-        my @receipts = map { $class->ensure( $_, %opts ) } @spec_list;
-        my ( $first, @rest ) = @receipts;
-        my $combined = @rest ? $first->combine(@rest) : $first;
-        my $merged   = $combined->build_env($base);
+    sub env_for ( $first, @rest ) {
+        my ( $self,  @args ) = _dispatch( $first, @rest );
+        my ( $specs, $opts ) = $self->_split_specs_and_opts(@args);
+        my $base = delete $opts->{base_env} // \%ENV;
+        die "env_for() requires at least one spec\n" unless @$specs;
+        my $combined = scalar $self->resolve( @$specs, %$opts );
+        my $merged   = $combined->build_env( $base, %$opts );
         my %delta;
-
         for my $k ( sort keys $merged->%* ) {
-            next if exists $base->{$k} && defined $base->{$k} && defined $merged->{$k} && $base->{$k} eq $merged->{$k};
+            next if exists $base->{$k} && defined( $base->{$k} ) && defined( $merged->{$k} ) && $base->{$k} eq $merged->{$k};
             $delta{$k} = $merged->{$k};
         }
         return ( $combined, $merged, \%delta );
     }
 
-    sub fetch_info ( $class, $spec, %opts ) {
-        my $r = $class->ensure( $spec, %opts );
-        { includedirs => [ $r->include_dirs ], linkdirs => [ $r->lib_dirs ], links => [ $r->libs ], defines => [ $r->defines ] };
+    sub fetch_info ( $first, @rest ) {
+        my ( $self,  @args ) = _dispatch( $first, @rest );
+        my ( $specs, $opts ) = $self->_split_specs_and_opts(@args);
+        my $r = scalar $self->receipt( @$specs, %$opts );
+        return { includedirs => [ $r->include_dirs ], linkdirs => [ $r->lib_dirs ], links => [ $r->libs ], defines => [ $r->defines ] };
     }
 
-    sub export_package ( $class, $spec, $dest, %opts ) {
-        $class->resolver->store->export_slot( $class->ensure( $spec, %opts ), $dest );
+    sub xs_args ( $first, @rest ) {
+        my ( $self, @args )      = _dispatch( $first, @rest );
+        my ( $raw_specs, $opts ) = $self->_split_specs_and_opts(@args);
+        my $xs_abi    = $opts->{abi} // $opts->{target_abi} // __PACKAGE__->perl_abi;
+        my $r         = scalar $self->resolve( @$raw_specs, %$opts, abi => $xs_abi );
+        my %proj_opts = map { exists $opts->{$_} ? ( $_ => $opts->{$_} ) : () } qw[msvc external static rpath os];
+        $proj_opts{msvc} //= ( $xs_abi->is_windows && !$xs_abi->is_mingw ) ? true : false;
+        return $r->xs_args(%proj_opts);
+    }
+    my sub _split_optional_path_and_opts (@args) {
+        return ( undef,    () ) unless @args;
+        return ( undef,    map {%$_} @args ) if ref( $args[0] ) eq 'HASH';
+        return ( $args[0], %{ $args[1] } )   if @args == 2 && ref( $args[1] ) eq 'HASH';
+        if ( @args % 2 == 1 ) {
+            my $path = shift @args;
+            return ( $path, @args );
+        }
+        return ( undef, @args );
     }
 
-    sub import_package ( $class, $src, %opts ) {
-        $class->resolver->store->import_slot( $src, %opts );
+    sub xs_args_from_meta ( $first = undef, @rest ) {
+        my ( $self,      @args ) = defined($first) ? _dispatch( $first, @rest ) : ( __PACKAGE__->default );
+        my ( $meta_path, %opts ) = _split_optional_path_and_opts(@args);
+        $meta_path //= Xeno::Meta->find_meta('.') // die "No META.json or MYMETA.json found\n";
+        my $meta      = Xeno::Meta->from_file($meta_path) // die "No 'x_xeno' section found in '$meta_path'\n";
+        my $xs_abi    = $opts{abi} // $opts{target_abi} // __PACKAGE__->perl_abi;
+        my $specs     = $meta->resolve_specs( $xs_abi, host_abi => $self->host_abi );
+        my @all_specs = ( $specs->{requires}->@*, $specs->{requires_tool}->@* );
+        return () unless @all_specs;
+        my @dist_dirs  = ( $meta->base_dir, ( $opts{dist_dirs} ? $opts{dist_dirs}->@* : () ) );
+        my @dist_rdirs = (
+            ( defined( $specs->{recipes_dir} ) && $specs->{recipes_dir} ne '' ? ( $specs->{recipes_dir} )   : () ),
+            ( $opts{dist_recipe_dirs}                                         ? $opts{dist_recipe_dirs}->@* : () )
+        );
+        my @rdirs = (
+            ( defined( $specs->{recipes_dir} ) && $specs->{recipes_dir} ne '' ? ( $specs->{recipes_dir} ) : () ),
+            ( $opts{recipe_dirs}                                              ? $opts{recipe_dirs}->@*    : () ),
+            ( defined( $self->recipe_dirs )                                   ? $self->recipe_dirs->@*    : () )
+        );
+        my %meta_ov
+            = ( dist_dirs => \@dist_dirs, ( @dist_rdirs ? ( dist_recipe_dirs => \@dist_rdirs ) : () ), ( @rdirs ? ( recipe_dirs => \@rdirs ) : () ) );
+        my @lib_specs = $specs->{requires}->@*;
+        $self->resolve( $specs->{requires_tool}->@*, %opts, abi => $self->host_abi, \%meta_ov ) if $specs->{requires_tool}->@*;
+        return () unless @lib_specs;
+        return $self->xs_args( @lib_specs, %opts, abi => $xs_abi, \%meta_ov );
     }
 
-    class Xeno::File { }
-
-    class Xeno::Language {
-        method check_main($source) {...}
-        method load()              {...}
-        method xeno ()             {...}
+    sub mb_args ( $first, @rest ) {
+        my ( $self, @args )      = _dispatch( $first, @rest );
+        my ( $raw_specs, $opts ) = $self->_split_specs_and_opts(@args);
+        my $xs_abi    = $opts->{abi} // $opts->{target_abi} // __PACKAGE__->perl_abi;
+        my $r         = scalar $self->resolve( @$raw_specs, %$opts, abi => $xs_abi );
+        my %proj_opts = map { exists $opts->{$_} ? ( $_ => $opts->{$_} ) : () } qw[msvc external static rpath os];
+        $proj_opts{msvc} //= ( $xs_abi->is_windows && !$xs_abi->is_mingw ) ? true : false;
+        return $r->mb_args(%proj_opts);
     }
 
-    class Xeno::Language::ascendc : isa(Xeno::Language) { }
-
-    class Xeno::Language::asm : isa(Xeno::Language) { }
-
-    class Xeno::Language::cpp : isa(Xeno::Language) { }
-
-    class Xeno::Language::c : isa(Xeno::Language) { }
-
-    class Xeno::Language::csharp : isa(Xeno::Language) { }
-
-    class Xeno::Language::cuda : isa(Xeno::Language) { }
-
-    class Xeno::Language::dlang : isa(Xeno::Language) { }
-
-    class Xeno::Language::fortran : isa(Xeno::Language) { }
-
-    class Xeno::Language::golang : isa(Xeno::Language) { }
-
-    class Xeno::Language::kotlin : isa(Xeno::Language) { }
-
-    class Xeno::Language::msrc : isa(Xeno::Language) { }
-
-    class Xeno::Language::nim : isa(Xeno::Language) { }
-
-    class Xeno::Language::objcpp : isa(Xeno::Language) { }
-
-    class Xeno::Language::pascal : isa(Xeno::Language) { }
-
-    class Xeno::Language::perl : isa(Xeno::Language) { }
-
-    class Xeno::Language::rust : isa(Xeno::Language) { }
-
-    class Xeno::Language::swift : isa(Xeno::Language) { }
-
-    class Xeno::Language::zig : isa(Xeno::Language) { }
-    #
-    class Xeno::UX {
-        field $is_windows = ( $^O eq 'MSWin32' );
-        field $orig_mode_in;
-        field $orig_mode_out;
-        field $orig_cp;
-        field $h_in;
-        field $h_out;
-        field $termios;
-        field $orig_lflag;
-        field $raw_active    = false;
-        field $in_alt_screen = false;
-
-        # Accessibility
-        field $no_color       : reader : param = ( exists $ENV{NO_COLOR} && length( $ENV{NO_COLOR} ) > 0 ) || ( ( $ENV{TERM} // '' ) eq 'dumb' );
-        field $ascii_mode     : reader : param = ( $ENV{LANG} // '' ) !~ /utf-?8/i && ( $ENV{LC_ALL} // '' ) !~ /utf-?8/i && !$is_windows;
-        field $spinner_frames : reader : param
-            = $ascii_mode ? [ '[ - ]', '[ \\ ]', '[ | ]', '[ / ]' ] : [ '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏' ];
-
-        # Task Monitor State
-        field $tasks                 = [];
-        field $task_logs             = [];
-        field $task_max_logs : param = 4;
-        field $task_spinner_idx      = 0;
-        field $task_rendered_lines   = 0;
-        #
-        ADJUST {    # Windows UTF-8 code page setup (this persists for the entire process so...!)
-
-            # Crash protection...
-            $SIG{INT}     = sub { $self->cleanup_process(); exit 130; };
-            $SIG{TERM}    = sub { $self->cleanup_process(); exit 143; };
-            $SIG{HUP}     = sub { $self->cleanup_process(); exit 129; };
-            $SIG{__DIE__} = sub ($err) { $self->cleanup_process(); warn $err; exit 1; };
-            #
-            binmode STDOUT, ':encoding(UTF-8)';
-            binmode STDERR, ':encoding(UTF-8)';
-            binmode STDIN;
-            #
-            return unless $is_windows;
-            state $done = 0;
-            return if $done;
-            $done = 1;
-            require Win32::API;
-            my $GetConsoleOutputCP = Win32::API->new( 'kernel32', 'UINT GetConsoleOutputCP()' );
-            my $SetConsoleOutputCP = Win32::API->new( 'kernel32', 'BOOL SetConsoleOutputCP(UINT wCodePageID)' );
-            my $SetConsoleCP       = Win32::API->new( 'kernel32', 'BOOL SetConsoleCP(UINT wCodePageID)' );
-            $orig_cp = $GetConsoleOutputCP->Call();
-            $SetConsoleOutputCP->Call(65001);
-            $SetConsoleCP->Call(65001);
-        }
-        method DESTROY { $self->cleanup_process }
-        #
-        method bold($s)    { $no_color ? $s : "\e[1m$s\e[0m" }
-        method dim($s)     { $no_color ? $s : "\e[2m$s\e[0m" }
-        method rev($s)     {"\e[7m$s\e[0m"}
-        method red($s)     { $no_color ? $s : "\e[31m$s\e[0m" }
-        method green($s)   { $no_color ? $s : "\e[32m$s\e[0m" }
-        method yellow($s)  { $no_color ? $s : "\e[33m$s\e[0m" }
-        method magenta($s) { $no_color ? $s : "\e[35m$s\e[0m" }
-        method cyan($s)    { $no_color ? $s : "\e[36m$s\e[0m" }
-        method gray($s)    { $no_color ? $s : "\e[90m$s\e[0m" }
-        #
-        method is_interactive() { ( -t STDIN && -t STDOUT && !$self->is_ci() ) }
-        method is_ci()          { ( exists $ENV{CI} || exists $ENV{CONTINUOUS_INTEGRATION} ) }
-
-        method get_size() {
-            my ( $rows, $cols ) = !$is_windows && qx[stty size 2>/dev/null] =~ /^(\d+)\s+(\d+)$/ ? ( $1, $2 ) : ( 24, 80 );
-            $rows = $ENV{LINES}   if defined $ENV{LINES}   && $ENV{LINES}   =~ /^\d+$/;
-            $cols = $ENV{COLUMNS} if defined $ENV{COLUMNS} && $ENV{COLUMNS} =~ /^\d+$/;
-            return ( $rows, $cols );
-        }
-        method show_cursor() { print "\e[?25h" if $self->is_interactive; }
-        method hide_cursor() { print "\e[?25l" if $self->is_interactive; }
-
-        method enter_alt_screen() {
-            return if $in_alt_screen || !$self->is_interactive;
-            print "\e[?1049h\e[H";
-            $in_alt_screen = 1;
-        }
-
-        method leave_alt_screen() {
-            return if !$in_alt_screen;
-            print "\e[?1049l";
-            $in_alt_screen = 0;
-        }
-
-        method enable_raw() {
-            return if $raw_active || !$self->is_interactive;
-            if ($is_windows) {
-                require Win32::API;
-                my $GetStdHandle   = Win32::API->new( 'kernel32', 'HANDLE GetStdHandle(DWORD nStdHandle)' );
-                my $GetConsoleMode = Win32::API->new( 'kernel32', 'BOOL GetConsoleMode(HANDLE hConsoleHandle, LPDWORD lpMode)' );
-                my $SetConsoleMode = Win32::API->new( 'kernel32', 'BOOL SetConsoleMode(HANDLE hConsoleHandle, DWORD dwMode)' );
-                $h_in  = $GetStdHandle->Call(-10);
-                $h_out = $GetStdHandle->Call(-11);
-                my $buf_in  = pack 'L', 0;
-                my $buf_out = pack 'L', 0;
-                $GetConsoleMode->Call( $h_in,  $buf_in );
-                $GetConsoleMode->Call( $h_out, $buf_out );
-                $orig_mode_in  = unpack 'L', $buf_in;
-                $orig_mode_out = unpack 'L', $buf_out;
-                my $raw_in  = ( $orig_mode_in & ~( 0x0002 | 0x0004 ) ) | 0x0200;
-                my $raw_out = $orig_mode_out | 0x0004;
-                $SetConsoleMode->Call( $h_in,  $raw_in );
-                $SetConsoleMode->Call( $h_out, $raw_out );
-            }
-            else {
-                require POSIX;
-                $termios = POSIX::Termios->new;
-                $termios->getattr( fileno STDIN );
-                $orig_lflag = $termios->getlflag;
-                $termios->setlflag( $orig_lflag & ~( POSIX::ECHO() | POSIX::ICANON() ) );
-                $termios->setattr( fileno STDIN, POSIX::TCSANOW() );
-            }
-            $self->hide_cursor();
-            $raw_active = 1;
-        }
-
-        method restore() {
-            $self->leave_alt_screen();
-            $self->show_cursor();
-            if ($is_windows) {
-                require Win32::API;
-                if ( defined $orig_mode_in ) {
-                    my $SetConsoleMode = Win32::API->new( 'kernel32', 'BOOL SetConsoleMode(HANDLE hConsoleHandle, DWORD dwMode)' );
-                    $SetConsoleMode->Call( $h_in,  $orig_mode_in );
-                    $SetConsoleMode->Call( $h_out, $orig_mode_out );
-                }
-            }
-            elsif ( defined $termios && $raw_active ) {
-                $termios->setlflag($orig_lflag);
-                $termios->setattr( fileno(STDIN), POSIX::TCSANOW() );
-            }
-            $raw_active = 0;
-        }
-
-        method cleanup_process() {
-            $self->restore();
-            if ( $is_windows && defined $orig_cp ) {
-                require Win32::API;
-                my $SetConsoleOutputCP = Win32::API->new( 'kernel32', 'BOOL SetConsoleOutputCP(UINT wCodePageID)' );
-                my $SetConsoleCP       = Win32::API->new( 'kernel32', 'BOOL SetConsoleCP(UINT wCodePageID)' );
-                $SetConsoleOutputCP->Call($orig_cp);
-                $SetConsoleCP->Call($orig_cp);
-            }
-        }
-
-        method read_key( $timeout = undef ) {
-            my $rin = '';
-            vec( $rin, fileno STDIN, 1 ) = 1;
-            if ( defined $timeout ) {
-                my $found = select( my $rout = $rin, undef, undef, $timeout );
-                return undef unless $found;
-            }
-            sysread STDIN, my ($char), 1;
-            return undef unless defined $char && length($char);
-            if ( $char eq "\e" ) {
-                my $rin2 = '';
-                vec( $rin2, fileno STDIN, 1 ) = 1;
-                if ( select( my $rout2 = $rin2, undef, undef, 0.04 ) ) {
-                    sysread STDIN, my ($c2), 1;
-                    if ( $c2 eq '[' ) {
-                        sysread STDIN, my ($c3), 1;
-                        return 'UP'    if $c3 eq 'A';
-                        return 'DOWN'  if $c3 eq 'B';
-                        return 'RIGHT' if $c3 eq 'C';
-                        return 'LEFT'  if $c3 eq 'D';
-                    }
-                }
-                return 'ESC';
-            }
-            return 'ENTER'     if $char eq "\n"   || $char eq "\r";
-            return 'BACKSPACE' if $char eq "\x7f" || $char eq "\x08";
-            return 'TAB'       if $char eq "\t";
-            return 'SPACE'     if $char eq ' ';
-            return 'CTRL_C'    if $char eq "\x03";
-            my $byte  = ord $char;
-            my $extra = 0;
-            if    ( ( $byte & 0xE0 ) == 0xC0 ) { $extra = 1; }
-            elsif ( ( $byte & 0xF0 ) == 0xE0 ) { $extra = 2; }
-            elsif ( ( $byte & 0xF8 ) == 0xF0 ) { $extra = 3; }
-
-            if ( $extra > 0 ) {
-                sysread STDIN, my ($tail), $extra;
-                my $seq = $char . $tail;
-                utf8::decode($seq);
-                return $seq;
-            }
-            return $char;
-        }
-
-        method sym($name) {
-            state $palette = {
-                branch_item => $ascii_mode ? '|-- ' : '├── ',
-                branch_last => $ascii_mode ? '\-- ' : '└── ',
-                branch_vert => $ascii_mode ? '|   ' : '│   ',
-                branch_none => '    ',
-                node_open   => $ascii_mode ? '[-] '  : '▾ ',
-                node_close  => $ascii_mode ? '[+] '  : '▸ ',
-                node_leaf   => $ascii_mode ? ' *  '  : ' • ',
-                pass_icon   => $ascii_mode ? '[OK]'  : '✔',
-                fail_icon   => $ascii_mode ? '[ERR]' : '✖',
-                wait_icon   => $ascii_mode ? '[-]'   : '•',
-                rule_char   => $ascii_mode ? '-'     : '─',
-                scroll_up   => $ascii_mode ? '^'     : '▲',
-                scroll_down => $ascii_mode ? 'v'     : '▼'
-            };
-            return $palette->{$name} // '?';
-        }
-
-        method ask_bool( $prompt, $default = true ) {
-            return $default unless $self->is_interactive();
-            $self->enable_raw();
-            $self->hide_cursor();
-            my $hint = $default ? '[Y/n]' : '[y/N]';
-            printf '%s %s ', $prompt, $self->gray($hint);
-            while (1) {
-                my $k = $self->read_key();
-                exit 1 if $k eq 'CTRL_C';
-                if ( $k eq 'ENTER' ) {
-                    print $default ? "yes\n" : "no\n";
-                    return $default;
-                }
-                elsif ( lc $k eq 'y' ) {
-                    print "yes\n";
-                    return true;
-                }
-                elsif ( lc $k eq 'n' ) {
-                    print "no\n";
-                    return false;
-                }
-            }
-        }
-
-        method ask_string( $prompt, $default = '' ) {
-            return $default unless $self->is_interactive();
-            $self->enable_raw();
-            my $buffer     = '';
-            my $cursor_pos = 0;
-            my $render     = sub {
-                my $out = "\e[?25l\r\e[2K" . $self->bold($prompt) . ': ';
-                if ( length($buffer) == 0 && length($default) > 0 ) {
-                    $out .= $self->gray($default) . "\e[" . length($default) . 'D';
-                }
-                else {
-                    $out .= $buffer;
-                    my $shift = length($buffer) - $cursor_pos;
-                    $out .= "\e[${shift}D" if $shift > 0;
-                }
-                $out .= "\e[?25h";
-                print $out;
-            };
-            $render->();
-            while (1) {
-                my $k = $self->read_key();
-                exit 1 if $k eq 'CTRL_C';
-                if ( $k eq 'ENTER' ) {
-                    $self->hide_cursor();
-                    my $res = length($buffer) ? $buffer : $default;
-                    print "\r\e[2K" . $self->bold($prompt) . ': ' . $self->green($res) . "\n";
-                    return $res;
-                }
-                elsif ( $k eq 'LEFT' ) {
-                    $cursor_pos-- if $cursor_pos > 0;
-                }
-                elsif ( $k eq 'RIGHT' ) {
-                    $cursor_pos++ if $cursor_pos < length($buffer);
-                }
-                elsif ( $k eq 'BACKSPACE' ) {
-                    if ( $cursor_pos > 0 ) {
-                        substr $buffer, $cursor_pos - 1, 1, '';
-                        $cursor_pos--;
-                    }
-                }
-                elsif ( $k eq 'SPACE' || ( length($k) == 1 && ord($k) >= 32 ) ) {
-                    my $char_to_insert = ( $k eq 'SPACE' ) ? ' ' : $k;
-                    substr $buffer, $cursor_pos, 0, $char_to_insert;
-                    $cursor_pos++;
-                }
-                $render->();
-            }
-        }
-
-        method select( $title, @options ) {
-            return $options[0] unless $self->is_interactive();
-            $self->enable_raw();
-            $self->hide_cursor();
-            my $selected = 0;
-            my $lines    = scalar @options;
-            print $self->bold($title) . "\n" . ( "\n" x $lines );
-            while (1) {
-                print "\e[${lines}A";
-                for my $i ( 0 .. $#options ) {
-                    print "\r\e[2K";
-                    my $opt_str = sprintf '  %-30s', $options[$i];
-                    say $i == $selected ? $self->cyan('>') . ' ' . $self->rev($opt_str) : '  ' . $self->gray( $options[$i] );
-                }
-                my $k = $self->read_key();
-                exit 1 if $k eq 'CTRL_C';
-                if ( $k eq 'UP' ) {
-                    $selected = ( $selected - 1 ) % @options;
-                }
-                elsif ( $k eq 'DOWN' ) {
-                    $selected = ( $selected + 1 ) % @options;
-                }
-                elsif ( $k eq 'ENTER' ) {
-                    return $options[$selected];
-                }
-            }
-        }
-
-        method toggle_tree( $title, $input_items ) {
-
-            # Normalize input (Determine format once at root level)
-            my $is_nested_input = grep { exists $_->{children} } @$input_items;
-            my sub process_nested ( $items, $parent_id = undef ) {
-                my @res;
-                for my $it (@$items) {
-                    my $node = {%$it};
-
-                    # Crucial: assign parent_id to leaf nodes as well!
-                    $node->{depends_on} //= $parent_id if defined $parent_id;
-                    $node->{children} = $it->{children} && ref( $it->{children} ) eq 'ARRAY' ? [ __SUB__->( $it->{children}, $node->{id} ) ] : [];
-                    push @res, $node;
-                }
-                return @res;
-            }
-            my sub process_flat ($items) {
-                my %nodes = map { $_->{id} => { %$_, children => [] } } @$items;
-                my @roots;
-                for my $it (@$items) {
-                    my $id = $it->{id};
-                    if ( my $pid = $it->{depends_on} ) {
-                        if ( $nodes{$pid} ) {
-                            push @{ $nodes{$pid}{children} }, $nodes{$id};
-                        }
-                        else {
-                            push @roots, $nodes{$id};
-                        }
-                    }
-                    else {
-                        push @roots, $nodes{$id};
-                    }
-                }
-                return @roots;
-            }
-            my @tree = $is_nested_input ? process_nested($input_items) : process_flat($input_items);
-
-            # Flatten tree into display order with connected branch lines
-            my sub flatten_tree ( $node, $prefix = '', $is_last = 1, $is_root = 1 ) {
-                my @flat;
-                my $branch       = '';
-                my $child_prefix = $prefix;
-                if ( !$is_root ) {
-                    $branch = $is_last ? $self->sym('branch_last') : $self->sym('branch_item');
-                    $child_prefix .= $is_last ? $self->sym('branch_none') : $self->sym('branch_vert');
-                }
-                push @flat, { node => $node, prefix => $prefix . $branch };
-                my $children = $node->{children} // [];
-                for my $i ( 0 .. $#$children ) {
-                    my $last = ( $i == $#$children );
-                    push @flat, __SUB__->( $children->[$i], $child_prefix, $last, 0 );
-                }
-                return @flat;
-            }
-            my @entries    = map { flatten_tree( $tree[$_], '', ( $_ == $#tree ), 1 ) } 0 .. $#tree;
-            my @flat_nodes = map { $_->{node} } @entries;
-            my %node_map   = map { $_->{id} => $_ } @flat_nodes;
-            #
-            my $is_active;
-            $is_active = sub ($node) {
-                return 0 unless $node->{val};
-                if ( my $pid = $node->{depends_on} ) {
-                    my $parent = $node_map{$pid};
-                    return 0 if !$parent || !$is_active->($parent);
-                }
-                return 1;
-            };
-            my sub is_disabled ($node) {
-                if ( my $pid = $node->{depends_on} ) {
-                    my $parent = $node_map{$pid};
-                    return 1 if !$parent || !$is_active->($parent);
-                }
-                return 0;
-            }
-            return { map { $_->{id} => $is_active->($_) } @flat_nodes } unless $self->is_interactive();
-            #
-            $self->enable_raw();
-            $self->hide_cursor();
-            my $selected = 0;
-            my $lines    = scalar @entries;
-            print $self->bold($title) . ' ' . $self->gray('(SPACE toggles, ENTER confirms)') . ( "\n" x ( $lines + 1 ) );
-
-            # Ensure initial cursor starts on the first ENABLED item
-            if ( is_disabled( $entries[$selected]{node} ) ) {
-                for my $i ( 0 .. $#entries ) {
-                    if ( !is_disabled( $entries[$i]{node} ) ) {
-                        $selected = $i;
-                        last;
-                    }
-                }
-            }
-            while (1) {
-                print "\e[${lines}A";
-                for my $i ( 0 .. $#entries ) {
-                    my $entry    = $entries[$i];
-                    my $node     = $entry->{node};
-                    my $disabled = is_disabled($node);
-                    my $box      = $node->{val}        ? $self->green('[x]') : '[ ]';
-                    my $pointer  = ( $i == $selected ) ? $self->cyan('>')    : ' ';
-                    print "\r\e[2K$pointer ";
-                    if ($disabled) {
-                        say $entry->{prefix} . $self->gray("[-] $node->{label} (requires $node->{depends_on})");
-                    }
-                    else {
-                        my $lbl = ( $i == $selected ) ? $self->bold( $node->{label} ) : $node->{label};
-                        say "$entry->{prefix}$box $lbl";
-                    }
-                }
-                my $k = $self->read_key();
-                exit 1 if $k eq 'CTRL_C';
-
-                # Navigation: Skips disabled leaves at any depth level
-                if ( $k eq 'UP' ) {
-                    my $next = $selected;
-                    for ( 1 .. $#entries ) {
-                        $next = ( $next - 1 ) % @entries;
-                        if ( !is_disabled( $entries[$next]{node} ) ) {
-                            $selected = $next;
-                            last;
-                        }
-                    }
-                }
-                elsif ( $k eq 'DOWN' ) {
-                    my $next = $selected;
-                    for ( 1 .. $#entries ) {
-                        $next = ( $next + 1 ) % @entries;
-                        if ( !is_disabled( $entries[$next]{node} ) ) {
-                            $selected = $next;
-                            last;
-                        }
-                    }
-                }
-                elsif ( $k eq 'SPACE' ) {
-                    my $cur = $entries[$selected]{node};
-                    $cur->{val} = $cur->{val} ? 0 : 1 unless is_disabled($cur);
-                }
-                elsif ( $k eq 'ENTER' ) {
-                    return { map { $_->{id} => $is_active->($_) } @flat_nodes };
-                }
-            }
-        }
-
-        method _flatten_deps( $node, $prefix = '', $is_last = 1, $is_root = 1 ) {
-            my @list;
-            my $has_children = ( $node->{deps} && @{ $node->{deps} } > 0 );
-            $node->{collapsed} //= 0;
-            my $branch       = '';
-            my $child_prefix = $prefix;
-            if ( !$is_root ) {
-                $branch = $is_last ? $self->sym('branch_last') : $self->sym('branch_item');
-                $child_prefix .= $is_last ? $self->sym('branch_none') : $self->sym('branch_vert');
-            }
-            push @list, { node => $node, prefix => $prefix . $branch, has_children => $has_children };
-            if ( $has_children && !$node->{collapsed} ) {
-                my $children = $node->{deps};
-                for my $i ( 0 .. $#$children ) {
-                    my $last = ( $i == $#$children );
-                    push @list, $self->_flatten_deps( $children->[$i], $child_prefix, $last, 0 );
-                }
-            }
-            return @list;
-        }
-
-        method show_deps( $root, $use_alt = 0 ) {
-            return 1 unless $self->is_interactive();
-            $self->enter_alt_screen() if $use_alt;
-            $self->enable_raw();
-            $self->hide_cursor();
-
-            # Summary Counts
-            my %counts = ( install => 0, upgrade => 0, installed => 0 );
-            my @queue  = ($root);
-            while (@queue) {
-                my $n  = shift @queue;
-                my $st = lc( $n->{status} // 'install' );
-                $counts{$st}++ if exists $counts{$st};
-                push @queue, @{ $n->{deps} // [] };
-            }
-            my $summary = sprintf '%s (%d to install, %d to upgrade, %d cached/system)', $self->bold( "Plan for " . $self->cyan( $root->{name} ) ),
-                $counts{install}, $counts{upgrade}, $counts{installed};
-            my $selected       = 0;
-            my $scroll_offset  = 0;
-            my $rendered_lines = 0;
-            my $show_details   = 1;
-            while (1) {
-                my @flat = $self->_flatten_deps($root);
-                $selected = $#flat if $selected > $#flat;
-                $selected = 0      if $selected < 0;
-                my ( $term_rows, $term_cols ) = $self->get_size();
-                my $fixed_overhead = $show_details                        ? 11                               : 6;
-                my $max_window     = $term_rows > ( $fixed_overhead + 4 ) ? ( $term_rows - $fixed_overhead ) : 6;
-                if ( $selected < $scroll_offset ) {
-                    $scroll_offset = $selected;
-                }
-                elsif ( $selected >= $scroll_offset + $max_window ) {
-                    $scroll_offset = $selected - $max_window + 1;
-                }
-                if ( $#flat < $max_window ) {
-                    $scroll_offset = 0;
-                }
-                elsif ( $scroll_offset + $max_window > scalar(@flat) ) {
-                    $scroll_offset = scalar(@flat) - $max_window;
-                    $scroll_offset = 0 if $scroll_offset < 0;
-                }
-                if ( $rendered_lines > 0 && !$use_alt ) {
-                    print "\e[${rendered_lines}A";
-                }
-                elsif ($use_alt) {
-                    print "\e[H";
-                }
-                my $lines_drawn = 0;
-                #
-                say "\r\e[2K$summary";
-                say "\r\e[2K" . $self->gray( sprintf '  %-30s %-12s %-8s %-16s %s', qw[PACKAGE VERSION TYPE SOURCE STATUS] );
-                say "\r\e[2K" . $self->gray( $self->sym('rule_char') x 80 );
-                $lines_drawn += 3;
-                #
-                my $end_idx = ( $scroll_offset + $max_window - 1 ) < $#flat ? ( $scroll_offset + $max_window - 1 ) : $#flat;
-                for my $i ( $scroll_offset .. $end_idx ) {
-                    my $entry  = $flat[$i];
-                    my $n      = $entry->{node};
-                    my $is_sel = ( $i == $selected );
-                    my $icon
-                        = $entry->{has_children} ? ( $n->{collapsed} ? $self->sym('node_close') : $self->sym('node_open') ) : $self->sym('node_leaf');
-                    my $pkg_col = $entry->{prefix} . $icon . $n->{name};
-                    $pkg_col = substr( $pkg_col, 0, 27 ) . "..." if length($pkg_col) > 30;
-                    my $st = lc( $n->{status} // 'install' );
-                    my $badge
-                        = $st eq 'install' ? $self->green('[INSTALL]') :
-                        $st eq 'upgrade'   ? $self->yellow('[UPGRADE]') :
-                        $st eq 'installed' ? $self->gray('[CACHED]') :
-                        $st eq 'system'    ? $self->magenta('[SYSTEM]') :
-                        '[' . $st . ']';
-                    my $type_str = sprintf '%-8s', $n->{type} // 'local';
-                    $type_str = ( $n->{type} // '' ) eq 'system' ? $self->magenta($type_str) : $self->cyan($type_str);
-                    my $cell = sprintf '  %-30s', $pkg_col;
-                    print "\r\e[2K" . ( $is_sel ? $self->rev($cell) : $cell );
-                    printf " %-12s %s %-16s %s\n", $n->{version} // 'latest', $type_str, $n->{source} // 'default', $badge;
-                    $lines_drawn++;
-                }
-
-                # Scroll indicator
-                my $above      = $scroll_offset;
-                my $below      = $#flat - $end_idx;
-                my $scroll_msg = '';
-                $scroll_msg .= $self->sym('scroll_up') . " $above more above  " if $above > 0;
-                $scroll_msg .= $self->sym('scroll_down') . " $below more below" if $below > 0;
-                say "\r\e[2K" . $self->dim( '  ' . $scroll_msg );
-                $lines_drawn++;
-
-                # Details
-                if ( $show_details && @flat ) {
-                    my $cur        = $flat[$selected]->{node};
-                    my @prereqs    = map { $_->{name} } @{ $cur->{deps} // [] };
-                    my $prereq_str = @prereqs ? join( ', ', @prereqs ) : 'none';
-                    say "\r\e[2K" . $self->gray( $self->sym('rule_char') x 80 );
-                    printf "\r\e[2K  %s (%s)\n", $self->bold( "Details: " . $self->cyan( $cur->{name} ) ),
-                        ( $cur->{license} // 'Proprietary / Unknown' );
-                    printf "\r\e[2K    %s %-18s %s %-20s %s %s\n", $self->gray("Required:"), ( $cur->{req_version} // '*' ), $self->gray('Source:'),
-                        ( $cur->{source} // 'repo' ), $self->gray('Size:'), ( $cur->{size} // 'n/a' );
-                    printf "\r\e[2K    %s %s\n", $self->gray('Prereqs:'), $prereq_str;
-                    $lines_drawn += 4;
-                }
-
-                # Footer
-                say "\r\e[2K" . $self->gray( $self->sym('rule_char') x 80 );
-                say "\r\e[2K " . $self->gray('[↑/↓] Navigate  [SPACE] Toggle  [c/ENTER] Continue  [d] Details  [q] Abort');
-                $lines_drawn += 2;
-
-                # Clear contraction diff (eliminates ghost lines on branch collapse & 'd' toggle)
-                if ( $rendered_lines > $lines_drawn ) {
-                    my $diff = $rendered_lines - $lines_drawn;
-                    say "\r\e[2K" for 1 .. $diff;
-                    print "\e[${diff}A";
-                }
-                $rendered_lines = $lines_drawn;
-                my $k = $self->read_key();
-                exit 1 if $k eq 'CTRL_C';
-                if ( $k eq 'UP' ) {
-                    $selected--;
-                }
-                elsif ( $k eq 'DOWN' ) {
-                    $selected++;
-                }
-                elsif ( $k eq 'SPACE' ) {
-                    my $cur = $flat[$selected];
-                    $cur->{node}{collapsed} = !$cur->{node}{collapsed} if $cur->{has_children};
-                }
-                elsif ( $k eq 'LEFT' ) {
-                    my $cur = $flat[$selected];
-                    $cur->{node}{collapsed} = 1 if $cur->{has_children} && !$cur->{node}{collapsed};
-                }
-                elsif ( $k eq 'RIGHT' ) {
-                    my $cur = $flat[$selected];
-                    $cur->{node}{collapsed} = 0 if $cur->{has_children} && $cur->{node}{collapsed};
-                }
-                elsif ( $k eq 'd' ) {
-                    $show_details = !$show_details;
-                }
-                elsif ( $k eq 'c' || $k eq 'ENTER' ) {
-                    $self->leave_alt_screen() if $use_alt;
-                    say '';
-                    return 1;
-                }
-                elsif ( $k eq 'q' || $k eq 'ESC' ) {
-                    $self->leave_alt_screen() if $use_alt;
-                    say '';
-                    return 0;
-                }
-            }
-        }
-
-        method task_reset() {
-            $tasks               = [];
-            $task_logs           = [];
-            $task_spinner_idx    = 0;
-            $task_rendered_lines = 0;
-        }
-
-        method task_add( $id, $label ) {
-            push @$tasks, { id => $id, label => $label, status => 'wait', detail => '' };
-        }
-
-        method task_update( $id, $status, $detail = '' ) {
-            for my $t (@$tasks) {
-                if ( $t->{id} eq $id ) {
-                    if ( !$self->is_interactive() ) {
-                        my $tag
-                            = $status eq 'pass' ? $self->green( $self->sym('pass_icon') ) :
-                            $status eq 'fail'   ? $self->red( $self->sym('fail_icon') ) :
-                            $status eq 'run'    ? $self->yellow('[RUN]') :
-                            '[WAIT]';
-                        say "$tag $t->{label} $detail";
-                    }
-                    $t->{status} = $status;
-                    $t->{detail} = $detail;
-                    return;
-                }
-            }
-        }
-
-        method task_log($msg) {
-            if ( !$self->is_interactive() ) {
-                say '    » ' . $msg;
-                return;
-            }
-            push @$task_logs, $msg;
-            shift @$task_logs if scalar(@$task_logs) > $task_max_logs;
-        }
-
-        method task_render() {
-            return unless $self->is_interactive();
-            print "\e[${task_rendered_lines}A" if $task_rendered_lines > 0;
-            my $lines_drawn = 0;
-            my $frames      = $self->spinner_frames();
-            $task_spinner_idx = ( $task_spinner_idx + 1 ) % scalar(@$frames);
-            my $spin = $frames->[$task_spinner_idx];
-            for my $t (@$tasks) {
-                print "\r\e[2K";
-                if ( $t->{status} eq 'run' ) {
-                    say '  ' . $self->yellow($spin) . " $t->{label} " . $self->gray( $t->{detail} );
-                }
-                elsif ( $t->{status} eq 'pass' ) {
-                    say '  ' . $self->green( $self->sym('pass_icon') ) . " $t->{label} " . $self->green( $t->{detail} );
-                }
-                elsif ( $t->{status} eq 'fail' ) {
-                    say '  ' . $self->red( $self->sym('fail_icon') ) . " $t->{label} " . $self->red( $t->{detail} );
-                }
-                else {
-                    say '  ' . $self->gray( $self->sym('wait_icon') . " $t->{label}" );
-                }
-                $lines_drawn++;
-            }
-            say "\r\e[2K" . $self->gray( $self->sym('rule_char') x 60 );
-            $lines_drawn++;
-            for my $i ( 0 .. $task_max_logs - 1 ) {
-                print "\r\e[2K";
-                if ( $i < scalar(@$task_logs) ) {
-                    print '  ' . $self->dim("» $task_logs->[$i]") . "\n";
-                }
-                else {
-                    print "\n";
-                }
-                $lines_drawn++;
-            }
-            $task_rendered_lines = $lines_drawn;
-        }
-
-        method task_finish() {
-            print "\n" if $self->is_interactive();
-        }
-    }
-    #
-    class Xeno::Tool { }
-
-    class Xeno::Tool::autoconf : isa(Xeno::Tool) { }
-
-    class Xeno::Tool::bazel : isa(Xeno::Tool) { }
-
-    class Xeno::Tool::cmake : isa(Xeno::Tool) { }
-
-    class Xeno::Tool::gn : isa(Xeno::Tool) { }
-
-    class Xeno::Tool::jom : isa(Xeno::Tool) { }
-
-    class Xeno::Tool::make : isa(Xeno::Tool) { }
-
-    class Xeno::Tool::meson : isa(Xeno::Tool) { }
-
-    class Xeno::Tool::msbuild : isa(Xeno::Tool) { }
-
-    class Xeno::Tool::ninja : isa(Xeno::Tool) { }
-
-    class Xeno::Tool::nmake : isa(Xeno::Tool) { }
-
-    class Xeno::Tool::scons : isa(Xeno::Tool) { }
-
-    class Xeno::Tool::xmake : isa(Xeno::Tool) { }
-
-    class Xeno::Source {
-        use File::Spec ();
-        use HTTP::Tiny;
-        #
-        field $offline = 0;
-        field $os;
-        field $tmp;
-        field $web : reader = Xeno::Fetch->new;
-        #
-        method find_package( $pkg, %opt ) {...}
-        method install_package($pkg)      {...}
-        method search_package($query)     {...}
-        #
-        field $cmd_runner : param = undef;
-        field $bin_path : param : reader = undef;
-
-        method find_bin ($bin) {
-            return $bin_path if defined $bin_path && $bin_path ne '';
-            #
-            my $sep  = $^O eq 'MSWin32' ? ';' : ':';
-            my @exts = ('');
-            if ( $^O eq 'MSWin32' && $bin !~ /\.[A-Za-z0-9]+\z/ ) {
-                my $pathext = $ENV{PATHEXT} // '.COM;.EXE;.BAT;.CMD';
-                @exts = ( '', split /;/, $pathext );
-            }
-            for my $dir ( split /\Q$sep\E/, ( $ENV{PATH} // '' ) ) {
-                next unless defined $dir && $dir ne '';
-                for my $ext (@exts) {
-                    my $p = File::Spec->catfile( $dir, "$bin$ext" );
-                    return $p if -f $p && !-d $p && ( -x $p || ( $^O eq 'MSWin32' && $ext ne '' ) );
-                }
-            }
-            return undef;
-        }
-
-        method capture (@cmd) {
-            if ( ref($cmd_runner) eq 'CODE' ) {
-                return $cmd_runner->( 'capture', \@cmd );
-            }
-            open my $old_err, '>&', \*STDERR;
-            open STDERR,      '>',  File::Spec->devnull;
-            my $ok = open my $fh, '-|', @cmd;
-            open STDERR, '>&', $old_err if $old_err;
-            return ( '', -1 ) unless $ok;
-            #
-            local $/;
-            my $out = <$fh> // '';
-            close $fh;
-            return ( $out, $? >> 8 );
-        }
+    sub mb_args_from_meta ( $first = undef, @rest ) {
+        my ( $self,      @args ) = defined($first) ? _dispatch( $first, @rest ) : ( __PACKAGE__->default );
+        my ( $meta_path, %opts ) = _split_optional_path_and_opts(@args);
+        $meta_path //= Xeno::Meta->find_meta('.') // die "No META.json or MYMETA.json found\n";
+        my $meta      = Xeno::Meta->from_file($meta_path) // die "No 'x_xeno' section found in '$meta_path'\n";
+        my $xs_abi    = $opts{abi} // $opts{target_abi} // __PACKAGE__->perl_abi;
+        my $specs     = $meta->resolve_specs( $xs_abi, host_abi => $self->host_abi );
+        my @all_specs = ( $specs->{requires}->@*, $specs->{requires_tool}->@* );
+        return () unless @all_specs;
+        my @dist_dirs  = ( $meta->base_dir, ( $opts{dist_dirs} ? $opts{dist_dirs}->@* : () ) );
+        my @dist_rdirs = (
+            ( defined( $specs->{recipes_dir} ) && $specs->{recipes_dir} ne '' ? ( $specs->{recipes_dir} )   : () ),
+            ( $opts{dist_recipe_dirs}                                         ? $opts{dist_recipe_dirs}->@* : () )
+        );
+        my @rdirs = (
+            ( defined( $specs->{recipes_dir} ) && $specs->{recipes_dir} ne '' ? ( $specs->{recipes_dir} ) : () ),
+            ( $opts{recipe_dirs}                                              ? $opts{recipe_dirs}->@*    : () ),
+            ( defined( $self->recipe_dirs )                                   ? $self->recipe_dirs->@*    : () )
+        );
+        my %meta_ov
+            = ( dist_dirs => \@dist_dirs, ( @dist_rdirs ? ( dist_recipe_dirs => \@dist_rdirs ) : () ), ( @rdirs ? ( recipe_dirs => \@rdirs ) : () ) );
+        my @lib_specs = $specs->{requires}->@*;
+        $self->resolve( $specs->{requires_tool}->@*, %opts, abi => $self->host_abi, \%meta_ov ) if $specs->{requires_tool}->@*;
+        return () unless @lib_specs;
+        return $self->mb_args( @lib_specs, %opts, abi => $xs_abi, \%meta_ov );
     }
 
-    class Xeno::Source::apt : isa(Xeno::Source) { }
-
-    class Xeno::Source::brew : isa(Xeno::Source) { }
-
-    class Xeno::Source::cargo : isa(Xeno::Source) { }
-
-    class Xeno::Source::clib : isa(Xeno::Source) { }
-
-    class Xeno::Source::cmake : isa(Xeno::Source) { }
-
-    class Xeno::Source::cpan : isa(Xeno::Source) { }
-
-    class Xeno::Source::conan : isa(Xeno::Source) { }
-
-    class Xeno::Source::conda : isa(Xeno::Source) { }
-
-    class Xeno::Source::chogo : isa(Xeno::Source) { }
-
-    class Xeno::Source::dub : isa(Xeno::Source) { }
-
-    class Xeno::Source::github : isa(Xeno::Source) { }
-
-    class Xeno::Source::kotlin : isa(Xeno::Source) { }
-
-    class Xeno::Source::nimble : isa(Xeno::Source) { }
-
-    class Xeno::Source::nix : isa(Xeno::Source) { }
-
-    class Xeno::Source::nuget : isa(Xeno::Source) { }
-
-    class Xeno::Source::pacman : isa(Xeno::Source) { }
-
-    class Xeno::Source::pkg : isa(Xeno::Source) { }
-
-    class Xeno::Source::pkgconfig : isa(Xeno::Source) { }
-
-    class Xeno::Source::portage : isa(Xeno::Source) { }
-
-    class Xeno::Source::scoop : isa(Xeno::Source) { }
-
-    class Xeno::Source::vcpkg : isa(Xeno::Source) { }
-
-    class Xeno::Source::winget : isa(Xeno::Source) { }
-
-    class Xeno::Source::xmake : isa(Xeno::Source) {
-        use JSON::PP;
-        sub _location() {return}
-        field $json = JSON::PP->new->ascii->pretty->allow_nonref;
-        #
-        # Platform & architecture normalization
-        my sub normalize_plat ($p) {
-            return undef unless defined $p && $p ne '';
-            my $lp = lc trim($p);
-            return 'macosx'   if $lp =~ /\A(?:macos|darwin|osx)\z/;
-            return 'iphoneos' if $lp =~ /\A(?:ios)\z/;
-            return 'windows'  if $lp =~ /\A(?:win32|win64|win)\z/;
-            return $lp;
-        }
-        my sub normalize_arch ($a) {
-            return undef unless defined $a && $a ne '';
-            my $la = lc trim($a);
-            return 'x86_64' if $la =~ /\A(?:x64|amd64)\z/;
-            return 'i386'   if $la =~ /\A(?:x86|i686)\z/;
-            return 'arm64'  if $la =~ /\A(?:aarch64|arm64-v8a)\z/;
-            return 'armv7'  if $la =~ /\A(?:armeabi-v7a|armv7-a|armv7s)\z/;
-            return $la;
-        }
-        my sub arch_matches ( $req_arch, @supported ) {
-            my $target = normalize_arch($req_arch);
-            for my $cand (@supported) {
-                return true if lc($cand) eq lc($req_arch);
-                return true if normalize_arch($cand) eq $target;
-                return true if $target eq 'arm64' && $cand =~ /arm64/i;
-            }
-            return false;
-        }
-        #
-        method filter( $pkg, %opts ) {
-            return () unless defined $pkg && ref($pkg) eq 'HASH';
-
-            # Clone package hash so we don't mutate cached raw responses
-            my $res = {%$pkg};
-
-            # Platform filtering (`plat`)
-            my $target_plat = normalize_plat( ref( $opts{plat} ) eq 'HASH' ? $opts{plat}{name} : $opts{plat} );
-            if ( defined $target_plat && $target_plat ne '' ) {
-                if ( my $platforms = $res->{platforms} ) {
-                    if ( ref($platforms) eq 'HASH' && scalar keys %$platforms ) {
-
-                        # Match direct platform key or 'cross'
-                        my $matched_key
-                            = exists $platforms->{$target_plat}      ? $target_plat :
-                            exists $platforms->{ lc( $opts{plat} ) } ? lc( $opts{plat} ) :
-                            exists $platforms->{cross}               ? 'cross' :
-                            undef;
-                        return () unless defined $matched_key;
-                        $target_plat = $matched_key;
-                    }
-                }
-                $res->{plat} = $target_plat;
-            }
-            #
-            # Architecture filtering (`arch`)
-            if ( defined $opts{arch} && $opts{arch} ne '' ) {
-                my $target_arch = $opts{arch};
-                if ( my $platforms = $res->{platforms} ) {
-                    if ( ref($platforms) eq 'HASH' ) {
-                        if ( defined $target_plat && exists $platforms->{$target_plat} ) {
-                            my $supported = $platforms->{$target_plat};
-                            if ( ref($supported) eq 'ARRAY' ) {
-                                return () unless arch_matches( $target_arch, @$supported );
-                            }
-                        }
-                        elsif ( !defined $target_plat ) {
-
-                            # If no platform was specified, ensure arch exists anywhere
-                            my @all_archs = map { ref($_) eq 'ARRAY' ? @$_ : () } values %$platforms;
-                            return () unless arch_matches( $target_arch, @all_archs );
-                        }
-                    }
-                }
-                $res->{arch} = $target_arch;
-            }
-
-            # Version constraint (`version`)
-            if ( defined $opts{version} && $opts{version} ne '' ) {
-                my @candidates = ( $res->{versions} && ref( $res->{versions} ) eq 'ARRAY' ) ? $res->{versions}->@* : ();
-                push @candidates, $res->{latest_version} if !@candidates && $res->{latest_version};
-                return () unless @candidates;
-                try {
-                    my $constraint   = Xeno::Version::Constraint->parse( $opts{version} );
-                    my $best_version = $constraint->select_best(@candidates);
-                    return () unless defined $best_version;    # No versions satisfy the constraint!
-                    $res->{version}         = "$best_version";
-                    $res->{matched_version} = $best_version;
-                }
-                catch ($e) {
-                    return ()
-                };
-            }
-            else {
-                # Fall back to latest available version
-                $res->{version} //= $res->{latest_version} // ( $res->{versions} ? $res->{versions}[-1] : undef );
-            }
-
-            # System package filtering (`system`)
-            if ( $opts{system} ) {
-                my $has_extsource = ( $res->{extsources} && ref( $res->{extsources} ) eq 'ARRAY' && @{ $res->{extsources} } > 0 );
-                my $has_probe     = ( $opts{links} || $opts{includes} || $opts{linkdirs} || $opts{includedirs} );
-
-                # If system-only is requested, ensure package has extsources or probing metadata
-                return () unless $has_extsource || $has_probe;
-                $res->{is_system} = true;
-            }
-
-            # Configs resolution (`configs`)
-            my %resolved_configs;
-            if ( my $pkg_configs = $res->{configs} ) {
-                if ( ref($pkg_configs) eq 'ARRAY' ) {
-                    for my $cfg (@$pkg_configs) {
-                        $resolved_configs{ $cfg->{name} } = $cfg->{default} if exists $cfg->{default};
-                    }
-                }
-            }
-            if ( defined $opts{configs} && ref( $opts{configs} ) eq 'HASH' ) {
-                for my ( $k, $v )( $opts{configs}->%* ) {
-                    $resolved_configs{$k} = $v;
-                }
-            }
-            $res->{resolved_configs} = \%resolved_configs;
-
-            # Build mode & context metadata
-            $res->{mode}        = $opts{mode} // 'release';
-            $res->{source_type} = $res->{is_system} ? 'system' : 'local';
-            return $res;
-        }
-
-        method find_package( $name, %opts ) {
-            try {
-                my $file    = $self->web->fetch( 'https://packages.xmake.io/data/packages/' . $name . '.json' );
-                my $content = do {
-                    open my $fh, '<:encoding(UTF-8)', $file or die "Cannot open file: $!";
-                    local $/;    # Sets $/ to undef locally
-                    <$fh>;
-                };
-                warn $content;
-                return $self->filter( +{ $json->decode($content)->%*, provider => 'xrepo' }, %opts );
-            }
-            catch ($e) { }
-        }
-
-        method search_package ( $query, %opts ) {
-            try {
-                my $file    = $self->web->fetch('https://packages.xmake.io/data/index.json');
-                my $content = do {
-                    open my $fh, '<:encoding(UTF-8)', $file or die "Cannot open file: $!";
-                    local $/;    # Sets $/ to undef locally
-                    <$fh>;
-                };
-
-                # ddx $content;
-                my $packages = $json->decode($content);
-
-                # ddx $packages;
-                # warn $packages->{count};
-                # warn $packages->{generated_at};
-                map { $_->{provider} = 'xrepo'; $_ }
-                    map { $self->filter( $_, %opts ) }
-                    grep { $_->{name} =~ m[$query]i || $_->{description} // '' =~ m[\b${query}\b]i } $packages->{packages}->@*;
-            }
-            catch ($e) { warn $e }
-        }
+    sub env ( $first, @rest ) {
+        my ( $self, @args ) = _dispatch( $first, @rest );
+        my $r = scalar $self->receipt(@args);
+        return $r->build_env( \%ENV );
     }
 
-    class Xeno::Source::yum : isa(Xeno::Source) { }
-
-    class Xeno::Source::zypper : isa(Xeno::Source) { }
-}
-#
-__END__
-use Data::Dump;
-my $mgr = Xeno::Source::xmake->new;
-
-# 1.0.x does not exist for SDL3 so
-my $p1 = $mgr->find_package( 'libsdl3', plat => 'iphoneos', arch => 'arm64', version => '1.0.x' );
-ddx $p1;    # undef
-
-# Matching version constraint (^3.4 resolves to 3.4.20)
-my $p2 = $mgr->find_package( 'libsdl3', plat => 'iphoneos', arch => 'arm64', version => '^3.4', mode => 'debug' );
-ddx $p2->{version};             # "3.4.20"
-ddx $p2->{plat};                # "iphoneos"
-ddx $p2->{arch};                # "arm64"
-ddx $p2->{resolved_configs};    # { wayland => undef, wayland_shared => 1, x11 => 1, x11_shared => 1 }
-
-# Unsupported architecture on iphoneos -> Returns undef
-my $p3 = $mgr->find_package(
-    'libsdl3',
-    plat => 'iphoneos',
-    arch => 'riscv64'           # Not in ["arm64", "x86_64"]
-);
-ddx $p3;                        # undef
-
-#__END__
-#ddx Xeno::Source::xmake->new->search_package('sdl');
-ddx Xeno::Source::xmake->new->find_package('libsdl3');
-ddx Xeno::Source::xmake->new->find_package( 'libsdl3', plat => 'fake' );
-
-# ddx Xeno::Source::xmake->new->find_package('libsdl3fdsa');
-#__END__
-#
-my $term = Xeno::UX->new();
-print $term->bold( $term->magenta('=== Xeno Build Engine ===') ) . "\n\n";
-#
-my $target = $term->ask_string( 'Target Triple', 'x86_64-linux-gnu' );
-#
-my $is_debug = $term->ask_bool( 'Enable Debug Instrumentation?', false );
-#
-my $toolchain
-    = $term->select( 'Select Compiler Toolchain:', 'LLVM/Clang 18.1 (System Default)', 'GCC 14.1 (System Toolchain)', 'Zig C++ Embedded Toolchain' );
-#
-my $features = $term->toggle_tree(
-    'Configure Features:',
-    [   {   id       => 'crypto',
-            label    => 'OpenSSL Engine',
-            val      => true,
-            children => [
-                {   id       => 'tls',
-                    label    => 'TLS Protocols',
-                    val      => true,
-                    children => [
-                        {   id       => 'tls13',
-                            label    => 'TLS 1.3 Ciphers',
-                            val      => true,
-                            children => [ { id => 'kyber', label => 'Post-Quantum (ML-KEM/Kyber)', val => false } ]
-                        },
-                        { id => 'tls12', label => 'TLS 1.2 Legacy', val => false }
-                    ]
-                },
-                { id => 'asm', label => 'AVX-512 Assembly Accelerators', val => true }
-            ]
-        },
-        { id => 'zlib', label => 'zlib-ng Fast Compression', val => true }
-    ]
-);
-use Data::Dump;
-ddx $features;
-#
-my $gtk_tree = {
-    name        => 'libgtk',
-    version     => '3.24.41',
-    req_version => '^3.24',
-    source      => 'xrepo-official',
-    type        => 'local',
-    status      => 'install',
-    size        => '18.4 MB',
-    license     => 'LGPL-2.1',
-    deps        => [
-        {   name        => 'cairo',
-            version     => '1.18.0',
-            req_version => '>= 1.16',
-            source      => 'xrepo-official',
-            type        => 'local',
-            status      => 'installed',
-            size        => '3.2 MB',
-            license     => 'LGPL-2.1',
-            deps        => [
-                {   name        => 'pixman',
-                    version     => '0.42.2',
-                    req_version => '>= 0.40',
-                    source      => 'system/apt',
-                    type        => 'system',
-                    status      => 'installed',
-                    size        => '640 KB',
-                    license     => 'MIT'
-                },
-                {   name        => 'libpng',
-                    version     => '1.6.40',
-                    req_version => '>= 1.6',
-                    source      => 'xrepo-official',
-                    type        => 'local',
-                    status      => 'installed',
-                    size        => '1.1 MB',
-                    license     => 'libpng-2.0'
-                }
-            ]
-        },
-        {   name        => 'glib',
-            version     => '2.78.3',
-            req_version => '>= 2.70',
-            source      => 'xrepo-official',
-            type        => 'local',
-            status      => 'upgrade',
-            size        => '9.8 MB',
-            license     => 'LGPL-2.1',
-            deps        => [
-                {   name        => 'pcre2',
-                    version     => '10.42',
-                    req_version => '>= 10.30',
-                    source      => 'system/apt',
-                    type        => 'system',
-                    status      => 'installed',
-                    size        => '1.8 MB',
-                    license     => 'BSD-3-Clause'
-                }
-            ]
-        },
-        {   name        => 'pango',
-            version     => '1.51.0',
-            req_version => '>= 1.50',
-            source      => 'xrepo-official',
-            type        => 'local',
-            status      => 'install',
-            size        => '4.2 MB',
-            license     => 'LGPL-2.1',
-            deps        => [
-                {   name        => 'harfbuzz',
-                    version     => '8.3.0',
-                    req_version => '>= 8.0',
-                    source      => 'xrepo-official',
-                    type        => 'local',
-                    status      => 'install',
-                    size        => '5.6 MB',
-                    license     => 'Old-MIT'
-                },
-                {   name        => 'fribidi',
-                    version     => '1.0.13',
-                    req_version => '*',
-                    source      => 'system/apt',
-                    type        => 'system',
-                    status      => 'installed',
-                    size        => '120 KB',
-                    license     => 'LGPL-2.1'
-                }
-            ]
+    sub activate_env ( $first, @rest ) {
+        my ( $self, $target, %opts ) = _dispatch( $first, @rest );
+        my $r      = $target isa Xeno::Receipt ? $target : scalar $self->receipt( $target, %opts );
+        my $merged = $r->build_env( \%ENV, %opts );
+        for my ( $k, $v )( $merged->%* ) {
+            $ENV{$k} = $v;
         }
-    ]
+        Cygwin::sync_winenv() if $^O eq 'cygwin' && defined &Cygwin::sync_winenv;
+        return $merged;
+    }
+
+    sub lock ( $first, @rest ) {
+        my ( $self,  @args ) = _dispatch( $first, @rest );
+        my ( $specs, $opts ) = $self->_split_specs_and_opts(@args);
+        my $file     = delete $opts->{file}     // delete $opts->{lockfile} // 'xeno.lock';
+        my $merge    = delete $opts->{merge}    // false;
+        my $no_write = delete $opts->{no_write} // false;
+        die "lock() requires at least one spec\n" unless @$specs;
+        my $resolver = $self->_make_resolver(%$opts);
+        my $plan     = $resolver->plan(@$specs);
+        my $new_lock = Xeno::Lockfile->from_plan($plan);
+
+        if ( $merge && -f $file ) {
+            my $existing = Xeno::Lockfile->read_file($file);
+            $new_lock = $existing->merge( $new_lock, overwrite => true );
+        }
+        $new_lock->write_file($file) unless $no_write;
+        return $new_lock;
+    }
+
+    sub install_locked ( $first, @rest ) {
+        my ( $self,  @args ) = _dispatch( $first, @rest );
+        my ( $files, $opts ) = $self->_split_specs_and_opts(@args);
+        my $file = $files->[0] // $opts->{lockfile} // 'xeno.lock';
+        return $self->install( %$opts, locked => true, lockfile => $file );
+    }
+
+    sub list ( $first, @rest ) {
+        my ( $self, @args ) = _dispatch( $first, @rest );
+        my $pos_name;
+        $pos_name = shift @args if @args % 2 == 1 && !ref( $args[0] );
+        my %opts  = ( @args == 1 && ref( $args[0] ) eq 'HASH' ) ? $args[0]->%* : @args;
+        my $name  = $opts{name} // $pos_name;
+        my @items = map { $_->{receipt} } $self->store->list_installed($name);
+        @items = grep { ( $_->version // '' ) eq $opts{version} } @items if defined $opts{version};
+        @items = grep { ( $_->abi_key // '' ) eq $opts{abi_key} } @items if defined $opts{abi_key};
+        return @items;
+    }
+
+    sub export_package ( $first, @rest ) {
+        my ( $self, $target, $dest, %opts ) = _dispatch( $first, @rest );
+        die "export_package() requires a target and destination\n" unless defined $target && defined $dest;
+        my $receipt = $target isa Xeno::Receipt ? $target : $self->store->find_by_digest($target);
+        if ( !defined $receipt && !ref($target) && $target =~ /\A[0-9a-f]{6,64}\z/i ) {
+            my @m = grep { defined( $_->digest ) && index( lc( $_->digest ), lc($target) ) == 0 } map { $_->{receipt} } $self->store->list_installed;
+            $receipt = $m[0] if @m == 1;
+        }
+        $receipt //= scalar $self->receipt( $target, %opts );
+        return $self->store->export_slot( $receipt, $dest );
+    }
+
+    sub import_package ( $first, @rest ) {
+        my ( $self, $src, %opts ) = _dispatch( $first, @rest );
+        die "import_package() requires a bundle path\n" unless defined $src;
+        return $self->store->import_slot( $src, %opts );
+    }
+
+    sub update ( $first, @rest ) {
+        my ( $self, %opts ) = _dispatch( $first, @rest );
+        return $self->repo->update(%opts);
+    }
+
+    sub search ( $first, @rest ) {
+        my ( $self, $pattern, %opts ) = _dispatch( $first, @rest );
+        $pattern //= '';
+        return $self->repo->search( $pattern, %opts );
+    }
+
+    method clone_with (%ov) {
+        return __CLASS__->new(
+            store       => exists $ov{store}       ? $ov{store}       : $store,
+            target_abi  => exists $ov{target_abi}  ? $ov{target_abi}  : $target_abi,
+            host_abi    => exists $ov{host_abi}    ? $ov{host_abi}    : $host_abi,
+            no_system   => exists $ov{no_system}   ? $ov{no_system}   : $no_system,
+            dist_dirs   => exists $ov{dist_dirs}   ? $ov{dist_dirs}   : $dist_dirs,
+            recipe_dirs => exists $ov{recipe_dirs} ? $ov{recipe_dirs} : $recipe_dirs,
+            repo_dir    => exists $ov{repo_dir}    ? $ov{repo_dir}    : $repo_dir,
+            repo        => exists $ov{repo}        ? $ov{repo}        : $repo,
+            probe_opts  => exists $ov{probe_opts}  ? $ov{probe_opts}  : $probe_opts,
+            cmd_runner  => exists $ov{cmd_runner}  ? $ov{cmd_runner}  : $cmd_runner
+        );
+    }
 };
-say '';
-my $proceed = $term->show_deps( $gtk_tree, 1 );
-if ( !$proceed ) {
-    say $term->red('Build aborted by user.');
-    exit 0;
-}
 #
-say $term->bold( $term->cyan('Starting Download & Build Pipeline...') );
-$term->task_add( 'pango',    'pango 1.51.0' );
-$term->task_add( 'harfbuzz', 'harfbuzz 8.3.0' );
-$term->task_add( 'glib',     'glib 2.78.3' );
-for my $tick ( 1 .. 45 ) {
-    if ( $tick == 1 ) {
-        $term->task_update( 'harfbuzz', 'run', '[fetching mirror]' );
-        $term->task_log('GET https://repo.xmake.io/pkg/harfbuzz-8.3.0.tar.xz');
-    }
-    if ( $tick == 15 ) {
-        $term->task_update( 'harfbuzz', 'run', '[compiling]' );
-        $term->task_update( 'glib',     'run', '[linking]' );
-        $term->task_log('CC src/hb-ot-layout.cc -O3 -march=native');
-    }
-    if ( $tick == 30 ) {
-        $term->task_update( 'harfbuzz', 'pass', 'cached' );
-        $term->task_update( 'pango',    'run',  '[mesonic build]' );
-        $term->task_log('AR libharfbuzz.a');
-        $term->task_log('CC pango/pango-layout.c -fPIC');
-    }
-    if ( $tick == 42 ) {
-        $term->task_update( 'glib',  'pass', 'done (1.2s)' );
-        $term->task_update( 'pango', 'pass', 'done (0.8s)' );
-        $term->task_log("Artifacts generated in ./build/$target/");
-    }
-    $term->task_render();
-    select undef, undef, undef, 0.05;
-}
-$term->task_finish();
-#
-print $term->green( $term->bold( $term->sym('pass_icon') . ' Success:' ) ) . ' Target environment ready for ' . $target;
+1;

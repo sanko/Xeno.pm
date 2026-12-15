@@ -1,0 +1,63 @@
+=pod
+
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Patch - Pure-Perl unified diff parser and safe applier
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::Patch;
+
+    Xeno::Patch->apply_file( 'fixes.patch', $src_dir, strip => 1 );
+    Xeno::Patch->apply_text( $diff_text, $src_dir, strip => 1, reverse => true );
+
+=head1 DESCRIPTION
+
+C<Xeno::Patch> is a zero-dependency pure-Perl unified diff engine used by L<Xeno::Build> to apply recipe patches
+without requiring an external C<patch> binary. It supports multi-file diffs, file creation/deletion via C</dev/null>,
+C<\ No newline at end of file>, fuzzy hunk offset matching, reverse application, and strict path-traversal validation.
+
+=head1 CLASS METHODS
+
+=head2 C<parse( $diff_text )>
+
+Parses a unified diff string into an arrayref of file-patch hashes (C<old_path>, C<new_path>, C<hunks>).
+
+=head2 C<apply_text( $diff_text, $target_dir, %opts )>
+
+Applies C<$diff_text> relative to C<$target_dir> and returns the list of modified relative file paths.
+
+Options:
+
+=over
+
+=item * C<strip =E<gt> $n> - Number of leading path components to strip (default C<1>, handling C<a/> and C<b/> prefixes).
+
+=item * C<reverse =E<gt> $bool> - Invert hunks to unapply a patch (default C<false>).
+
+=back
+
+Dies on unsafe absolute paths, C<..> path traversal, or unmatched hunks.
+
+=head2 C<apply_file( $patch_file, $target_dir, %opts )>
+
+Reads C<$patch_file> and delegates to C<apply_text>.
+
+=head1 SEE ALSO
+
+L<Xeno::Build>, L<Xeno::Recipe>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

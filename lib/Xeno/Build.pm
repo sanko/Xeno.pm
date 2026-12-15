@@ -1,0 +1,804 @@
+use v5.40;
+use experimental qw[class builtin];
+
+class Xeno::Build {
+    use Config         qw[%Config];
+    use Digest::SHA    qw[sha256_hex];
+    use File::Basename qw[basename dirname];
+    use File::Find     ();
+    use File::Path     qw[make_path remove_tree];
+    use File::Spec;
+    use Xeno::ABI;
+    use Xeno::Build::Context;
+    use Xeno::Fetch;
+    use Xeno::Patch;
+    use Xeno::Receipt;
+    use Xeno::Store;
+    use Xeno::Tool::Cmake;
+    use Xeno::Tool::Make;
+    use Xeno::Util qw[:file detect_jobs find_in_env_path];
+    #
+    field $store              : param : reader = undef;
+    field $fetcher            : param : reader = undef;
+    field $jobs               : param : reader = undef;
+    field $cmd_runner         : param = undef;
+    field $provider_installer : param = undef;
+    #
+    ADJUST {
+        $store   //= Xeno::Store->new;
+        $fetcher //= Xeno::Fetch->new;
+        $jobs    //= detect_jobs();
+        die "Build 'store' must be a Xeno::Store\n"   unless $store isa Xeno::Store;
+        die "Build 'fetcher' must be a Xeno::Fetch\n" unless $fetcher isa Xeno::Fetch;
+    }
+    my sub rust_triple_for ($abi) {
+        my %arch_map = ( x64 => 'x86_64', a64 => 'aarch64', x86 => 'i686', a32 => 'armv7' );
+        my $arch     = $arch_map{ $abi->arch } // $abi->arch;
+        my $os       = $abi->os;
+        my $crt      = $abi->libc // 'gnu';
+        return "$arch-unknown-linux-$crt"                                            if $os eq 'linux';
+        return ( $crt eq 'msvc' ? "$arch-pc-windows-msvc" : "$arch-pc-windows-gnu" ) if $os eq 'windows';
+        return "$arch-apple-darwin"                                                  if $os =~ /\A(?:macosx|darwin)\z/;
+        return "$arch-unknown-$os";
+    }
+    my sub zig_target_for ($abi) {
+        my %arch_map = ( x64 => 'x86_64', a64 => 'aarch64', x86 => 'i686', a32 => 'arm' );
+        my $arch     = $arch_map{ $abi->arch } // $abi->arch;
+        my $os       = $abi->os;
+        my $crt      = $abi->libc // 'gnu';
+        return "$arch-linux-$crt"                                              if $os eq 'linux';
+        return ( $crt eq 'msvc' ? "$arch-windows-msvc" : "$arch-windows-gnu" ) if $os eq 'windows';
+        return "$arch-macos"                                                   if $os =~ /\A(?:macosx|darwin)\z/;
+        return "$arch-$os";
+    }
+    my sub norm_opt_list ($v) {
+        return () unless defined $v;
+        return $v->@* if ref($v) eq 'ARRAY';
+        return grep { $_ ne '' } split /\s+/, trim($v);
+    }
+    my sub append_env_flags ( $env_href, $var, @flags ) {
+        return unless @flags;
+        my $cur = $env_href->{$var} // '';
+        my $add = join( ' ', @flags );
+        $env_href->{$var} = $cur ne '' ? "$cur $add" : $add;
+    }
+    my sub ctx_with_env_flags ( $ctx, %opts ) {
+        my @cflags   = ( $ctx->cflags,   norm_opt_list( $opts{cflags} ),   norm_opt_list( $opts{cxflags} ) );
+        my @cxxflags = ( $ctx->cxxflags, norm_opt_list( $opts{cxxflags} ), norm_opt_list( $opts{cxflags} ) );
+        my @ldflags  = ( $ctx->ldflags,  norm_opt_list( $opts{ldflags} ) );
+        return $ctx unless @cflags || @cxxflags || @ldflags;
+        my %e = $ctx->env->%*;
+        append_env_flags( \%e, 'CFLAGS',   @cflags );
+        append_env_flags( \%e, 'CXXFLAGS', @cxxflags );
+        append_env_flags( \%e, 'LDFLAGS',  @ldflags );
+        return $ctx->_with_driver_opts( env => \%e );
+    }
+
+    method build_environment ( $abi, $dep_receipts, $tool_receipts ) {
+        my %env      = %ENV;
+        my $host_os  = $^O;
+        my $host_sep = Xeno::Util::is_windows_os($host_os) ? ';' : $Config{path_sep};
+
+        # Provide a lightweight 'rm' shim on native Windows for Unix-style Makefiles
+        if ( Xeno::Util::is_windows_os($^O) ) {
+            state $rm_shim_dir;
+            unless ( defined $rm_shim_dir && -d $rm_shim_dir ) {
+                require File::Temp;
+                $rm_shim_dir = File::Temp::tempdir( CLEANUP => 0 );
+                my $rm_bat = File::Spec->catfile( $rm_shim_dir, 'rm.bat' );
+                open my $fh, '>', $rm_bat or die "Cannot create Windows rm shim: $!\n";
+                print $fh <<~'BAT';
+                    @echo off
+                    setlocal enabledelayedexpansion
+                    :loop
+                    if "%~1"=="" goto done
+                    if "%~1"=="-f" (shift & goto loop)
+                    if "%~1"=="-rf" (shift & goto loop)
+                    if "%~1"=="-fr" (shift & goto loop)
+                    if "%~1"=="-r"  (shift & goto loop)
+                    del /F /Q "%~1" 2>nul
+                    shift
+                    goto loop
+                    :done
+                    BAT
+                close $fh;
+            }
+            my @cur = defined( $env{PATH} ) && $env{PATH} ne '' ? split( /;/, $env{PATH} ) : ();
+            $env{PATH} = join( ';', Xeno::Util::dedup_first( $rm_shim_dir, @cur ) );
+        }
+        for my $dep ( reverse @$dep_receipts ) {
+            my $merged = $dep->build_env( \%env, os => $host_os, path_sep => $host_sep );
+            %env = %$merged;
+        }
+        my @tool_bins = map { $_->bin_dirs } @$tool_receipts;
+        if (@tool_bins) {
+            my @cur = defined( $env{PATH} ) && $env{PATH} ne '' ? split( /\Q$host_sep\E/, $env{PATH} ) : ();
+            $env{PATH} = join( $host_sep, Xeno::Util::dedup_first( @tool_bins, @cur ) );
+        }
+        my @pc_dirs    = Xeno::Util::dedup_first( map { $_->pkgconfig_dirs } @$dep_receipts );
+        my @cmake_dirs = Xeno::Util::dedup_first( ( map { $_->cmake_prefix_dirs } @$dep_receipts ), ( map { $_->prefix // () } @$dep_receipts ) );
+        if (@pc_dirs) {
+            my @cur = defined( $env{PKG_CONFIG_PATH} ) && $env{PKG_CONFIG_PATH} ne '' ? split( /\Q$host_sep\E/, $env{PKG_CONFIG_PATH} ) : ();
+            $env{PKG_CONFIG_PATH} = join( $host_sep, Xeno::Util::dedup_first( @pc_dirs, @cur ) );
+        }
+        if (@cmake_dirs) {
+            my @cur = defined( $env{CMAKE_PREFIX_PATH} ) && $env{CMAKE_PREFIX_PATH} ne '' ? split( /\Q$host_sep\E/, $env{CMAKE_PREFIX_PATH} ) : ();
+            $env{CMAKE_PREFIX_PATH} = join( $host_sep, Xeno::Util::dedup_first( @cmake_dirs, @cur ) );
+        }
+        return \%env;
+    }
+
+    method unnest_destdir ($stage_dir) {
+        my $has_top = -d "$stage_dir/include" || -d "$stage_dir/lib" || -d "$stage_dir/lib64" || -d "$stage_dir/bin";
+        return if $has_top;
+        for my $nested ( File::Spec->catdir( $stage_dir, 'usr', 'local' ), File::Spec->catdir( $stage_dir, 'usr' ) ) {
+            next unless -d $nested;
+            if ( -d "$nested/include" || -d "$nested/lib" || -d "$nested/lib64" || -d "$nested/bin" || -d "$nested/share" ) {
+                merge_move_tree $nested, $stage_dir;
+                rmdir $nested;
+                rmdir File::Spec->catdir( $stage_dir, 'usr' );
+            }
+        }
+    }
+
+    method fixup_apple_rpaths ( $ctx, $shared_libs ) {
+        return unless $ctx->is_apple && @$shared_libs;
+        my $tool = find_in_env_path( 'install_name_tool', $ctx->env, $ctx->host_abi ) // return;
+        for my $dylib (@$shared_libs) {
+            next unless -f $dylib && !-l $dylib;
+            my $base = basename($dylib);
+            $ctx->run( $tool, '-id', "\@rpath/$base", $dylib );
+        }
+    }
+
+    method scan_stage ( $stage_dir, $abi, $kind = 'library' ) {
+        my ( @bin_dirs,       @inc_dirs,       @lib_dirs, @pc_dirs,   @cmake_dirs );
+        my ( @shared_runtime, @shared_implibs, @static,   @lib_stems, @dll_stems );
+        my $bin = File::Spec->catdir( $stage_dir, 'bin' );
+        push @bin_dirs, $bin if -d $bin;
+        my $inc = File::Spec->catdir( $stage_dir, 'include' );
+        push @inc_dirs, $inc if -d $inc;
+        for my $lname (qw[lib lib64]) {
+            my $ld = File::Spec->catdir( $stage_dir, $lname );
+            next unless -d $ld;
+            push @lib_dirs, $ld;
+            my $pc = File::Spec->catdir( $ld, 'pkgconfig' );
+            push @pc_dirs, $pc if -d $pc;
+            my $cm = File::Spec->catdir( $ld, 'cmake' );
+            push @cmake_dirs, $cm if -d $cm;
+        }
+        my $spc = File::Spec->catdir( $stage_dir, 'share', 'pkgconfig' );
+        push @pc_dirs, $spc if -d $spc;
+        my $scm = File::Spec->catdir( $stage_dir, 'share', 'cmake' );
+        push @cmake_dirs, $scm if -d $scm;
+        for my $pair ( ( map { [ $_, true ] } @lib_dirs ), ( map { [ $_, false ] } @bin_dirs ) ) {
+            my ( $dir, $in_lib_dir ) = @$pair;
+            opendir( my $dh, $dir ) or next;
+            my @files = sort readdir($dh);
+            closedir($dh);
+            for my $f (@files) {
+                my $full = File::Spec->catfile( $dir, $f );
+                next unless -f $full;
+                if ( $abi->is_windows ) {
+                    if ( $f =~ /\.dll\z/i ) {
+                        push @shared_runtime, $full;
+                        push @dll_stems,      $1 if $in_lib_dir && $f =~ /\A(?:lib)?(.+?)\.dll\z/i;
+                    }
+                    elsif ( $f =~ /\Alib(.+?)\.dll\.a\z/i ) {
+                        push @shared_implibs, $full;
+                        push @lib_stems,      $1;
+                    }
+                    elsif ( $f =~ /\Alib(.+?)\.a\z/i ) {
+                        push @static,    $full;
+                        push @lib_stems, $1;
+                    }
+                    elsif ( $f =~ /\A(.+?)\.lib\z/i ) {
+                        push @static,    $full;
+                        push @lib_stems, $1;
+                    }
+                }
+                elsif ( $abi->os eq 'cygwin' || $abi->os eq 'msys' ) {
+                    if ( $f =~ /\.dll\z/i ) {
+                        push @shared_runtime, $full;
+                        push @dll_stems,      $1 if $in_lib_dir && $f =~ /\A(?:lib|cyg)?(.+?)\.dll\z/i;
+                    }
+                    elsif ( $f =~ /\Alib(.+?)\.dll\.a\z/i ) {
+                        push @shared_implibs, $full;
+                        push @lib_stems,      $1;
+                    }
+                    elsif ( $f =~ /\Alib(.+?)\.so(?:\.\d+)*\z/ ) {
+                        push @shared_runtime, $full;
+                        push @lib_stems,      $1;
+                    }
+                    elsif ( $f =~ /\Alib(.+?)\.a\z/i ) {
+                        push @static,    $full;
+                        push @lib_stems, $1;
+                    }
+                }
+                elsif ( $abi->is_apple ) {
+                    if ( $f =~ /\Alib(.+?)(?:\.\d+)*\.dylib\z/ ) {
+                        push @shared_runtime, $full;
+                        push @lib_stems,      $1;
+                    }
+                    elsif ( $f =~ /\Alib(.+?)\.a\z/ ) {
+                        push @static,    $full;
+                        push @lib_stems, $1;
+                    }
+                }
+                else {
+                    if ( $f =~ /\Alib(.+?)\.so(?:\.\d+)*\z/ ) {
+                        push @shared_runtime, $full;
+                        push @lib_stems,      $1;
+                    }
+                    elsif ( $f =~ /\Alib(.+?)\.a\z/ ) {
+                        push @static,    $full;
+                        push @lib_stems, $1;
+                    }
+                }
+            }
+        }
+        my @shared = @shared_runtime ? @shared_runtime : @shared_implibs;
+        @lib_stems = @dll_stems if !@lib_stems && @dll_stems;
+        @lib_stems = ()         if $kind eq 'binary' || $kind eq 'toolchain' || $kind eq 'header_only';
+        return {
+            bin_dirs          => [ Xeno::Util::dedup_first(@bin_dirs) ],
+            include_dirs      => [ Xeno::Util::dedup_first(@inc_dirs) ],
+            lib_dirs          => [ Xeno::Util::dedup_first(@lib_dirs) ],
+            pkgconfig_dirs    => [ Xeno::Util::dedup_first(@pc_dirs) ],
+            cmake_prefix_dirs => [ Xeno::Util::dedup_first(@cmake_dirs) ],
+            shared_libs       => [ Xeno::Util::dedup_first(@shared) ],
+            static_libs       => [ Xeno::Util::dedup_last(@static) ],
+            libs              => [ Xeno::Util::dedup_last(@lib_stems) ]
+        };
+    }
+
+    method _eval_driver_args ( $args_spec, $ctx ) {
+        return () unless defined $args_spec;
+        if ( ref($args_spec) eq 'CODE' ) {
+            my @res = $args_spec->($ctx);
+            return map { ref($_) eq 'ARRAY' ? @$_ : $_ } grep {defined} @res;
+        }
+        return $args_spec->@* if ref($args_spec) eq 'ARRAY';
+        return ()             if ref($args_spec) eq 'HASH';
+        return ($args_spec);
+    }
+
+    method run_driver ( $driver_name, $ctx, $driver_args = undef, %opts ) {
+        my $d        = lc( $driver_name // 'custom' );
+        my $abi      = $ctx->abi;
+        my $src_meta = ref( $ctx->source ) eq 'HASH' ? $ctx->source : {};
+        my $subdir   = $opts{subdir};
+        my $src_root = defined $subdir ? File::Spec->catdir( $ctx->src_dir, $subdir ) : $ctx->src_dir;
+        if ( $d eq 'archive' || $d eq 'binary' ) {
+            if ( ref($driver_args) eq 'HASH' && ref( $driver_args->{files} ) eq 'HASH' ) {
+                for my ( $rel_src, $rel_dst )( $driver_args->{files}->%* ) {
+                    my $s = File::Spec->catfile( $src_root,       $rel_src );
+                    my $t = File::Spec->catfile( $ctx->stage_dir, $rel_dst );
+                    Xeno::Util::ensure_parent_dir($t);
+                    copy( $s, $t ) or die "archive driver failed copying '$s' to '$t': $!\n";
+                }
+            }
+            else {
+                copy_tree( $src_root, $ctx->stage_dir );
+            }
+            return true;
+        }
+        if ( $d eq 'header_only' ) {
+            my $inc_sub
+                = ( ref($driver_args) eq 'HASH' && defined $driver_args->{include_dir} ) ? $driver_args->{include_dir} :
+                defined $src_meta->{include_subdir}                                      ? $src_meta->{include_subdir} :
+                'include';
+            my $cand    = File::Spec->catdir( $src_root, $inc_sub );
+            my $src_inc = -d $cand ? $cand : $src_root;
+            copy_tree $src_inc, File::Spec->catdir( $ctx->stage_dir, 'include' );
+            return true;
+        }
+        if ( $d eq 'cmake' ) {
+            return Xeno::Tool::Cmake->new->run_all( $ctx, $driver_args, %opts );
+        }
+        if ( $d eq 'make' ) {
+            $ctx = ctx_with_env_flags( $ctx, %opts );
+            $ctx = $ctx->_with_zig_cc() unless $ctx->cmd_runner;
+            my @extra = ( $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
+            my $mk    = Xeno::Tool::Make->new;
+            $mk->build( $ctx, \@extra, %opts );
+            $mk->install( $ctx, \@extra, %opts ) unless $src_meta->{no_install};
+            return true;
+        }
+        if ( $d eq 'meson' ) {
+            $ctx = ctx_with_env_flags( $ctx, %opts );
+            $ctx = $ctx->_with_zig_cc() unless $ctx->cmd_runner;
+            my $meson      = $ctx->tool_bin('meson') // 'meson';
+            my $build_type = $opts{build_type}       // ( $ctx->is_debug ? 'debug' : 'release' );
+            my $def_lib    = $ctx->is_shared ? 'shared' : 'static';
+            my @cfg        = (
+                $meson, 'setup', $ctx->build_dir, $src_root, '--prefix=' . $ctx->stage_dir,
+                '--libdir=lib', "--buildtype=$build_type", "--default-library=$def_lib"
+            );
+            if ( $ctx->is_cross ) {
+                my $cross_file = $src_meta->{cross_file} // $ctx->option('cross_file');
+                if ( !defined $cross_file ) {
+                    $cross_file = File::Spec->catfile( $ctx->build_dir, 'xeno-cross.ini' );
+                    make_path( $ctx->build_dir ) unless -d $ctx->build_dir;
+                    my %sys_map = ( linux => 'linux', windows => 'windows', macosx => 'darwin' );
+                    my $sys     = $sys_map{ $abi->os } // $abi->os;
+                    my %cpu_map = ( x64 => 'x86_64', a64 => 'aarch64', x86 => 'x86', a32 => 'arm' );
+                    my $cpu     = $cpu_map{ $abi->arch } // $abi->arch;
+                    Xeno::Util::write_bytes( $cross_file, "[host_machine]\nsystem = '$sys'\ncpu_family = '$cpu'\ncpu = '$cpu'\nendian = 'little'\n" );
+                }
+                push @cfg, "--cross-file=$cross_file";
+            }
+            push @cfg, $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} );
+            $ctx->run(@cfg);
+            $ctx->run( $meson, 'compile', '-C', $ctx->build_dir, '-j', $ctx->jobs );
+            $ctx->run( $meson, 'install', '-C', $ctx->build_dir );
+            return true;
+        }
+        if ( $d eq 'autotools' ) {
+            $ctx = ctx_with_env_flags( $ctx, %opts );
+            my $caps;
+            if ( !$ctx->cmd_runner ) {
+                require Xeno::Capabilities;
+                $caps = Xeno::Capabilities->new( host_abi => $ctx->host_abi, env => $ctx->env );
+                $ctx  = $ctx->_with_zig_cc($caps);
+            }
+            my $configure = File::Spec->catfile( $src_root, 'configure' );
+            my $sh        = $ctx->find_tool('sh') // ( defined($caps) ? $caps->sh_bin : undef ) // ( $ctx->is_windows ? 'sh' : '/bin/sh' );
+            my $make      = Xeno::Tool::Make->new->make_bin($ctx);
+            my @cfg       = (
+                $sh,
+                $configure,
+                '--prefix=' . $ctx->stage_dir,
+                '--libdir=' . File::Spec->catdir( $ctx->stage_dir, 'lib' ),
+                ( $ctx->is_shared       ? ( '--enable-shared', '--disable-static' ) : ( '--disable-shared', '--enable-static' ) ),
+                ( $ctx->is_cross        ? ( '--host=' . $abi->gnu_triple )          : () ),
+                ( defined $abi->sysroot ? ( '--with-sysroot=' . $abi->sysroot )     : () ),
+                $self->_eval_driver_args( $driver_args, $ctx ),
+                norm_opt_list( $opts{configs} )
+            );
+            my $run_dir = ( $opts{in_source} // $src_meta->{in_source} ) ? $src_root : $ctx->build_dir;
+            make_path($run_dir) unless -d $run_dir;
+            $ctx->run_in( $run_dir, @cfg );
+            $ctx->run_in( $run_dir, $make, '-j' . $ctx->jobs );
+            $ctx->run_in( $run_dir, $make, 'install' );
+            return true;
+        }
+        if ( $d eq 'cargo' ) {
+            my @extra = ( $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
+            if ( $ctx->kind eq 'binary' ) {
+                my @cmd = ( $ctx->tool_bin('cargo') // 'cargo', 'install', '--path', $src_root, '--root', $ctx->stage_dir, '-j', $ctx->jobs );
+                push @cmd, '--locked' if -f File::Spec->catfile( $src_root, 'Cargo.lock' );
+                push @cmd, '--debug'  if $ctx->is_debug;
+                push @cmd, '--target', rust_triple_for($abi) if $ctx->is_cross;
+                push @cmd, @extra;
+                $ctx->run(@cmd);
+            }
+            elsif ( $src_meta->{cargo_c} ) {
+                my @cmd = ( $ctx->tool_bin('cargo') // 'cargo', 'cinstall', '--prefix=' . $ctx->stage_dir );
+                push @cmd, '--target', rust_triple_for($abi) if $ctx->is_cross;
+                push @cmd, @extra;
+                $ctx->run_in( $src_root, @cmd );
+            }
+            else {
+                my @cmd = ( $ctx->tool_bin('cargo') // 'cargo', 'build', '--release' );
+                push @cmd, '--target', rust_triple_for($abi) if $ctx->is_cross;
+                push @cmd, @extra;
+                $ctx->run_in( $src_root, @cmd );
+                my $target_dir = $ctx->is_cross ? File::Spec->catdir( $src_root, 'target', rust_triple_for($abi), 'release' ) :
+                    File::Spec->catdir( $src_root, 'target', 'release' );
+                my $dest_lib = File::Spec->catdir( $ctx->stage_dir, 'lib' );
+                make_path($dest_lib);
+                if ( opendir my $dh, $target_dir ) {
+                    for my $f ( sort readdir $dh ) {
+                        my $p = File::Spec->catfile( $target_dir, $f );
+                        next unless -f $p;
+                        copy( $p, File::Spec->catfile( $dest_lib, $f ) ) if $f =~ /\.(?:so(?:\..*)?|dylib|dll|a|lib)\z/i;
+                    }
+                    closedir $dh;
+                }
+                my $inc_dir = File::Spec->catdir( $src_root, 'include' );
+                copy_tree( $inc_dir, File::Spec->catdir( $ctx->stage_dir, 'include' ) ) if -d $inc_dir;
+            }
+            return true;
+        }
+        if ( $d eq 'zig' ) {
+            my $opt = $ctx->is_debug ? 'Debug' : 'ReleaseFast';
+            my @cmd = ( $ctx->tool_bin('zig') // 'zig', 'build', '--prefix', $ctx->stage_dir, "-Doptimize=$opt" );
+            push @cmd, '-Dtarget=' . zig_target_for($abi) if $ctx->is_cross;
+            push @cmd, $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} );
+            $ctx->run_in( $src_root, @cmd );
+            return true;
+        }
+        die "Unknown build driver '$driver_name'\n";
+    }
+
+    method _apply_source_subdir ( $src, $src_dir ) {
+        return unless ref($src) eq 'HASH' && defined $src->{subdir} && $src->{subdir} ne '';
+        my $sub = File::Spec->catdir( $src_dir, grep { $_ ne '' } split m{[/\\]+}, $src->{subdir} );
+        return unless -d $sub;
+        merge_move_tree( $sub, $src_dir );
+        remove_tree($sub) if -d $sub;
+        return;
+    }
+
+    method detect_driver ( $src_dir, $ctx = undef ) {
+        return undef unless defined $src_dir && -d $src_dir;
+        return 'cmake' if -f File::Spec->catfile( $src_dir, 'CMakeLists.txt' );
+        return 'meson' if -f File::Spec->catfile( $src_dir, 'meson.build' );
+        return 'cargo' if -f File::Spec->catfile( $src_dir, 'Cargo.toml' );
+        return 'zig'   if -f File::Spec->catfile( $src_dir, 'build.zig' );
+        my $is_windows = $ctx ? $ctx->is_windows : Xeno::Util::is_windows_os($^O);
+        return 'autotools' if -f File::Spec->catfile( $src_dir, 'configure' ) && !$is_windows;
+        if ( -f File::Spec->catfile( $src_dir, 'Makefile' ) ||
+            -f File::Spec->catfile( $src_dir, 'makefile' ) ||
+            -f File::Spec->catfile( $src_dir, 'GNUmakefile' ) ) {
+            return 'make';
+        }
+        return undef;
+    }
+
+    method _acquire_sources ( $sources, $src_dir ) {
+        return unless defined $sources && @$sources;
+        my $last_err;
+        for my $src (@$sources) {
+            my $commit;
+            my $ok = eval {
+                if ( defined $src->{git_url} ) {
+                    $commit = $fetcher->checkout_git(
+                        $src->{git_url}, $src_dir,
+                        ref        => $src->{ref}        // $src->{tag} // $src->{commit} // $src->{branch},
+                        depth      => $src->{depth}      // 1,
+                        submodules => $src->{submodules} // true
+                    );
+                }
+                elsif ( defined $src->{url} ) {
+                    $fetcher->fetch_and_extract(
+                        $src->{url}, $src_dir,
+                        sha256           => $src->{sha256},
+                        filename         => $src->{filename},
+                        strip_components => $src->{strip_components} // 1,
+                        format           => $src->{format}
+                    );
+                    $commit = undef;
+                }
+                else {
+                    die "Source entry missing both 'url' and 'git_url'\n";
+                }
+                $self->_apply_source_subdir( $src, $src_dir );
+                1;
+            };
+            return ( $commit, $src ) if $ok;
+            $last_err = $@;
+        }
+        die $last_err if defined $last_err;
+        return;
+    }
+    my sub _looks_like_patch_archive ($name) {
+        return false unless defined $name && $name ne '';
+        my $lc = lc($name);
+        return $lc =~ /\.(?:tar\.gz|tgz|tar\.bz2|tbz2?|tar\.xz|txz|tar\.zst|tzst|tar|zip|7z)\z/ ? true : false;
+    }
+    my sub _patch_files_in_dir ($dir) {
+        my @files;
+        File::Find::find(
+            {   no_chdir => 1,
+                wanted   => sub { push @files, $File::Find::name if -f $File::Find::name }
+            },
+            $dir
+        );
+        @files = sort @files;
+        my @preferred = grep { $_ =~ /\.(?:patch|diff)(?:\.(?:gz|xz|bz2|zst))?\z/i } @files;
+        return @preferred ? @preferred : @files;
+    }
+
+    method _apply_patch_item ( $patch_file, $target_dir, %opts ) {
+        my $strip   = $opts{strip} // 1;
+        my $reverse = $opts{reverse} ? true : false;
+        my $name    = $opts{name} // basename($patch_file);
+        my $is_dir  = -d $patch_file;
+        my $archive = ( $opts{archive} || ( !$is_dir && _looks_like_patch_archive($name) ) ) ? true : false;
+        if ($archive) {
+            my $work_dir = $opts{work_dir} // dirname($target_dir);
+            my $tmp      = File::Spec->catdir( $work_dir, '.xeno-patch-' . substr( Digest::SHA::sha256_hex( $name . "\0" . $patch_file ), 0, 16 ) );
+            File::Path::remove_tree($tmp) if -d $tmp;
+            Xeno::Util::ensure_dir($tmp);
+            $fetcher->extract( $patch_file, $tmp, strip_components => 0 );
+            return $self->_apply_patch_item(
+                $tmp, $target_dir,
+                strip    => $strip,
+                reverse  => $reverse,
+                name     => $name,
+                work_dir => $work_dir,
+                archive  => false
+            );
+        }
+        if ($is_dir) {
+            my @files = _patch_files_in_dir($patch_file);
+            die "Patch directory '$patch_file' contains no patch files\n" unless @files;
+            for my $f (@files) {
+                $self->_apply_patch_item( $f, $target_dir, strip => $strip, reverse => $reverse, work_dir => $opts{work_dir} );
+            }
+            return;
+        }
+        Xeno::Patch->apply_file( $patch_file, $target_dir, strip => $strip, reverse => $reverse );
+        return;
+    }
+
+    method build_node ( $node, %opts ) {
+        my $on_event        = $opts{on_event};
+        my $recipe          = $node->{recipe}      // die "build_node requires a recipe on node '$node->{name}'\n";
+        my $abi             = $node->{abi}         // Xeno::ABI->host_abi;
+        my $host_abi        = $opts{host_abi}      // Xeno::ABI->host_abi;
+        my $dep_receipts    = $opts{dep_receipts}  // [];
+        my $tool_receipts   = $opts{tool_receipts} // [];
+        my $dep_digests     = $node->{dep_digests} // [ map { $_->digest } grep { defined $_->digest } @$dep_receipts ];
+        my $eval            = $node->{evaluation}  // {};
+        my $eff_recipe_hash = $node->{recipe_hash} // $eval->{recipe_hash} // $recipe->recipe_hash;
+        my $digest          = $node->{digest}      // $store->compute_digest(
+            name         => $recipe->name,
+            version      => $node->{version},
+            kind         => $node->{kind} // $recipe->kind,
+            recipe_hash  => $eff_recipe_hash,
+            abi          => $abi,
+            options      => $node->{options} // {},
+            dependencies => $dep_digests
+        );
+        my $slot = $store->slot_dir(
+            name    => $recipe->name,
+            version => $node->{version},
+            abi_key => $node->{abi_key} // $abi->abi_key( $node->{kind} // $recipe->kind ),
+            digest  => $digest
+        );
+        return $store->load_receipt($slot) if !$opts{force} && $store->has_slot($slot);
+        my $work = $store->prepare_work($digest);
+
+        if ( ( $node->{sources} // [] )->@* ) {
+            $on_event->( 'log', $node, 'fetching sources...' ) if $on_event;
+        }
+        my ( $commit, $acquired_src ) = $self->_acquire_sources( $node->{sources} // [], $work->{src} );
+        my $patches = $node->{patches} // $eval->{patches} // [];
+        if (@$patches) {
+            $on_event->( 'log', $node, 'applying patches...' ) if $on_event;
+            my $src_root = $work->{src};
+            my $src_subdir
+                = ( ref($acquired_src) eq 'HASH' && defined $acquired_src->{subdir} && $acquired_src->{subdir} ne '' ) ? $acquired_src->{subdir} :
+                undef;
+            for my $p (@$patches) {
+                my $strip   = $p->{strip} // 1;
+                my $reverse = $p->{reverse} ? true : false;
+                my $target  = $src_root;
+                my $psub    = $p->{subdir} // $src_subdir;
+                if ( defined $psub && $psub ne '' ) {
+                    my $cand = File::Spec->catdir( $src_root, grep { $_ ne '' } split m{[/\\]+}, $psub );
+                    $target = $cand if -d $cand;
+                }
+                if ( defined $p->{content} ) {
+                    Xeno::Patch->apply_text( $p->{content}, $target, strip => $strip, reverse => $reverse );
+                }
+                elsif ( defined $p->{path} ) {
+                    $self->_apply_patch_item(
+                        $p->{path}, $target,
+                        strip    => $strip,
+                        reverse  => $reverse,
+                        work_dir => $work->{bld},
+                        archive  => $p->{archive}
+                    );
+                }
+                elsif ( defined $p->{url} ) {
+                    my $name  = $p->{filename} // basename( $p->{url} );
+                    my $pfile = $fetcher->download( $p->{url}, File::Spec->catfile( $work->{bld}, $name ), sha256 => $p->{sha256} );
+                    $self->_apply_patch_item(
+                        $pfile, $target,
+                        strip    => $strip,
+                        reverse  => $reverse,
+                        work_dir => $work->{bld},
+                        archive  => $p->{archive},
+                        name     => $name
+                    );
+                }
+                else {
+                    die "Patch entry has no content/path/url\n";
+                }
+            }
+        }
+        my $env = $self->build_environment( $abi, $dep_receipts, $tool_receipts );
+        $env->{XENO_STAGE}  = $work->{stage};
+        $env->{XENO_PREFIX} = $work->{stage};
+        $env->{XENO_SRC}    = $work->{src};
+        my $first_src       = $acquired_src        // ( $node->{sources} // [] )->[0];
+        my $eff_driver      = $eval->{driver}      // $recipe->driver;
+        my $eff_driver_args = $eval->{driver_args} // $recipe->driver_args;
+
+        if ( ref($first_src) eq 'HASH' ) {
+            $eff_driver = $first_src->{driver} if defined $first_src->{driver} && $first_src->{driver} ne '';
+            if ( ref( $first_src->{cmake_args} ) eq 'ARRAY' && $first_src->{cmake_args}->@* ) {
+                $eff_driver_args = [ ( ref($eff_driver_args) eq 'ARRAY' ? $eff_driver_args->@* : () ), $first_src->{cmake_args}->@* ];
+            }
+        }
+        my $need_detect = ( !defined($eff_driver) || $eff_driver eq '' || $eff_driver eq 'custom' ) && !defined( $recipe->build_hook );
+        if ($need_detect) {
+            my $probe_dir = $work->{src};
+            if ( ref($first_src) eq 'HASH' && defined $first_src->{subdir} && $first_src->{subdir} ne '' ) {
+                my $cand = File::Spec->catdir( $work->{src}, grep { $_ ne '' } split m{[/\\]+}, $first_src->{subdir} );
+                $probe_dir = $cand if -d $cand;
+            }
+            my $detected = $self->detect_driver( $probe_dir, undef );
+            $eff_driver = $detected if defined $detected;
+        }
+        my $ctx = Xeno::Build::Context->new(
+            abi        => $abi,
+            host_abi   => $host_abi,
+            name       => $recipe->name,
+            version    => $node->{version},
+            kind       => $node->{kind} // $recipe->kind,
+            src_dir    => $work->{src},
+            build_dir  => $work->{bld},
+            stage_dir  => $work->{stage},
+            options    => $node->{options} // {},
+            deps       => $dep_receipts,
+            tools      => $tool_receipts,
+            env        => $env,
+            jobs       => $jobs,
+            cmd_runner => $cmd_runner,
+            builder    => $self,
+            policies   => $node->{policies} // $eval->{policies} // {},
+            driver     => $eff_driver,
+            source     => $first_src
+        );
+        $ctx->add_cflags( ( $eval->{cflags} // [] )->@* )     if ( $eval->{cflags} // [] )->@*;
+        $ctx->add_cxxflags( ( $eval->{cxxflags} // [] )->@* ) if ( $eval->{cxxflags} // [] )->@*;
+        $ctx->add_ldflags( ( $eval->{ldflags} // [] )->@* )   if ( $eval->{ldflags} // [] )->@*;
+        $recipe->prepare_hook->($ctx)                         if defined $recipe->prepare_hook;
+        $recipe->configure_hook->($ctx)                       if defined $recipe->configure_hook;
+        $on_event->( 'log', $node, 'building artifacts...' )  if $on_event;
+
+        if ( defined $recipe->build_hook ) {
+            $recipe->build_hook->($ctx);
+        }
+        elsif ( defined $eff_driver && $eff_driver ne 'custom' ) {
+            $self->run_driver( $eff_driver, $ctx, $eff_driver_args );
+        }
+        elsif ( ( $node->{kind} // $recipe->kind ) eq 'header_only' ) {
+            $self->run_driver( 'header_only', $ctx );
+        }
+        elsif ( ( $node->{sources} // [] )->@* ) {
+            my $fallback = $self->detect_driver( $ctx->src_dir, $ctx ) // 'archive';
+            $self->run_driver( $fallback, $ctx, $eff_driver_args );
+        }
+        $self->unnest_destdir( $work->{stage} );
+        my $scanned = $self->scan_stage( $work->{stage}, $abi, $ctx->kind );
+        $self->fixup_apple_rpaths( $ctx, $scanned->{shared_libs} );
+        my @explicit_libs = ( ( $eval->{explicit_libs} // [] )->@*, $ctx->libs );
+        my @base_libs     = @explicit_libs ? @explicit_libs : $scanned->{libs}->@*;
+        my @sys_libs      = ( ( $eval->{syslinks} // [] )->@*, $ctx->syslinks );
+        my $draft         = Xeno::Receipt->new(
+            name              => $recipe->name,
+            version           => $node->{version},
+            kind              => $ctx->kind,
+            source            => 'sandbox',
+            provider          => $node->{provider} // 'recipe',
+            abi_key           => $abi->abi_key( $ctx->kind ),
+            digest            => $digest,
+            recipe_hash       => $eff_recipe_hash,
+            commit            => $commit,
+            prefix            => $work->{stage},
+            bin_dirs          => [ Xeno::Util::dedup_first( $ctx->bin_dirs,     $scanned->{bin_dirs}->@* ) ],
+            include_dirs      => [ Xeno::Util::dedup_first( $ctx->include_dirs, $scanned->{include_dirs}->@* ) ],
+            lib_dirs          => [ Xeno::Util::dedup_first( $ctx->lib_dirs,     $scanned->{lib_dirs}->@* ) ],
+            libs              => [ Xeno::Util::dedup_last( @base_libs, @sys_libs ) ],
+            pkgconfig_dirs    => $scanned->{pkgconfig_dirs},
+            cmake_prefix_dirs => $scanned->{cmake_prefix_dirs},
+            cflags            => [ Xeno::Util::dedup_first( ( $eval->{cflags} // [] )->@*, $ctx->cflags ) ],
+            defines           => [ Xeno::Util::dedup_first( ( $eval->{defines} // [] )->@*, $ctx->defines ) ],
+            ldflags           => [ Xeno::Util::dedup_first( ( $eval->{ldflags} // [] )->@*, $ctx->ldflags ) ],
+            frameworks        => [ Xeno::Util::dedup_first( ( $eval->{frameworks} // [] )->@*, $ctx->frameworks ) ],
+            libs              => [
+                Xeno::Util::dedup_last(
+                    ( $eval->{libs} // [] )->@*, $ctx->libs, ( ( $eval->{libs}->@* || $ctx->libs ) ? () : $scanned->{libs}->@* )
+                )
+            ],
+            shared_libs  => [ Xeno::Util::dedup_first( $ctx->shared_libs, $scanned->{shared_libs}->@* ) ],
+            static_libs  => [ Xeno::Util::dedup_last( $ctx->static_libs, $scanned->{static_libs}->@* ) ],
+            options      => $node->{options} // {},
+            dependencies => $dep_digests,
+            components   => $node->{components} // $eval->{components} // {}
+        );
+
+        if ( defined $recipe->test_hook && !$opts{skip_test} ) {
+            $on_event->( 'log', $node, 'running test verification...' ) if $on_event;
+            my $test_ctx = Xeno::Build::Context->new(
+                abi         => $abi,
+                host_abi    => $host_abi,
+                name        => $recipe->name,
+                version     => $node->{version},
+                kind        => $ctx->kind,
+                src_dir     => $work->{src},
+                build_dir   => $work->{bld},
+                stage_dir   => $work->{stage},
+                prefix      => $work->{stage},
+                options     => $node->{options} // {},
+                deps        => $dep_receipts,
+                tools       => $tool_receipts,
+                env         => $draft->build_env($env),
+                jobs        => $jobs,
+                cmd_runner  => $cmd_runner,
+                builder     => $self,
+                policies    => $node->{policies} // $eval->{policies} // {},
+                receipt     => $draft,
+                driver      => $eff_driver,
+                source      => $first_src,
+                strict_test => ( $opts{strict_test} // false )
+            );
+            $recipe->test_hook->($test_ctx);
+        }
+        return $store->promote( $work->{stage}, $draft, force => $opts{force} );
+    }
+
+    method build_plan ( $plan, %opts ) {
+        die "build_plan() expects a resolver plan hashref\n" unless ref($plan) eq 'HASH' && ref( $plan->{order} ) eq 'ARRAY';
+        my $pin_roots = exists $opts{pin_roots} ? $opts{pin_roots} : true;
+        my $host_abi  = $plan->{host_abi} // Xeno::ABI->host_abi;
+        my $on_event  = $opts{on_event};
+        my %receipts;
+        for my $key ( $plan->{order}->@* ) {
+            my $node   = $plan->{nodes}{$key};
+            my $action = $node->{action};
+            if ( $action eq 'reuse_store' ) {
+                $on_event->( 'pass', $node, 'cached' ) if $on_event;
+                $receipts{$key} = $node->{receipt};
+            }
+            elsif ( $action eq 'reuse_system' ) {
+                $on_event->( 'pass', $node, 'system' ) if $on_event;
+                $receipts{$key} = $node->{receipt};
+            }
+            elsif ( $action eq 'provider_install' ) {
+                $on_event->( 'start', $node, "installing via $node->{provider}" ) if $on_event;
+                die "No provider_installer configured for '$node->{provider}::$node->{name}'\n" unless defined $provider_installer;
+                my @dep_receipts  = map { $receipts{ $_->{key} } } grep { $_->{role} eq 'target' } ( $node->{edges} // [] )->@*;
+                my @tool_receipts = map { $receipts{ $_->{key} } } grep { $_->{role} eq 'tool' }   ( $node->{edges} // [] )->@*;
+                my $r             = eval { $provider_installer->( $node, \@dep_receipts, \@tool_receipts ) };
+                if ( my $err = $@ ) {
+                    $on_event->( 'fail', $node, 'failed' ) if $on_event;
+                    die $err;
+                }
+                $on_event->( 'pass', $node, 'done' ) if $on_event;
+                $receipts{$key} = $r;
+            }
+            elsif ( $action eq 'build' ) {
+                $on_event->( 'start', $node, 'building' ) if $on_event;
+                my @dep_receipts  = map { $receipts{ $_->{key} } } grep { $_->{role} eq 'target' } ( $node->{edges} // [] )->@*;
+                my @tool_receipts = map { $receipts{ $_->{key} } } grep { $_->{role} eq 'tool' }   ( $node->{edges} // [] )->@*;
+                my $r             = eval {
+                    $self->build_node(
+                        $node,
+                        host_abi      => $host_abi,
+                        dep_receipts  => \@dep_receipts,
+                        tool_receipts => \@tool_receipts,
+                        on_event      => $on_event,
+                        force         => $opts{force},
+                        skip_test     => $opts{skip_test},
+                        strict_test   => $opts{strict_test}
+                    );
+                };
+                if ( my $err = $@ ) {
+                    $on_event->( 'fail', $node, 'failed' ) if $on_event;
+                    die $err;
+                }
+                $on_event->( 'pass', $node, 'done' ) if $on_event;
+                $receipts{$key} = $r;
+            }
+            else {
+                die "Unsupported plan action '$action' for '$node->{name}'\n";
+            }
+        }
+        if ($pin_roots) {
+            for my $rk ( ( $plan->{roots} // [] )->@* ) {
+                my $r = $receipts{$rk} // next;
+                next unless $r->source eq 'sandbox' && defined $r->digest;
+                $store->pin_root( $r, spec => defined( $plan->{nodes}{$rk}{spec} ) ? "$plan->{nodes}{$rk}{spec}" : $r->name );
+            }
+        }
+        return { plan => $plan, receipts => \%receipts, roots => [ map { $receipts{$_} } ( $plan->{roots} // [] )->@* ] };
+    }
+}
+1;

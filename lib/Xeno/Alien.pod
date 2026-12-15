@@ -1,0 +1,106 @@
+=pod
+
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Alien - Use Xeno as a drop-in Alien::Base-compatible dependency provider
+
+=head1 SYNOPSIS
+
+    # 1. Subclass Xeno::Alien to expose any Xeno spec as an Alien::* module
+    package Alien::SDL3;
+    use v5.40;
+    use parent 'Xeno::Alien';
+
+    sub xeno_spec {'libsdl3@^3.4'}
+
+    # 2. Or build an ad-hoc Alien object at runtime:
+    use Xeno::Alien;
+    my $alien = Xeno::Alien->for('zlib@^1.3');
+
+    # 3. Consume from ExtUtils::MakeMaker (Makefile.PL):
+    WriteMakefile(
+        NAME => 'My::XS',
+        Alien::SDL3->xs_args,
+    );
+
+    # 4. Consume from Module::Build (Build.PL):
+    Module::Build->new(
+        module_name => 'My::MB',
+        Alien::SDL3->mb_args,
+    )->create_build_script;
+
+    # 5. Consume from Inline::C, FFI::Platypus, or Affix:
+    use Inline C => Config => with => 'Alien::SDL3';
+    Alien::SDL3->activate_env;
+    my @dlls = Alien::SDL3->dynamic_libs;
+
+=head1 DESCRIPTION
+
+C<Xeno::Alien> implements the standard L<Alien::Base> class and instance interface backed by L<Xeno>. It lets existing
+CPAN consumers (L<ExtUtils::MakeMaker>, L<Module::Build>, L<Inline::C>, L<FFI::Platypus>, L<Affix>, and L<Xeno::Probe>)
+consume Xeno-managed native libraries without rewriting consumer build tooling.
+
+By default, resolutions target L<Xeno::ABI/perl_abi( [...] )> so compiled XS extensions match Perl's own compiler and C
+runtime.
+
+=head1 CONSTRUCTOR AND SUBCLASS HOOKS
+
+=head2 C<new( spec =E<gt> $spec, [...] )> / C<for( $spec, [...] )>
+
+    my $alien = Xeno::Alien->for( 'zlib@^1.3', xeno => $xeno, abi => $abi );
+
+Constructs an ad-hoc C<Xeno::Alien> instance for C<$spec>. Defaults C<xeno> to C<< Xeno->default >> and C<abi> to C<<
+$xeno->perl_abi >>.
+
+=head2 C<xeno_spec( )> / C<xeno_instance( )> / C<xeno_abi( )>
+
+Class hooks for subclasses. Subclasses must override C<xeno_spec> to return the target package spec string (or
+L<Xeno::Spec>). Override C<xeno_instance> or C<xeno_abi> to customize the store, recipe paths, or target ABI.
+
+=head1 ALIEN-COMPATIBLE METHODS
+
+All methods below can be invoked either as class methods on a subclass (C<< Alien::Foo->cflags >>) or as instance
+methods on an object returned by C<< Xeno::Alien->for(...) >>.
+
+=head2 C<receipt( )>
+
+Resolves (once, memoized per class/instance) and returns the underlying L<Xeno::Receipt>.
+
+=head2 C<version( )> / C<dist_dir( )> / C<install_type( )> / C<is_system( )> / C<is_share( )>
+
+Returns the resolved version string, store prefix (C<dist_dir>), and C<'share'> / C<'system'> provenance.
+
+=head2 C<cflags( )> / C<cflags_static( )> / C<libs( )> / C<libs_static( )>
+
+Returns compiler and linker flag strings tailored to the target ABI (with MSVC vs. GCC/Clang flag formatting).
+
+=head2 C<dynamic_libs( )> / C<bin_dir( )>
+
+Returns lists of shared library paths (for FFI) and executable directories.
+
+=head2 C<xs_args( [...] )> / C<mb_args( [...] )> / C<Inline( [$lang] )>
+
+Returns L<ExtUtils::MakeMaker> (C<INC>, C<LIBS>), L<Module::Build> (C<include_dirs>, C<extra_compiler_flags>,
+C<extra_linker_flags>), or L<Inline::C> configuration arguments.
+
+=head2 C<activate_env( )>
+
+Applies the receipt's runtime environment (C<PATH>, C<LD_LIBRARY_PATH>, etc.) onto C<%ENV> in place.
+
+=head1 SEE ALSO
+
+L<Xeno>, L<Xeno::Receipt>, L<Xeno::Probe>, L<Xeno::Provider::Alien>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

@@ -59,9 +59,10 @@ class Xeno::Version v0.0.1 {
     sub normalize_distro ( $class, $str ) {
         return undef unless defined $str && $str =~ /\S/;
         my $clean = trim($str);
-        $clean =~ s/\A\d+://;                                                                        # epoch (e.g. 1:)
-        $clean =~ s/\+(?:dfsg|ds|repack)[^-]*//i;
-        $clean =~ s/-(?!(?:alpha|beta|rc|pre|dev)\b)[0-9]+(?:ubuntu|deb|el\d|fc\d|[a-z]*\d)*\z//i;
+        $clean =~ s/\A\d+://;                                                          # epoch (e.g. 1:)
+        $clean =~ s/[+~](?:dfsg|ds|repack|git|svn|hg)[^-]*//i;
+        $clean =~ s/-(?!(?:alpha|beta|rc|pre|dev)\b)(?:r?\d+[A-Za-z0-9.+_~]*)\z//i;    # distro/RPM/apk rev
+        $clean =~ s/~(?=(?:alpha|beta|rc|pre|dev)\b)/-/ig;
         return $clean;
     }
 
@@ -91,6 +92,6 @@ class Xeno::Version v0.0.1 {
         }
         return 0;
     }
-    }
-    #
-    1
+};
+#
+1

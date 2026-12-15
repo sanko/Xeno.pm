@@ -1,0 +1,108 @@
+=encoding utf-8
+
+=head1 NAME
+
+Xeno::Meta - CPAN META.json x_xeno reader and declarative target filter
+
+=head1 SYNOPSIS
+
+    use v5.40;
+    use Xeno::ABI;
+    use Xeno::Meta;
+
+    if ( my $path = Xeno::Meta->find_meta('.') ) {
+        if ( my $meta = Xeno::Meta->from_file($path) ) {
+            my $plan_inputs = $meta->resolve_specs( Xeno::ABI->perl_abi );
+            say "Requires: $_" for $plan_inputs->{requires}->@*;
+        }
+    }
+
+=head1 DESCRIPTION
+
+C<Xeno::Meta> reads the optional C<x_xeno> extension section from CPAN C<META.json> / C<MYMETA.json> files (per
+C<CPAN::Meta::Spec> v2) and evaluates declarative C<when> conditions against a target L<Xeno::ABI>, returning
+L<Xeno::Spec> lists without requiring a separate Xeno manifest format.
+
+=head1 CONSTRUCTORS
+
+=head2 C<new( ... )>
+
+    my $meta = Xeno::Meta->new(
+        schema_version => 1,
+        recipes_dir    => 'recipes',
+        base_dir       => '/path/to/dist',
+        requires       => [ 'zlib@^1.3' ],
+        requires_tool  => [ 'cmake@>=3.25' ]
+    );
+
+Constructs and validates a C<Xeno::Meta> object, resolving relative C<recipes_dir> paths against C<base_dir>.
+
+=head2 C<find_meta( [$dir] )>
+
+    my $path = Xeno::Meta->find_meta('.');
+
+Searches C<$dir> (default C<'.'>) for C<META.json> or C<MYMETA.json> and returns the first existing path, or C<undef>.
+
+=head2 C<from_hash( $meta_hash, [...] )>
+
+    my $meta = Xeno::Meta->from_hash( $decoded_meta, base_dir => '.' );
+
+Extracts C<x_xeno> from a decoded C<META.json> hashref, returning C<undef> if C<x_xeno> is not present.
+
+=head2 C<from_file( $path )>
+
+    my $meta = Xeno::Meta->from_file('META.json');
+
+Reads and parses a C<META.json> / C<MYMETA.json> file via L<Xeno::Util>, returning C<undef> if C<x_xeno> is absent.
+
+=head1 ATTRIBUTES AND METHODS
+
+=head2 C<schema_version( )>
+
+Returns the integer C<x_xeno> schema version.
+
+=head2 C<recipes_dir( )>
+
+Returns the resolved recipes directory path (anchored to C<base_dir> if relative), or C<undef>.
+
+=head2 C<base_dir( )>
+
+Returns the base directory of the distribution.
+
+=head2 C<requires_raw( )>
+
+Returns the raw un-filtered list of C<requires> entries from C<x_xeno>.
+
+=head2 C<requires_tool_raw( )>
+
+Returns the raw un-filtered list of C<requires_tool> entries from C<x_xeno>.
+
+=head2 C<resolve_specs( [$target_abi, ...] )>
+
+    my $res = $meta->resolve_specs( $target_abi, host_abi => $host_abi );
+    # $res = { requires => \@specs, requires_tool => \@specs, recipes_dir => ..., base_dir => ... }
+
+Filters C<requires> and C<requires_tool> against declarative C<when> maps (C<plat>, C<arch>, C<libc>, C<linkage>,
+C<cross>) and returns parsed L<Xeno::Spec> lists.
+
+=head2 C<all_specs( [$target_abi, ...] )>
+
+    my @specs = $meta->all_specs($target_abi);
+
+Returns the combined list of filtered C<requires> and C<requires_tool> L<Xeno::Spec> objects.
+
+=head1 SEE ALSO
+
+L<Xeno::Spec>, L<Xeno::ABI>, L<Xeno::Util>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

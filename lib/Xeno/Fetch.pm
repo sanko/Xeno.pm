@@ -1,59 +1,26 @@
 use v5.40;
 use experimental qw[class builtin];
 class Xeno::Fetch v0.0.1 {
-    use Archive::Tar ();
-    use Digest::SHA           ();
-    use File::Basename        qw[basename dirname];
-    use File::Copy            qw[copy];
-    use File::Spec            ();
-    use HTTP::Tiny            ();
+    use Archive::Tar;
+    use Digest::SHA;
+    use File::Basename qw[basename dirname];
+    use File::Copy     qw[copy];
+    use File::Spec;
+    use File::Path;
+    use HTTP::Tiny;
     use IO::Uncompress::Unzip qw[$UnzipError];
-    use Xeno::Util            ();
+    use Xeno::Util            qw[find_bin];
     #
     field $download_dir : param : reader = undef;
+    field $user_agent   : param : reader = sprintf( 'Xeno/%s (Perl v%vd; %s) ', ( $Xeno::VERSION // '0.0.1' ), $^V, $^O );
+    field $offline      : param : reader = undef;
     field $http_client  : param = undef;
-    field $offline      : param = undef;
     field $os           : param = $^O;
     field $git_bin      : param : reader = undef;
     field $_git_is_win_on_cygwin = false;
     #
     my $TMP_SEQ = 0;
-    my sub default_download_dir () {
-        if ( defined $ENV{XENO_CACHE} && $ENV{XENO_CACHE} ne '' ) {
-            return File::Spec->catdir( $ENV{XENO_CACHE}, 'downloads' );
-        }
-        if ( Xeno::Util::is_windows_os($^O) ) {
-            my $base = $ENV{LOCALAPPDATA} // $ENV{USERPROFILE};
-            return
-                defined($base) &&
-                $base ne '' ? File::Spec->catdir( $base, 'xeno', 'cache', 'downloads' ) :
-                File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'downloads' );
-        }
-        my $xdg = $ENV{XDG_CACHE_HOME};
-        return
-            defined($xdg) &&
-            $xdg ne '' ? File::Spec->catdir( $xdg, 'xeno', 'downloads' ) :
-            ( defined( $ENV{HOME} ) &&
-                $ENV{HOME} ne '' ? File::Spec->catdir( $ENV{HOME}, '.cache', 'xeno', 'downloads' ) :
-                File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'downloads' ) );
-    }
-    my sub find_bin ( $bin, $target_os = $^O ) {
-        my $is_win = Xeno::Util::is_windows_os($target_os);
-        my $sep    = $is_win ? ';' : ':';
-        my @exts   = ('');
-        if ( $is_win && $bin !~ /\.[A-Za-z0-9]+\z/ ) {
-            my $pathext = $ENV{PATHEXT} // '.COM;.EXE;.BAT;.CMD';
-            @exts = ( '', split /;/, $pathext );
-        }
-        for my $dir ( split /\Q$sep\E/, ( $ENV{PATH} // '' ) ) {
-            next unless defined $dir && $dir ne '';
-            for my $ext (@exts) {
-                my $p = File::Spec->catfile( $dir, "$bin$ext" );
-                return $p if -f $p && !-d $p && ( -x $p || ( $is_win && $ext ne '' ) );
-            }
-        }
-        return undef;
-    }
+    my sub default_download_dir () { File::Spec->catdir( Xeno::Util::default_cache_dir(), 'downloads' ) }
     my sub decode_file_uri ( $uri, $target_os = $^O ) {
         my $p = $uri;
         $p =~ s{\Afile://(?:localhost)?}{}i;
@@ -92,7 +59,15 @@ class Xeno::Fetch v0.0.1 {
         $git_bin //= find_bin( 'git', $os );
         if ( $os eq 'cygwin' && defined $git_bin ) {
             my ( $ep, $rc ) = $self->capture_git( undef, '--exec-path' );
-            $_git_is_win_on_cygwin = true if $rc == 0 && $ep =~ /\A[A-Za-z]:/;
+            my $win = ( $rc == 0 && $ep =~ /\A[A-Za-z]:/ );
+            if ( !$win ) {
+
+                # Some Windows Git builds report a non-drive exec-path but still
+                # require Windows-native paths (not Cygwin /tmp/...) for -C/URLs.
+                my ( $ver, $vrc ) = $self->capture_git( undef, '--version' );
+                $win = ( $vrc == 0 && $ver =~ /\bwindows\b/i );
+            }
+            $_git_is_win_on_cygwin = $win;
         }
     }
 
@@ -156,7 +131,7 @@ class Xeno::Fetch v0.0.1 {
             }
             else {
                 die "Cannot download '$url' in offline mode\n" if $offline && !defined($http_client);
-                my $client = $http_client // HTTP::Tiny->new( verify_SSL => 1, timeout => 30 );
+                my $client = $self->client( timeout => 30 );
                 my $res    = $client->mirror( $url, $tmp );
                 if ( !$res->{success} ) {
 
@@ -167,7 +142,8 @@ class Xeno::Fetch v0.0.1 {
                         # Fallback succeeded
                     }
                     else {
-                        die "Failed to download '$url': HTTP " . ( $res->{status} // '?' ) . ' ' . ( $res->{reason} // '' ) . "\n";
+                        my $extra = $is_ssl_gap ? ' (IO::Socket::SSL is missing and no curl/wget/fetch/powershell fallback succeeded)' : '';
+                        die "Failed to download '$url': HTTP " . ( $res->{status} // '?' ) . ' ' . ( $res->{reason} // '' ) . "$extra\n";
                     }
                 }
             }
@@ -205,6 +181,7 @@ class Xeno::Fetch v0.0.1 {
         my $bin = $git_bin // die "git binary not found on PATH\n";
         my @cmd = ( defined $dir ? ( $bin, '-C', $self->_git_path($dir), @args ) : ( $bin, @args ) );
         my $rc  = system(@cmd);
+        die "Failed to execute '$bin': $!\n" if $rc == -1;
         die "git command failed (exit " . ( $rc >> 8 ) . "): @cmd\n" unless $rc == 0;
         return true;
     }
@@ -212,21 +189,23 @@ class Xeno::Fetch v0.0.1 {
     method capture_git ( $dir, @args ) {
         my $bin = $git_bin // return ( '', -1 );
         my @cmd = ( defined $dir ? ( $bin, '-C', $self->_git_path($dir), @args ) : ( $bin, @args ) );
-        open my $old_err, '>&', \*STDERR;
-        open STDERR,      '>',  File::Spec->devnull;
-        my $ok = open my $fh, '-|', @cmd;
-        open STDERR, '>&', $old_err if $old_err;
-        close $old_err if $old_err;
-        return ( '', -1 ) unless $ok;
-        local $/;
-        my $out = <$fh> // '';
-        close $fh;
-        return ( trim($out), $? >> 8 );
+        return Xeno::Util::capture_cmd(@cmd);
     }
 
     method git_head_commit ($dir) {
         my ( $out, $rc ) = $self->capture_git( $dir, 'rev-parse', 'HEAD' );
-        return $rc == 0 && $out =~ /\A[0-9a-f]{40}\z/i ? $out : undef;
+        $out = trim($out) if defined $out;
+        return $rc == 0 && defined($out) && $out =~ /\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z/i ? $out : undef;
+    }
+    my sub github_archive_url ( $url, $ref = undef ) {
+        if ( $url =~ m{\A(?:git\+)?https?://github\.com/([^/]+)/([^/]+?)(?:\.git)?/?\z}i ||
+            $url =~ m{\Agit\@github\.com:([^/]+)/([^/]+?)(?:\.git)?\z}i ) {
+            my ( $owner, $repo ) = ( $1, $2 );
+            my $target = ( defined($ref) && $ref ne '' ) ? $ref : 'HEAD';
+            ( my $safe_ref = $target ) =~ s{[^A-Za-z0-9._-]+}{-}g;
+            return ( "https://github.com/$owner/$repo/archive/$target.tar.gz", "$owner-$repo-$safe_ref.tar.gz" );
+        }
+        return ();
     }
 
     method checkout_git ( $url, $dest_dir, %opts ) {
@@ -236,38 +215,22 @@ class Xeno::Fetch v0.0.1 {
         die "Cannot clone remote git repository '$url' in offline mode\n" if $offline && !$is_local;
         my $clean_url = $url;
         $clean_url =~ s{\Agit\+([a-z0-9_-]+://.+)}{$1}i;
-
-        # Convert local dirs to file:// URIs so git honors --depth locally
-        if ( $clean_url !~ m{://} && -d $clean_url ) {
-            my $abs = File::Spec->rel2abs($clean_url);
-            if ($_git_is_win_on_cygwin) {
-                $clean_url = $self->_git_path($abs);
-                $clean_url =~ s{\\}{/}g;
-            }
-            else {
-                ( my $p = $abs ) =~ s{\\}{/}g;
-                $clean_url = $p =~ m{\A/} ? "file://$p" : "file:///$p";
-            }
-        }
-        elsif ( $_git_is_win_on_cygwin && $clean_url =~ m{\Afile://(/.*)}i ) {
-            my $raw = $1;
-            if ( $raw =~ m{\A/([A-Za-z]:.*)} ) {
-                $clean_url = $1;
-            }
-            else {
-                $clean_url = $self->_git_path($raw);
-                $clean_url =~ s{\\}{/}g;
-            }
-        }
+        $clean_url = Xeno::Util::git_url_for_cmd( $clean_url, $_git_is_win_on_cygwin );
         my $ref        = $opts{ref}        // $opts{commit} // $opts{tag} // $opts{branch};
         my $depth      = $opts{depth}      // 1;
         my $submodules = $opts{submodules} // true;
-        my $git        = $git_bin          // die "git binary not found on PATH\n";
+
+        if ( !defined $git_bin ) {
+            if ( !$is_local && ( my ( $gh_tar, $gh_fname ) = github_archive_url( $clean_url, $ref ) ) ) {
+                $self->fetch_and_extract( $gh_tar, $dest_dir, filename => $gh_fname, strip_components => 1, format => 'tar.gz' );
+                return ( defined($ref) && $ref =~ /\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z/i ) ? $ref : undef;
+            }
+            die "git binary not found on PATH (cannot clone '$url')\n";
+        }
         Xeno::Util::ensure_dir($dest_dir);
         my $git_dest   = $self->_git_path($dest_dir);
         my @git_cfg    = ( '-c', 'advice.detachedHead=false', '-c', 'core.autocrlf=false' );
-        my @base_clone = ( $git, @git_cfg, 'clone', '--quiet', '--depth', $depth );
-
+        my @base_clone = ( $git_bin, @git_cfg, 'clone', '--quiet', '--depth', $depth );
         if ( defined $ref && $ref ne '' ) {
             my $cloned = false;
 
@@ -328,9 +291,41 @@ class Xeno::Fetch v0.0.1 {
         }
         return @extracted;
     }
+    my sub read_zip_unix_modes ($archive) {
+        open my $fh, '<:raw', $archive or return {};
+        my $size = -s $fh;
+        return {} unless defined $size && $size >= 22;
+        my $tail_len = $size < 65557 ? $size : 65557;
+        seek $fh, $size - $tail_len, 0 or return {};
+        read $fh, my ($tail), $tail_len;
+        my $eocd = rindex( $tail, "PK\x05\x06" );
+        return {} if $eocd < 0 || $eocd + 22 > length($tail);
+        my ( $cd_size, $cd_off ) = unpack( 'VV', substr( $tail, $eocd + 12, 8 ) );
+        return {} if $cd_off == 0xFFFFFFFF || $cd_size == 0xFFFFFFFF || $cd_off + $cd_size > $size;
+        seek $fh, $cd_off, 0 or return {};
+        read $fh, my ($cd), $cd_size;
+        close $fh;
+        my %modes;
+        my $pos = 0;
+
+        while ( $pos + 46 <= length($cd) ) {
+            last unless substr( $cd, $pos, 4 ) eq "PK\x01\x02";
+            my ( $made_by, $fn_len, $ex_len, $cm_len, $ext_attr ) = unpack( 'vx22vvvx4V', substr( $cd, $pos + 4, 38 ) );
+            last if $pos + 46 + $fn_len > length($cd);
+            my $name = substr( $cd, $pos + 46, $fn_len );
+            my $host = $made_by >> 8;
+            if ( $host == 3 || $host == 19 ) {
+                my $mode = ( $ext_attr >> 16 ) & 0777;
+                $modes{$name} = $mode if $mode;
+            }
+            $pos += 46 + $fn_len + $ex_len + $cm_len;
+        }
+        return \%modes;
+    }
 
     method _extract_zip ( $archive, $dest_dir, $strip ) {
-        my $u = IO::Uncompress::Unzip->new($archive) or die "Failed to open zip archive '$archive': $UnzipError\n";
+        my $u     = IO::Uncompress::Unzip->new($archive) or die "Failed to open zip archive '$archive': $UnzipError\n";
+        my $modes = Xeno::Util::is_windows_os($os) ? {} : read_zip_unix_modes($archive);
         my @extracted;
         my $status = 1;
         while ( $status > 0 ) {
@@ -354,6 +349,9 @@ class Xeno::Fetch v0.0.1 {
                         print {$fh} $buf;
                     }
                     close $fh or die "Failed to close '$out': $!\n";
+                    if ( !Xeno::Util::is_windows_os($os) && defined( my $m = $modes->{$raw_name} ) ) {
+                        chmod( $m, $out );
+                    }
                     push @extracted, $rel;
                 }
             }
@@ -362,18 +360,84 @@ class Xeno::Fetch v0.0.1 {
         }
         return @extracted;
     }
+    my sub _strip_and_move ( $tmp_dir, $dest_dir, $strip ) {
+        my $cur = $tmp_dir;
+        for ( 1 .. $strip ) {
+            opendir my $dh, $cur or last;
+            my @kids = grep { $_ ne '.' && $_ ne '..' } readdir $dh;
+            closedir $dh;
+            last unless @kids == 1 && -d File::Spec->catdir( $cur, $kids[0] );
+            $cur = File::Spec->catdir( $cur, $kids[0] );
+        }
+        Xeno::Util::merge_move_tree( $cur, $dest_dir );
+        File::Path::remove_tree($tmp_dir) if -d $tmp_dir;
+    }
 
     method _extract_external ( $archive, $dest_dir, $format, $strip ) {
-        if ( $format eq 'tar.xz' || $format eq 'tar.zst' ) {
-            my $tar = find_bin( 'tar', $os ) // die "Cannot extract '$archive': external 'tar' not found\n";
-            my @cmd = ( $tar, '-xf', $archive, '-C', $dest_dir );
-            push @cmd, "--strip-components=$strip" if $strip > 0;
-            system(@cmd) == 0 or die "tar failed extracting '$archive'\n";
-            return ();
+        if ( $format eq 'tar.bz2' || $format eq 'tar.xz' || $format eq 'tar.zst' ) {
+            if ( my $tar = find_bin( 'tar', $os ) ) {
+                my @cmd = ( $tar, '-xf', $archive, '-C', $dest_dir );
+                push @cmd, "--strip-components=$strip" if $strip > 0;
+                open my $old_err, '>&', \*STDERR;
+                open STDERR,      '>',  File::Spec->devnull;
+                my $rc = system(@cmd);
+                open STDERR, '>&', $old_err if $old_err;
+                close $old_err if $old_err;
+                return ()      if $rc == 0;
+            }
+            my $decomp = $format eq 'tar.xz' ? find_bin( 'xz', $os ) : $format eq 'tar.zst' ? find_bin( 'zstd', $os ) : find_bin( 'bzip2', $os );
+            if ( defined $decomp ) {
+                my $tmp_tar = "$dest_dir.xeno.$$." . ( ++$TMP_SEQ ) . '.tar';
+                my $ok      = eval {
+                    open my $in, '-|', $decomp, '-dc', $archive or die "spawn $decomp failed: $!\n";
+                    binmode $in;
+                    open my $out, '>:raw', $tmp_tar or die "open $tmp_tar failed: $!\n";
+                    my $buf;
+                    while ( read( $in, $buf, 65536 ) ) { print {$out} $buf }
+                    close $out;
+                    close $in or die "$decomp exited non-zero\n";
+                    $self->_extract_tar( $tmp_tar, $dest_dir, $strip );
+                    1;
+                };
+                unlink $tmp_tar if -f $tmp_tar;
+                return ()       if $ok;
+            }
+            if ( my $sevenz = find_bin( '7z', $os ) // find_bin( '7za', $os ) ) {
+                my $tmp_dir = "$dest_dir.xeno-7z.$$." . ( ++$TMP_SEQ );
+                Xeno::Util::ensure_dir($tmp_dir);
+                my $ok = eval {
+                    system( $sevenz, 'x', '-y', "-o$tmp_dir", $archive ) == 0 or die;
+                    opendir my $dh, $tmp_dir or die;
+                    my @items = grep { $_ ne '.' && $_ ne '..' } readdir $dh;
+                    closedir $dh;
+                    if ( @items == 1 && $items[0] =~ /\.tar\z/i ) {
+                        $self->_extract_tar( File::Spec->catfile( $tmp_dir, $items[0] ), $dest_dir, $strip );
+                    }
+                    else {
+                        _strip_and_move( $tmp_dir, $dest_dir, $strip );
+                    }
+                    1;
+                };
+                File::Path::remove_tree($tmp_dir) if -d $tmp_dir;
+                return ()                         if $ok;
+            }
+            die "Cannot extract '$archive' ($format): no compatible 'tar', decompressor, or '7z' found\n";
         }
         if ( $format eq '7z' ) {
             my $sevenz = find_bin( '7z', $os ) // find_bin( '7za', $os ) // die "Cannot extract '$archive': external '7z' not found\n";
-            die "strip_components is not supported for .7z fallback yet\n" if $strip > 0;
+            if ( $strip > 0 ) {
+                my $tmp_dir = "$dest_dir.xeno-7z.$$." . ( ++$TMP_SEQ );
+                Xeno::Util::ensure_dir($tmp_dir);
+                my $ok = eval {
+                    system( $sevenz, 'x', '-y', "-o$tmp_dir", $archive ) == 0 or die "7z failed extracting '$archive'\n";
+                    _strip_and_move( $tmp_dir, $dest_dir, $strip );
+                    1;
+                };
+                my $err = $@;
+                File::Path::remove_tree($tmp_dir) if -d $tmp_dir;
+                die $err unless $ok;
+                return ();
+            }
             system( $sevenz, 'x', '-y', "-o$dest_dir", $archive ) == 0 or die "7z failed extracting '$archive'\n";
             return ();
         }
@@ -386,8 +450,14 @@ class Xeno::Fetch v0.0.1 {
         my $strip  = $opts{strip_components} // 0;
         my $format = $opts{format}           // detect_format($archive);
         Xeno::Util::ensure_dir($dest_dir);
-        if ( $format eq 'tar' || $format eq 'tar.gz' || $format eq 'tar.bz2' ) {
+        if ( $format eq 'tar' || $format eq 'tar.gz' ) {
             return $self->_extract_tar( $archive, $dest_dir, $strip );
+        }
+        if ( $format eq 'tar.bz2' ) {
+            my @res;
+            my $ok = eval { @res = $self->_extract_tar( $archive, $dest_dir, $strip ); 1 };
+            return @res if $ok;
+            return $self->_extract_external( $archive, $dest_dir, $format, $strip );
         }
         if ( $format eq 'zip' ) {
             return $self->_extract_zip( $archive, $dest_dir, $strip );
@@ -399,6 +469,76 @@ class Xeno::Fetch v0.0.1 {
         my $archive = $self->fetch( $url, sha256 => $opts{sha256}, filename => $opts{filename} );
         return $self->extract( $archive, $dest_dir, strip_components => $opts{strip_components} // 0, format => $opts{format} );
     }
+
+    method _get_via_os_tool ($url) {
+        if ( my $curl = find_bin( 'curl', $os ) ) {
+            my ( $out, $rc ) = Xeno::Util::capture_cmd( $curl, '-fsSL', '-A', $user_agent, $url );
+            return ( true, $out ) if $rc == 0;
+        }
+        if ( my $wget = find_bin( 'wget', $os ) ) {
+            my ( $out, $rc ) = Xeno::Util::capture_cmd( $wget, '-q', '-O-', '-U', $user_agent, $url );
+            return ( true, $out ) if $rc == 0;
+        }
+        if ( my $fetch = find_bin( 'fetch', $os ) ) {
+            my ( $out, $rc ) = Xeno::Util::capture_cmd( $fetch, '-q', '-o', '-', $url );
+            return ( true, $out ) if $rc == 0;
+        }
+        if ( Xeno::Util::is_windows_os($os) ) {
+            if ( my $ps = find_bin( 'powershell', $os ) ) {
+                ( my $u_esc = $url ) =~ s/'/''/g;
+                my ( $out, $rc )
+                    = Xeno::Util::capture_cmd( $ps, '-NoProfile', '-Command', "(Invoke-WebRequest -UseBasicParsing -Uri '$u_esc').Content" );
+                return ( true, $out ) if $rc == 0;
+            }
+        }
+        return ( false, undef );
     }
-    #
-    1;
+
+    method client (%opts) {
+        return $http_client //= HTTP::Tiny->new( verify_SSL => 1, timeout => ( $opts{timeout} // 30 ), agent => $user_agent );
+    }
+
+    method get ( $url, %opts ) {
+        die "URL must be non-empty\n" unless defined $url && $url =~ /\S/;
+        if ( $offline && !defined($http_client) ) {
+            return { success => false, status => 599, reason => 'Offline mode', content => '' } if $opts{soft_offline};
+            die "Cannot fetch '$url' in offline mode\n";
+        }
+        my %headers = ( 'User-Agent' => $user_agent, %{ $opts{headers} // {} } );
+        my $client  = $self->client(%opts);
+
+        # Support mock clients that only implement get($url) with 2 arguments
+        my $res = eval { $client->get( $url, { headers => \%headers } ) };
+        if ( my $err = $@ ) {
+            if ( $err =~ /Too many arguments/ ) {
+                $res = eval { $client->get($url) };
+            }
+            die $err if !defined $res;
+        }
+        if ( !$res->{success} ) {
+            my $is_ssl_gap = ( $res->{status} // 0 ) == 599 && ( $res->{content} // '' ) =~ /IO::Socket::SSL|SSL/i;
+            if ( !defined($http_client) && $is_ssl_gap ) {
+                my ( $ok, $body ) = $self->_get_via_os_tool($url);
+                return { success => true, status => 200, reason => 'OK', content => $body } if $ok;
+            }
+        }
+        return $res;
+    }
+
+    method get_json ( $url, %opts ) {
+        my %headers = ( Accept => 'application/json', %{ $opts{headers} // {} } );
+        my $res     = $self->get( $url, %opts, headers => \%headers );
+        if ( !$res->{success} || !defined $res->{content} || $res->{content} !~ /\S/ ) {
+            die "HTTP request failed for '$url': HTTP " . ( $res->{status} // '?' ) . ' ' . ( $res->{reason} // '' ) . "\n" if $opts{die_on_error};
+            return undef;
+        }
+        my $data;
+        try { $data = Xeno::Util::decode_json( $res->{content}, utf8 => ( $opts{utf8} // true ) ) } catch ($e) {
+            die "Failed to decode JSON from '$url': $e\n" if $opts{die_on_error};
+            return undef;
+        };
+        return $data;
+    }
+};
+#
+1;

@@ -1,13 +1,135 @@
 use v5.40;
+use File::Path qw[make_path];
 use File::Spec ();
 use File::Temp qw[tempdir];
 use Test2::V1 -ipP;
 use blib;
+use Xeno;
 use Xeno::ABI;
 use Xeno::Receipt;
 use Xeno::Resolver;
 use Xeno::Store;
 use Xeno::Util qw[ensure_dir write_text write_bytes];
+#
+my $tmp  = tempdir( CLEANUP => 1 );
+my $rdir = File::Spec->catdir( $tmp, 'recipes' );
+my $sdir = File::Spec->catdir( $tmp, 'store' );
+make_path($rdir);
+my sub write_recipe ( $name, $body ) {
+    Xeno::Util::write_text( File::Spec->catfile( $rdir, "$name.pl" ), "use v5.40;\nuse Xeno::Recipe;\nname '$name';\n$body\n" );
+}
+my $store     = Xeno::Store->new( root_dir => $sdir );
+my $host_abi  = Xeno::ABI->parse('windows-x64-msvc-msvc-shared');
+my $cross_abi = Xeno::ABI->parse('linux-a64-gnu-libstdcxx-shared');
+subtest 'Cross-compile role keying: same pkg as target lib and host tool' => sub {
+    write_recipe( 'proto', "kind 'library'; version '3.0.0' => {};" );
+    write_recipe( 'app',   "kind 'library'; version '1.0.0' => {}; requires 'proto'; requires_tool 'proto';" );
+    my $res = Xeno::Resolver->new(
+        store       => $store,
+        target_abi  => $cross_abi,
+        host_abi    => $host_abi,
+        recipe_dirs => [$rdir],
+        repo_dir    => '',
+        no_system   => true
+    );
+    my $plan        = $res->plan('app');
+    my @proto_nodes = grep { $_->{name} eq 'proto' } values $plan->{nodes}->%*;
+    is scalar(@proto_nodes), 2, 'target and tool proto nodes coexist in one DAG';
+    my %roles = map { $_->{role} => $_->{abi}->os } @proto_nodes;
+    is $roles{target}, 'linux',   'target proto uses target_abi';
+    is $roles{tool},   'windows', 'tool proto uses host_abi';
+};
+subtest 'tristate auto option probing' => sub {
+    write_recipe( 'optlib',   "kind 'library'; version '1.0.0' => {};" );
+    write_recipe( 'consumer', <<'BODY' );
+kind 'library';
+option 'optlib' => ( type => 'tristate', default => 'auto' );
+version '1.0.0' => {};
+on_load sub ($ctx) {
+    $ctx->add_requires('optlib') if $ctx->option('optlib') eq 'on';
+};
+BODY
+    my $res = Xeno::Resolver->new(
+        store       => $store,
+        target_abi  => $cross_abi,
+        host_abi    => $host_abi,
+        recipe_dirs => [$rdir],
+        repo_dir    => '',
+        no_system   => true
+    );
+    my $p1 = $res->plan('consumer');
+    is $p1->{nodes}{ $p1->{roots}[0] }{options}{optlib}, 'off', 'auto flips off when optlib absent';
+
+    # Pre-populate optlib in store -> auto should flip on
+    my $dig  = $store->compute_digest( name => 'optlib', version => '1.0.0', kind => 'library', abi => $cross_abi );
+    my $work = $store->prepare_work($dig);
+    $store->promote(
+        $work->{stage},
+        Xeno::Receipt->new(
+            name    => 'optlib',
+            version => '1.0.0',
+            kind    => 'library',
+            abi_key => $cross_abi->abi_key('library'),
+            digest  => $dig,
+            prefix  => $work->{stage}
+        )
+    );
+    my $p2 = $res->plan('consumer');
+    is $p2->{nodes}{ $p2->{roots}[0] }{options}{optlib}, 'on', 'auto flips on when optlib satisfied in store';
+};
+subtest 'private => 1 dep excluded from consumer combine closure' => sub {
+    write_recipe( 'privdep', "kind 'header_only'; version '1.0.0' => {}; on_load sub (\$ctx) { \$ctx->add_defines('SECRET_PRIV=1') };" );
+    write_recipe( 'pubdep',  "kind 'header_only'; version '1.0.0' => {}; on_load sub (\$ctx) { \$ctx->add_defines('PUBLIC_DEP=1') };" );
+    write_recipe( 'mid',     "kind 'header_only'; version '1.0.0' => {}; requires 'privdep', private => 1; requires 'pubdep';" );
+    my $x = Xeno->new( store => $store, target_abi => $host_abi, host_abi => $host_abi, recipe_dirs => [$rdir], repo_dir => '', no_system => true );
+    my $r = $x->install('mid');
+    my %defs = map { $_ => 1 } $r->defines;
+    is $defs{'PUBLIC_DEP=1'},  T(), 'public dependency propagated to consumer receipt';
+    is $defs{'SECRET_PRIV=1'}, F(), 'private dependency excluded from consumer receipt';
+};
+subtest 'Soft recommends cycle breaking vs fatal hard cycle' => sub {
+    write_recipe( 'hb', "kind 'library'; version '1.0.0' => {}; requires 'ft';" );
+    write_recipe( 'ft', "kind 'library'; version '1.0.0' => {}; recommends 'hb';" );
+    my $res = Xeno::Resolver->new(
+        store       => $store,
+        target_abi  => $host_abi,
+        host_abi    => $host_abi,
+        recipe_dirs => [$rdir],
+        repo_dir    => '',
+        no_system   => true
+    );
+    my $plan = $res->plan('ft');
+    ok( scalar( @{ $plan->{warnings} } ) >= 1, 'recommends cycle broken with warning' );
+    write_recipe( 'cycA', "kind 'library'; version '1.0.0' => {}; requires 'cycB';" );
+    write_recipe( 'cycB', "kind 'library'; version '1.0.0' => {}; requires 'cycA';" );
+    like dies { $res->plan('cycA') }, qr[Dependency cycle detected], 'hard requires cycle dies';
+};
+subtest 'Conflict-directed backtracking & read-only info()' => sub {
+    write_recipe( 'corelib', "kind 'library'; version '1.0.0' => {}; version '2.0.0' => {};" );
+    write_recipe( 'plug',    <<'BODY' );
+kind 'library';
+version '1.0.0' => {};
+version '2.0.0' => {};
+on_load sub ($ctx) {
+    $ctx->add_requires( $ctx->version eq '2.0.0' ? 'corelib@^2.0' : 'corelib@^1.0' );
+};
+BODY
+    write_recipe( 'top', "kind 'library'; version '1.0.0' => {}; requires 'plug'; requires 'corelib@^1.0'; build sub { die 'MUST_NOT_BUILD' };" );
+    my $res = Xeno::Resolver->new(
+        store       => $store,
+        target_abi  => $host_abi,
+        host_abi    => $host_abi,
+        recipe_dirs => [$rdir],
+        repo_dir    => '',
+        no_system   => true
+    );
+    my $plan = $res->plan('top');
+    my ($plug_node) = grep { $_->{name} eq 'plug' } values $plan->{nodes}->%*;
+    is $plug_node->{version}, '1.0.0', 'backtracked plug from 2.0.0 to 1.0.0 to satisfy corelib@^1.0';
+    my $info = $res->info('top');
+    is $info->{version},   '1.0.0', 'info() evaluated top without triggering build hook';
+    is $info->{installed}, false,   'info() reports installed=false';
+};
 #
 subtest 'Diamond unification, topological order, and explicit vs default options' => sub {
     my $tmp        = tempdir( CLEANUP => 1 );
@@ -42,14 +164,14 @@ subtest 'Diamond unification, topological order, and explicit vs default options
         repo_dir => '' );
     my $plan          = $res->plan('myapp');
     my @ordered_names = map { $plan->{nodes}{$_}{name} } $plan->{order}->@*;
-    is( scalar(@ordered_names), 4,       'diamond deduplicated zlib to 4 total nodes' );
-    is( $ordered_names[0],      'zlib',  'zlib built first' );
-    is( $ordered_names[-1],     'myapp', 'myapp built last' );
+    is scalar(@ordered_names), 4,       'diamond deduplicated zlib to 4 total nodes';
+    is $ordered_names[0],      'zlib',  'zlib built first';
+    is $ordered_names[-1],     'myapp', 'myapp built last';
     my ($znode) = grep { $_->{name} eq 'zlib' } values $plan->{nodes}->%*;
-    is( $znode->{version},         '1.3.1', 'intersected constraint (>=1.2) && (^1.3) selected 1.3.1' );
-    is( $znode->{options}{shared}, false,   'explicit [-shared] from libb overrode liba implicit default' );
-    is( $znode->{action},          'build', 'uninstalled node marked for build' );
-    like( $znode->{digest}, qr/\A[0-9a-f]{64}\z/, 'Merkle digest computed' );
+    is $znode->{version},         '1.3.1', 'intersected constraint (>=1.2) && (^1.3) selected 1.3.1';
+    is $znode->{options}{shared}, false,   'explicit [-shared] from libb overrode liba implicit default';
+    is $znode->{action},          'build', 'uninstalled node marked for build';
+    like $znode->{digest}, qr/\A[0-9a-f]{64}\z/, 'Merkle digest computed';
 
     # Conflicting explicit options (+shared vs -shared) must fail
     write_text( File::Spec->catfile( $recipe_dir, 'libc.pl' ), <<~'END' );
