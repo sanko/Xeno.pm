@@ -211,8 +211,10 @@ class Xeno::Probe v0.0.1 {
             for my $d (@$dirs) {
                 next unless -d $d;
                 if ( !$found_shared ) {
+                    my $is_cyg = ( $target_abi->os eq 'cygwin' || $target_abi->os eq 'msys' );
                     my @cand_shared
                         = $target_abi->is_windows ? ( "$name.dll", "lib$name.dll", "lib$name.dll.a" ) :
+                        $is_cyg                   ? ( "cyg$name.dll", "lib$name.dll", "lib$name.dll.a" ) :
                         $target_abi->is_apple     ? ("lib$name.dylib") :
                         ("lib$name.so");
                     for my $f (@cand_shared) {
@@ -223,7 +225,10 @@ class Xeno::Probe v0.0.1 {
                         }
                     }
                     if ( !$found_shared && !$target_abi->is_windows && opendir( my $dh, $d ) ) {
-                        my $pat = $target_abi->is_apple ? qr/\Alib\Q$name\E\..*\.dylib\z/ : qr/\Alib\Q$name\E\.so\.\d/;
+                        my $pat
+                            = $is_cyg             ? qr/\A(?:cyg|lib)\Q$name\E-\d+\.dll\z/i :
+                            $target_abi->is_apple ? qr/\Alib\Q$name\E\..*\.dylib\z/ :
+                            qr/\Alib\Q$name\E\.so\.\d/;
                         my ($ver_hit) = sort grep { /$pat/ && -e File::Spec->catfile( $d, $_ ) } readdir($dh);
                         closedir($dh);
                         $found_shared = File::Spec->catfile( $d, $ver_hit ) if defined $ver_hit;
@@ -611,9 +616,10 @@ class Xeno::Probe v0.0.1 {
 
     method probe_binary ( $name, %opts ) {
         return undef unless can_probe_target( $target_abi, $host_abi );
-        my $is_win = $target_abi->is_windows;
-        my @exts   = ('');
-        if ( $is_win && $name !~ /\.[A-Za-z0-9]+\z/ ) {
+        my $is_win    = $target_abi->is_windows;
+        my $is_exe_os = $is_win || $target_abi->os eq 'cygwin' || $target_abi->os eq 'msys';
+        my @exts      = ('');
+        if ( $is_exe_os && $name !~ /\.[A-Za-z0-9]+\z/ ) {
             my $pathext = $ENV{PATHEXT} // '.COM;.EXE;.BAT;.CMD';
             @exts = ( '', map { lc($_) } split /;/, $pathext );
         }
@@ -622,7 +628,7 @@ class Xeno::Probe v0.0.1 {
             next unless defined $dir && -d $dir;
             for my $ext (@exts) {
                 my $cand = File::Spec->catfile( $dir, "$name$ext" );
-                if ( -f $cand && !-d $cand && ( -x $cand || ( $is_win && $ext ne '' ) ) ) {
+                if ( -f $cand && !-d $cand && ( -x $cand || ( $is_exe_os && $ext ne '' ) ) ) {
                     $exe = $cand;
                     last;
                 }
