@@ -259,7 +259,6 @@ Xeno::Provider::Github - Pure-Perl GitHub Releases asset scorer and installer
 
 =head1 SYNOPSIS
 
-
     xeno info github::Kitware/CMake
     xeno install github::BurntSushi/ripgrep@^14.0
 

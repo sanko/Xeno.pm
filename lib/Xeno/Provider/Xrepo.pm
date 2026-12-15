@@ -25,6 +25,70 @@ class Xeno::Provider::Xrepo v0.0.1 : isa(Xeno::Provider) {
         }
         return ( $xrepo, $xmake );
     }
+    my sub _is_mingw_root ($dir) {
+        return false unless defined $dir && $dir ne '' && -d $dir;
+        return -f File::Spec->catfile( $dir, 'bin', 'gcc.exe' ) ||
+            -f File::Spec->catfile( $dir, 'bin', 'x86_64-w64-mingw32-gcc.exe' ) ||
+            -f File::Spec->catfile( $dir, 'bin', 'i686-w64-mingw32-gcc.exe' );
+    }
+    my sub _detect_mingw_sdk () {
+        for my $env_dir ( grep { defined && $_ ne '' } $ENV{MINGW_PREFIX} ) {
+            if ( _is_mingw_root($env_dir) ) {
+                ( my $clean = $env_dir ) =~ s{\\}{/}g;
+                return $clean;
+            }
+        }
+        for my $bin (qw[x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc gcc]) {
+            if ( my $found = Xeno::Util::find_bin( $bin, $^O ) ) {
+                my $root = dirname( dirname($found) );
+                if (
+                    _is_mingw_root($root) &&
+                    ( -d File::Spec->catdir( $root, 'x86_64-w64-mingw32' ) ||
+                        -d File::Spec->catdir( $root, 'i686-w64-mingw32' ) ||
+                        $found =~ /strawberry|mingw|msys/i )
+                ) {
+                    ( my $clean = $root ) =~ s{\\}{/}g;
+                    return $clean;
+                }
+            }
+        }
+        my $straw_c = File::Spec->catdir( dirname( dirname( dirname($^X) ) ), 'c' );
+        if ( _is_mingw_root($straw_c) ) {
+            ( my $clean = $straw_c ) =~ s{\\}{/}g;
+            return $clean;
+        }
+        return undef;
+    }
+    my sub _mingw_path_env (@args) {
+        return () unless Xeno::Util::is_windows_os($^O);
+        my $has_mingw_plat = false;
+        for my $i ( 0 .. $#args ) {
+            if ( $args[$i] eq '-p' && $i + 1 <= $#args && $args[ $i + 1 ] eq 'mingw' ) {
+                $has_mingw_plat = true;
+                last;
+            }
+        }
+        return () unless $has_mingw_plat;
+        my $sdk = _detect_mingw_sdk() // return ();
+        my $bin_dir;
+        if ( $sdk =~ /mingw/i ) {
+            $bin_dir = File::Spec->catdir( $sdk, 'bin' );
+        }
+        else {
+            my $cache = Xeno::Util::default_cache_dir();
+            Xeno::Util::ensure_dir($cache);
+            my $junc = File::Spec->catdir( $cache, 'mingw64' );
+            if ( !-d File::Spec->catdir( $junc, 'bin' ) ) {
+                ( my $wl = $junc ) =~ s{/}{\\}g;
+                ( my $wt = $sdk )  =~ s{/}{\\}g;
+                system("cmd /c mklink /J \"$wl\" \"$wt\" >NUL 2>&1");
+            }
+            $bin_dir = -d File::Spec->catdir( $junc, 'bin' ) ? File::Spec->catdir( $junc, 'bin' ) : File::Spec->catdir( $sdk, 'bin' );
+        }
+        ( my $win_bin = $bin_dir ) =~ s{/}{\\}g;
+        my @cur = defined( $ENV{PATH} ) && $ENV{PATH} ne '' ? split( /;/, $ENV{PATH} ) : ();
+        return ( PATH => join( ';', Xeno::Util::dedup_first( $win_bin, @cur ) ) );
+    }
     ADJUST {
         if ( !defined $xrepo_bin ) {
             my ( $xr, $xm ) = _find_xrepo_bins();
@@ -57,6 +121,7 @@ class Xeno::Provider::Xrepo v0.0.1 : isa(Xeno::Provider) {
         $_xmake_bin = $xm;
         return $xrepo_bin if defined $xrepo_bin;
         if ( ( $opts{bootstrap} // $auto_bootstrap ) && defined $bootstrap_cb ) {
+            $self->_find_bin_in_store('xrepo') // $self->_find_bin_in_store('xmake');
             my $boot_receipt = $bootstrap_cb->();
             if ( $boot_receipt isa Xeno::Receipt ) {
                 for my $bdir ( $boot_receipt->bin_dirs ) {
@@ -77,6 +142,18 @@ class Xeno::Provider::Xrepo v0.0.1 : isa(Xeno::Provider) {
         my $bin    = $self->ensure_xrepo;
         my $mocked = ( ref( $self->cmd_runner ) eq 'CODE' || ref($capture_run) eq 'CODE' );
         if ( !$mocked ) {
+            if ( Xeno::Util::is_windows_os($^O) && @args && $args[0] eq 'install' ) {
+                my ( $mingw_idx, $has_mingw_flag );
+                for my $i ( 0 .. $#args ) {
+                    $has_mingw_flag = true   if $args[$i] =~ /\A--mingw(?:=|\z)/;
+                    $mingw_idx      = $i + 1 if $args[$i] eq '-p' && $i + 1 <= $#args && $args[ $i + 1 ] eq 'mingw';
+                }
+                if ( defined($mingw_idx) && !$has_mingw_flag ) {
+                    if ( defined( my $sdk = _detect_mingw_sdk() ) ) {
+                        splice @args, $mingw_idx + 1, 0, "--mingw=$sdk";
+                    }
+                }
+            }
             if ( basename($bin) =~ /\Axmake(?:\.exe)?\z/i ) {
                 return ( $bin, 'lua', 'private.xrepo', @args );
             }
@@ -119,6 +196,7 @@ class Xeno::Provider::Xrepo v0.0.1 : isa(Xeno::Provider) {
     }
 
     method _run_xrepo (@args) {
+        local %ENV = ( %ENV, NO_COLOR => 1, XMAKE_COLORTERM => 'nocolor', _mingw_path_env(@args) );
         my @cmd = $self->_xrepo_cmd(@args);
         return $self->cmd_runner->( \@cmd ) if ref $self->cmd_runner eq 'CODE';
         local %ENV = ( %ENV, NO_COLOR => 1, XMAKE_COLORTERM => 'nocolor' );
@@ -130,6 +208,7 @@ class Xeno::Provider::Xrepo v0.0.1 : isa(Xeno::Provider) {
     my $XREPO_TMP_SEQ = 0;
 
     method _capture_xrepo (@args) {
+        local %ENV = ( %ENV, NO_COLOR => 1, XMAKE_COLORTERM => 'nocolor', _mingw_path_env(@args) );
         my @cmd = $self->_xrepo_cmd(@args);
         if ( ref($capture_run) eq 'CODE' ) {
             my $out = $capture_run->( \@cmd );
@@ -264,12 +343,16 @@ class Xeno::Provider::Xrepo v0.0.1 : isa(Xeno::Provider) {
     my sub as_list ($v) {
         return () unless defined $v;
         return $v->@* if ref($v) eq 'ARRAY';
+        return ()     if ref($v);
         return ($v);
     }
 
     method parse_fetch_json ( $json_str, $spec, $abi ) {
-        my $s     = $spec isa Xeno::Spec ? $spec : Xeno::Spec->parse($spec);
-        my $a     = $abi isa Xeno::ABI   ? $abi  : Xeno::ABI->parse($abi);
+        my $s = $spec isa Xeno::Spec ? $spec : Xeno::Spec->parse($spec);
+        my $a = $abi isa Xeno::ABI   ? $abi  : Xeno::ABI->parse($abi);
+        if ( defined $json_str && $json_str !~ /\A\s*[\[\{]/ ) {
+            $json_str =~ s/\A.*?(?=^[ \t]*[\[\{])//ms;
+        }
         my $data  = Xeno::Util::decode_json( $json_str, utf8 => false );
         my $entry = ref($data) eq 'ARRAY' ? $data->[0] : ref($data) eq 'HASH' ? $data : die "Unexpected JSON structure from xrepo fetch\n";
         die "xrepo fetch returned no package entries for '" . $s->name . "'\n" unless ref($entry) eq 'HASH';
@@ -280,7 +363,8 @@ class Xeno::Provider::Xrepo v0.0.1 : isa(Xeno::Provider) {
         my @ldf   = Xeno::Util::dedup_first( as_list( $entry->{ldflags} ), as_list( $entry->{shflags} ) );
         my @defs  = Xeno::Util::dedup_first( as_list( $entry->{defines} ) );
         my @fws   = Xeno::Util::dedup_first( as_list( $entry->{frameworks} ) );
-        my ( @shared_runtime, @shared_implibs, @static, @bin_dirs );
+        my ( @shared_runtime, @shared_implibs, @static );
+        my @bin_dirs = as_list( $entry->{bindirs} );
 
         for my $lf ( as_list( $entry->{libfiles} ) ) {
             if ( $lf =~ /\.(?:so(?:\.\d+)*|dylib|dll)\z/i ) {
@@ -293,22 +377,33 @@ class Xeno::Provider::Xrepo v0.0.1 : isa(Xeno::Provider) {
                 push @static, $lf;
             }
         }
-        if ( defined $entry->{installdir} && $entry->{installdir} ne '' ) {
-            my $bdir = File::Spec->catdir( $entry->{installdir}, 'bin' );
+        my $install_dir = $entry->{installdir} // ( ref( $entry->{artifacts} ) eq 'HASH' ? $entry->{artifacts}{installdir} : undef );
+        if ( defined $install_dir && $install_dir ne '' ) {
+            my $bdir = File::Spec->catdir( $install_dir, 'bin' );
             if ( -d $bdir ) {
                 push @bin_dirs, $bdir;
-                if ( !@shared_runtime && opendir( my $dh, $bdir ) ) {
-                    for my $f ( sort readdir($dh) ) {
-                        next unless $f =~ /\.dll\z/i;
-                        my $full = File::Spec->catfile( $bdir, $f );
-                        push @shared_runtime, $full if -f $full;
-                    }
-                    closedir($dh);
-                }
             }
         }
-        my @shared = @shared_runtime                            ? @shared_runtime : @shared_implibs;
-        my $kind   = ( !@libs && !@shared && !@static && @inc ) ? 'header_only'   : 'library';
+        for my $bdir (@bin_dirs) {
+            next unless -d $bdir && !@shared_runtime;
+            if ( opendir( my $dh, $bdir ) ) {
+                for my $f ( sort readdir($dh) ) {
+                    next unless $f =~ /\.dll\z/i;
+                    my $full = File::Spec->catfile( $bdir, $f );
+                    push @shared_runtime, $full if -f $full;
+                }
+                closedir($dh);
+            }
+        }
+        @bin_dirs = Xeno::Util::dedup_first(@bin_dirs);
+        if ( ( !defined($install_dir) || $install_dir eq '' ) && @bin_dirs && $bin_dirs[0] =~ m{[/\\]bin\z}i ) {
+            $install_dir = dirname( $bin_dirs[0] );
+        }
+        my @shared = @shared_runtime ? @shared_runtime : @shared_implibs;
+        my $kind
+            = ( !@libs && !@shared && !@static && !@inc && @bin_dirs ) ? 'binary' :
+            ( !@libs && !@shared && !@static && @inc ) ? 'header_only' :
+            'library';
         return Xeno::Receipt->new(
             name         => $s->name,
             version      => $entry->{version},
@@ -316,7 +411,7 @@ class Xeno::Provider::Xrepo v0.0.1 : isa(Xeno::Provider) {
             source       => 'sandbox',
             provider     => 'xrepo',
             abi_key      => $a->abi_key($kind),
-            prefix       => $entry->{installdir},
+            prefix       => $install_dir,
             bin_dirs     => \@bin_dirs,
             include_dirs => \@inc,
             lib_dirs     => \@ldirs,
@@ -332,10 +427,26 @@ class Xeno::Provider::Xrepo v0.0.1 : isa(Xeno::Provider) {
     }
 
     method install_and_fetch ( $spec, $abi ) {
-        my @cli_args = $self->build_cli_args( $spec, $abi );
-        $self->_run_xrepo( 'install', '-y', @cli_args );
+        my $a        = $abi isa Xeno::ABI ? $abi : Xeno::ABI->parse($abi);
+        my @cli_args = $self->build_cli_args( $spec, $a );
+        my $ok       = eval { $self->_run_xrepo( 'install', '-y', @cli_args ); 1 };
+        if ( !$ok ) {
+            my $err = $@;
+            if ( $a->is_mingw && $err =~ /Mingw SDK|toolchain not found/i ) {
+                my $info = eval { $self->info( $spec, abi => $a ) };
+                if ( defined($info) && $info->kind =~ /\A(?:binary|toolchain|header_only)\z/ ) {
+                    my $win_abi  = $a->with( libc => 'msvc', cxx_stdlib => 'msvc' );
+                    my @win_args = $self->build_cli_args( $spec, $win_abi );
+                    if ( eval { $self->_run_xrepo( 'install', '-y', @win_args ); 1 } ) {
+                        my $json = $self->_capture_xrepo( 'fetch', '--json', @win_args );
+                        return $self->parse_fetch_json( $json, $spec, $a );
+                    }
+                }
+            }
+            die $err;
+        }
         my $json = $self->_capture_xrepo( 'fetch', '--json', @cli_args );
-        return $self->parse_fetch_json( $json, $spec, $abi );
+        return $self->parse_fetch_json( $json, $spec, $a );
     }
 
     method install ( $spec, %opts ) {

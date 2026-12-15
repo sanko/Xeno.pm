@@ -226,8 +226,37 @@ class Xeno::Receipt v0.0.1 {
 
     # ExtUtils::MakeMaker / XS helper
     method xs_args (%opts) {
+        if ( delete $opts{otherldflags} ) {
+            my $libs_str  = $self->libs_string( %opts, rpath => false );
+            my $other_str = $self->otherldflags_string(%opts);
+            return (
+                INC => $self->cflags_string(%opts),
+                LIBS => [ length($libs_str) ? ($libs_str) : () ],
+                ( length($other_str) ? ( dynamic_lib => { OTHERLDFLAGS => $other_str } ) : () )
+            );
+        }
         my $libs_str = $self->libs_string(%opts);
         return ( INC => $self->cflags_string(%opts), LIBS => [ length($libs_str) ? ($libs_str) : () ] );
+    }
+
+    method otherldflags_string (%opts) {
+        my @extra = grep { /\A-Wl,/ || /\A-framework\z/ || /\A[^-]/ && !/\.(?:a|lib)\z/i } $self->ldflags_list(%opts);
+
+        # Preserve '-framework Name' pairs cleanly
+        my @all = $self->ldflags_list(%opts);
+        my @out;
+        for ( my $i = 0; $i < @all; $i++ ) {
+            if ( $all[$i] eq '-framework' && $i + 1 < @all ) {
+                push @out, $all[$i], $all[ ++$i ];
+            }
+            elsif ( $all[$i] =~ /\A-L/ || $all[$i] =~ /\A\/LIBPATH:/i ) {
+                next;
+            }
+            else {
+                push @out, $all[$i];
+            }
+        }
+        return join ' ', map { Xeno::Util::quote_flag($_) } @out;
     }
 
     # Module::Build helper

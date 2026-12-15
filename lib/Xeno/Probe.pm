@@ -90,6 +90,14 @@ class Xeno::Probe v0.0.1 {
         return '';
     }
 
+    method _linux_multiarch_tuples () {
+        return () unless $target_abi->os eq 'linux';
+        my $gnu_arch = ( split /-/, $target_abi->gnu_triple )[0];
+        my @tuples   = ( "$gnu_arch-linux-" . $target_abi->libc );
+        push @tuples, 'arm-linux-gnueabihf', 'arm-linux-gnueabi' if $target_abi->arch eq 'a32' && $target_abi->libc eq 'gnu';
+        return Xeno::Util::dedup_first(@tuples);
+    }
+
     method _pkgconfig_search_dirs () {
         return $pkgconfig_dirs->@* if defined $pkgconfig_dirs;
         my @dirs;
@@ -112,14 +120,9 @@ class Xeno::Probe v0.0.1 {
         elsif ( !$target_abi->is_windows || defined $sysroot ) {
             my $root     = $self->_default_root;
             my $gnu_arch = ( split /-/, $target_abi->gnu_triple )[0];
-            my $multi    = $target_abi->os eq 'linux' ? "$gnu_arch-linux-" . $target_abi->libc : undef;
-            push @dirs,
-                grep {defined} (
-                ( defined $multi ? "$root/usr/local/lib/$multi/pkgconfig" : undef ), "$root/usr/local/lib/pkgconfig",
-                "$root/usr/local/share/pkgconfig", ( defined $multi ? "$root/usr/lib/$multi/pkgconfig" : undef ),
-                "$root/usr/lib64/pkgconfig", "$root/usr/lib/pkgconfig",
-                "$root/usr/share/pkgconfig"
-                );
+            my @multis   = $self->_linux_multiarch_tuples;
+            push @dirs, ( map {"$root/usr/local/lib/$_/pkgconfig"} @multis ), "$root/usr/local/lib/pkgconfig", "$root/usr/local/share/pkgconfig",
+                ( map {"$root/usr/lib/$_/pkgconfig"} @multis ), "$root/usr/lib64/pkgconfig", "$root/usr/lib/pkgconfig", "$root/usr/share/pkgconfig";
         }
         elsif ( $target_abi->is_mingw && defined $ENV{MINGW_PREFIX} && $ENV{MINGW_PREFIX} ne '' ) {
             push @dirs, File::Spec->catdir( $ENV{MINGW_PREFIX}, 'lib', 'pkgconfig' ), File::Spec->catdir( $ENV{MINGW_PREFIX}, 'share', 'pkgconfig' );
@@ -153,13 +156,9 @@ class Xeno::Probe v0.0.1 {
         elsif ( !$target_abi->is_windows || defined $target_abi->sysroot ) {
             my $root     = $self->_default_root;
             my $gnu_arch = ( split /-/, $target_abi->gnu_triple )[0];
-            my $multi    = $target_abi->os eq 'linux' ? "$gnu_arch-linux-" . $target_abi->libc : undef;
-            push @dirs,
-                grep {defined} (
-                ( defined $multi ? "$root/usr/local/lib/$multi" : undef ),
-                "$root/usr/local/lib", ( defined $multi ? "$root/usr/lib/$multi" : undef ),
-                "$root/usr/lib64", "$root/usr/lib"
-                );
+            my @multis   = $self->_linux_multiarch_tuples;
+            push @dirs, ( map {"$root/usr/local/lib/$_"} @multis ), "$root/usr/local/lib", ( map {"$root/usr/lib/$_"} @multis ), "$root/usr/lib64",
+                "$root/usr/lib";
             push @dirs, '/opt/homebrew/lib' if $target_abi->is_apple && !$target_abi->is_cross($host_abi);
         }
         elsif ( $target_abi->is_mingw && defined $ENV{MINGW_PREFIX} && $ENV{MINGW_PREFIX} ne '' ) {
@@ -454,7 +453,7 @@ class Xeno::Probe v0.0.1 {
         my $lname    = lc($name);
         my $gnu_arch = ( split /-/, $target_abi->gnu_triple )[0];
         my @lib_subs = ( 'lib', 'lib64', 'share' );
-        push @lib_subs, File::Spec->catdir( 'lib', "$gnu_arch-linux-" . $target_abi->libc ) if $target_abi->os eq 'linux';
+        push @lib_subs, map { File::Spec->catdir( 'lib', $_ ) } $self->_linux_multiarch_tuples;
         my ( $found_cfg, $found_ver_file, $prefix_dir );
         for my $base ( $self->_cmake_search_dirs ) {
             next unless -d $base;

@@ -105,7 +105,8 @@ class Xeno v0.0.1 {
             probe_opts         => $ov{probe_opts}         // $probe_opts,
             fallback_providers => $ov{fallback_providers} // ['xrepo'],
             ( exists $ov{preflight} ? ( preflight => $ov{preflight} ) : defined( $ov{cmd_runner} // $cmd_runner ) ? ( preflight => false ) : () ),
-            ( exists $ov{prune_reused_tools} ? ( prune_reused_tools => $ov{prune_reused_tools} ) : () )
+            ( exists $ov{prune_reused_tools}            ? ( prune_reused_tools => $ov{prune_reused_tools} )            : () ),
+            ( defined( $ov{cmd_runner} // $cmd_runner ) ? ( cmd_runner         => ( $ov{cmd_runner} // $cmd_runner ) ) : () )
         );
     }
 
@@ -237,7 +238,15 @@ class Xeno v0.0.1 {
         while ( my $e = shift @queue ) {
             my $ek = $e->{key};
             next if $seen{$ek}++;
-            push @deps, $receipts->{$ek} if defined $receipts->{$ek};
+            if ( defined( my $r = $receipts->{$ek} ) ) {
+                my $node  = $plan->{nodes}{$ek};
+                my @comps = ( $node->{spec} && $node->{spec}->has_components ) ? $node->{spec}->components : ();
+                if ( !@comps && $r->has_components ) {
+                    @comps = ( $node->{default_components} // [] )->@*;
+                }
+                $r = $r->for_components(@comps) if @comps && $r->has_components;
+                push @deps, $r;
+            }
             push @queue, grep { $_->{role} eq 'target' && !$_->{private} } ( $plan->{nodes}{$ek}{edges} // [] )->@*;
         }
         return @deps;

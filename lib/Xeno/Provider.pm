@@ -285,6 +285,23 @@ class Xeno::Provider v0.0.1 {
     method get      ( $url, %opts ) { $fetch->get( $url, %opts ) }
     method get_json ( $url, %opts ) { $fetch->get_json( $url, %opts ) }
 
+    method _find_bin_in_store ($bin) {
+        return undef unless defined $bin && $bin ne '';
+        my $sep     = Xeno::Util::is_windows_os($^O) ? ';' : ':';
+        my @entries = eval { $self->store->list_installed };
+        return undef unless @entries;
+        my @ordered = ( ( grep { lc( $_->{receipt}->name // '' ) eq lc($bin) } @entries ),
+            ( grep { lc( $_->{receipt}->name // '' ) ne lc($bin) } @entries ) );
+        for my $entry (@ordered) {
+            my $r     = $entry->{receipt};
+            my @bdirs = grep { defined && $_ ne '' && -d $_ } $r->bin_dirs;
+            next unless @bdirs;
+            my $hit = Xeno::Util::find_in_env_path( $bin, { PATH => join( $sep, @bdirs ) }, $^O );
+            return $hit if defined $hit;
+        }
+        return undef;
+    }
+
     method find_bin ($bin) {
         if ( defined $bin_path ) {
             return $bin_path->{$bin} if ref($bin_path) eq 'HASH';
@@ -293,7 +310,7 @@ class Xeno::Provider v0.0.1 {
                 return $bin_path;
             }
         }
-        return Xeno::Util::find_bin( $bin, $^O );
+        return Xeno::Util::find_bin( $bin, $^O ) // $self->_find_bin_in_store($bin);
     }
 
     method capture (@cmd) {

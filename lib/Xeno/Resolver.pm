@@ -31,16 +31,40 @@ class Xeno::Resolver v0.0.1 {
     field $preflight            : param = true;
     field $auto_bootstrap_tools : param = true;
     field $prune_reused_tools   : param = true;
+    field $cmd_runner           : param = undef;
     #
     my %SYSTEM_MUTATING_PROVS = map { $_ => true } qw[apt brew dnf yum pacman apk zypper pkg winget];
     my %PROBE_PROVS           = map { $_ => true } qw[pkgconfig cmake alien system];
     my %EXTERNAL_PROVS        = map { $_ => true } qw[xrepo vcpkg conan conda scoop github cargo nuget pip uv go npm bun nix];
     my %TOOL_BOOTSTRAP        = (
-        cmake => [ [ 'xrepo', 'cmake' ], [ 'conda', 'cmake' ], [ 'uv', 'cmake' ], [ 'scoop', 'cmake' ], [ 'github', 'Kitware/CMake' ] ],
-        ninja => [ [ 'xrepo', 'ninja' ], [ 'conda', 'ninja' ], [ 'uv', 'ninja' ], [ 'scoop', 'ninja' ], [ 'github', 'ninja-build/ninja' ] ],
-        meson => [ [ 'uv', 'meson' ], [ 'conda', 'meson' ], [ 'scoop', 'meson' ], [ 'xrepo', 'meson' ] ],
-        zig   => [ [ 'scoop', 'zig' ], [ 'conda', 'zig' ], [ 'xrepo', 'zig' ], [ 'github', 'ziglang/zig' ] ],
-        git   => [ [ 'scoop', 'git' ], [ 'conda', 'git' ] ]
+        cmake      => [ [ 'xrepo', 'cmake' ], [ 'conda', 'cmake' ], [ 'uv', 'cmake' ], [ 'scoop', 'cmake' ], [ 'github', 'Kitware/CMake' ] ],
+        ninja      => [ [ 'xrepo', 'ninja' ], [ 'conda', 'ninja' ], [ 'uv', 'ninja' ], [ 'scoop', 'ninja' ], [ 'github', 'ninja-build/ninja' ] ],
+        meson      => [ [ 'uv', 'meson' ], [ 'conda', 'meson' ], [ 'scoop', 'meson' ], [ 'xrepo', 'meson' ] ],
+        zig        => [ [ 'scoop', 'zig' ], [ 'conda', 'zig' ], [ 'xrepo', 'zig' ], [ 'github', 'ziglang/zig' ] ],
+        git        => [ [ 'scoop', 'git' ], [ 'conda', 'git' ] ],
+        go         => [ [ 'xrepo', 'go' ], [ 'conda', 'go' ], [ 'scoop', 'go' ] ],
+        uv         => [ [ 'github', 'astral-sh/uv' ], [ 'xrepo', 'uv' ], [ 'conda', 'uv' ], [ 'scoop', 'uv' ] ],
+        cargo      => [ [ 'xrepo', 'rust' ], [ 'conda', 'rust' ], [ 'scoop', 'rustup' ] ],
+        conan      => [ [ 'uv', 'conan' ], [ 'xrepo', 'conan' ], [ 'conda', 'conan' ], [ 'scoop', 'conan' ] ],
+        micromamba => [ [ 'scoop', 'micromamba' ], [ 'xrepo', 'micromamba' ] ],
+        xmake      => [ [ 'scoop', 'xmake' ], [ 'conda', 'xmake' ], [ 'github', 'xmake-io/xmake' ] ],
+        xrepo      => [ [ 'scoop', 'xmake' ], [ 'conda', 'xmake' ], [ 'github', 'xmake-io/xmake' ] ],
+        vcpkg      => [ [ 'scoop', 'vcpkg' ], [ 'xrepo', 'vcpkg' ] ]
+    );
+    my %PROVIDER_TOOL = (
+        go         => 'go',
+        cargo      => 'cargo',
+        uv         => 'uv',
+        pip        => 'uv',
+        xrepo      => 'xrepo',
+        xmake      => 'xmake',
+        conan      => 'conan',
+        conda      => 'micromamba',
+        mamba      => 'micromamba',
+        micromamba => 'micromamba',
+        vcpkg      => 'vcpkg',
+        npm        => 'npm',
+        bun        => 'bun'
     );
     #
     ADJUST {
@@ -72,7 +96,7 @@ class Xeno::Resolver v0.0.1 {
         return $providers_map->{$key} if exists $providers_map->{$key};
         my $cls = Xeno::Provider->class_for($key) // die "Unknown provider '$id'\n";
         builtin::load_module($cls);
-        return $providers_map->{$key} = $cls->new( store => $store );
+        return $providers_map->{$key} = $cls->new( store => $store, ( defined($cmd_runner) ? ( cmd_runner => $cmd_runner ) : () ) );
     }
 
     method list_providers (%opts) {
@@ -125,12 +149,13 @@ class Xeno::Resolver v0.0.1 {
         return $self->repo->find_recipe_file($name);
     }
 
-    method _find_store_match ( $name, $abi, $constraint, $explicit_opts = {} ) {
+    method _find_store_match ( $name, $abi, $constraint, $explicit_opts = {}, $provider_filter = undef ) {
         $explicit_opts //= {};
         my @entries = $store->list_installed($name);
         my @matches;
         for my $entry (@entries) {
-            my $r    = $entry->{receipt};
+            my $r = $entry->{receipt};
+            next if defined($provider_filter) && lc( $r->provider // '' ) ne lc($provider_filter);
             my $want = $abi->abi_key( $r->kind );
             next unless ( $r->abi_key // '' ) eq $want;
             if ( defined $constraint ) {
@@ -466,14 +491,15 @@ class Xeno::Resolver v0.0.1 {
     }
 
     method _resolve_single_node ( $req, $warnings, $pinned_versions = {}, $decisions = undef ) {
-        my $name        = $req->{name};
-        my $role        = $req->{role};
-        my $abi         = $req->{abi};
-        my $prov        = $req->{provider};
-        my $con         = $req->{constraint};
-        my $exp_opts    = $req->{explicit_options};
-        my $kind        = $role eq 'tool' ? 'binary' : 'library';
-        my $merged_spec = Xeno::Spec->new( provider => $prov, name => $name, version => $con, options => $exp_opts );
+        my $name     = $req->{name};
+        my $role     = $req->{role};
+        my $abi      = $req->{abi};
+        my $prov     = $req->{provider};
+        my $con      = $req->{constraint};
+        my $exp_opts = $req->{explicit_options};
+        my $kind     = $role eq 'tool' ? 'binary' : 'library';
+        my $merged_spec
+            = Xeno::Spec->new( provider => $prov, name => $name, version => $con, options => $exp_opts, components => $req->{components} // [] );
 
         if ( defined $prov && $SYSTEM_MUTATING_PROVS{$prov} ) {
             die "System package manager '${prov}::' cannot be used for cross-target '$abi'\n" if $abi->is_cross($host_abi);
@@ -507,7 +533,29 @@ class Xeno::Resolver v0.0.1 {
         if ( defined $prov && $PROBE_PROVS{$prov} ) {
             my $probe   = $self->_make_probe($abi);
             my $receipt = $probe->probe( $merged_spec, kind => $kind, allow_unverified_options => true );
-            if ( !defined($receipt) && $prov eq 'alien' ) {
+            if ( defined $receipt ) {
+                return {
+                    key           => $req->{key},
+                    name          => $name,
+                    role          => $role,
+                    abi           => $abi,
+                    abi_key       => $receipt->abi_key,
+                    kind          => $receipt->kind,
+                    provider      => $receipt->provider,
+                    action        => 'reuse_system',
+                    receipt       => $receipt,
+                    spec          => $merged_spec,
+                    version       => $receipt->version,
+                    options       => $receipt->options,
+                    requires      => [],
+                    requires_tool => [],
+                    recommends    => [],
+                    conflicts     => [],
+                    sources       => [],
+                    digest        => $receipt->digest
+                };
+            }
+            if ( $prov eq 'alien' ) {
                 return $provider_resolver->( $merged_spec, $abi, $role ) if defined $provider_resolver;
                 my $ap = eval { $self->get_provider('alien') };
                 if ( defined($ap) && !$abi->is_cross($host_abi) && defined( $ap->cpanm_bin ) ) {
@@ -532,15 +580,46 @@ class Xeno::Resolver v0.0.1 {
                     };
                 }
             }
-            die "Provider '${prov}::' could not locate compatible '$merged_spec' for ABI '$abi'\n" unless defined $receipt;
+            die "Provider '${prov}::' could not locate compatible '$merged_spec' for ABI '$abi'\n";
         }
         if ( defined $prov && $EXTERNAL_PROVS{$prov} ) {
             return $provider_resolver->( $merged_spec, $abi, $role ) if defined $provider_resolver;
+            if ( my $stored = $self->_find_store_match( $name, $abi, $con, $exp_opts, $prov ) ) {
+                return {
+                    key           => $req->{key},
+                    name          => $name,
+                    role          => $role,
+                    abi           => $abi,
+                    abi_key       => $stored->abi_key,
+                    kind          => $stored->kind,
+                    provider      => $stored->provider,
+                    action        => 'reuse_store',
+                    receipt       => $stored,
+                    spec          => $merged_spec,
+                    version       => $stored->version,
+                    options       => $stored->options,
+                    requires      => [],
+                    requires_tool => [],
+                    recommends    => [],
+                    conflicts     => [],
+                    sources       => [],
+                    digest        => $stored->digest
+                };
+            }
             my $injected = exists $providers_map->{$prov};
             my $p        = $self->get_provider($prov);
+            my @auto_tools;
             if ( !$injected ) {
                 die "Provider '${prov}::' is not supported on OS '" . $abi->os . "'\n" unless $p->supports_os( $abi->os );
-                die "Provider '${prov}::' is not available on this host\n"             unless $p->available;
+                if ( !$p->available ) {
+                    my $tool_name = $PROVIDER_TOOL{$prov};
+                    if ( defined($tool_name) && $self->_can_bootstrap_tool($tool_name) ) {
+                        push @auto_tools, Xeno::Spec->new( name => $tool_name );
+                    }
+                    else {
+                        die "Provider '${prov}::' is not available on this host\n";
+                    }
+                }
             }
             die "Provider '${prov}::' does not support cross-target '$abi'\n" if $abi->is_cross($host_abi) && !$p->supports_cross;
             return {
@@ -556,7 +635,7 @@ class Xeno::Resolver v0.0.1 {
                 version       => defined($con) ? $con->raw : undef,
                 options       => { $exp_opts->%* },
                 requires      => [],
-                requires_tool => [],
+                requires_tool => \@auto_tools,
                 recommends    => [],
                 conflicts     => [],
                 sources       => [],
@@ -694,11 +773,20 @@ class Xeno::Resolver v0.0.1 {
                 provider         => $spec->provider,
                 constraint       => $spec->version,
                 explicit_options => $spec->options,
+                components       => [ $spec->components ],
                 dirty            => true
             };
             return ( $key, true );
         }
         my $cur = $reqs->{$key};
+        if ( $spec->has_components ) {
+            my %have = map { $_ => true } ( $cur->{components} // [] )->@*;
+            for my $c ( $spec->components ) {
+                next if $have{$c}++;
+                push $cur->{components}->@*, $c;
+                $changed = true;
+            }
+        }
         if ( defined $spec->provider ) {
             if ( !defined $cur->{provider} ) {
                 $cur->{provider} = $spec->provider;
@@ -1177,6 +1265,22 @@ class Xeno::Resolver v0.0.1 {
             sources       => [],
             digest        => undef
         };
+    }
+
+    method _can_bootstrap_tool ($tool_name) {
+        return false unless $auto_bootstrap_tools;
+        my $probe_req = {
+            key              => node_key( $tool_name, 'tool', $host_abi ),
+            name             => $tool_name,
+            role             => 'tool',
+            abi              => $host_abi,
+            provider         => undef,
+            constraint       => undef,
+            explicit_options => {},
+            components       => []
+        };
+        my $ok = eval { $self->_resolve_single_node( $probe_req, [] ); 1 };
+        return $ok ? true : false;
     }
 
     method _resolve_tool_bootstrap ($req) {

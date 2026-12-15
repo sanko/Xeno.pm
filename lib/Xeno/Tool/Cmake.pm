@@ -61,7 +61,13 @@ class Xeno::Tool::Cmake v0.0.1 {
         my $gen = $opts{generator} // $src_meta->{cmake_generator} // $ctx->option('cmake_generator')
             // ( $ctx->policy('package.cmake_generator.ninja') ? 'Ninja' : undef );
         if ( !defined $gen && !$ctx->is_cross ) {
-            if ( defined $ctx->tool_bin('ninja') ) {
+            my $msvc_ready
+                = !$abi->is_windows                  ||
+                $abi->is_mingw                       ||
+                defined( $ctx->env->{VSINSTALLDIR} ) ||
+                defined( $ctx->env->{CC} )           ||
+                defined( find_in_env_path( 'cl', $ctx->env, $ctx->host_abi ) );
+            if ( $msvc_ready && defined $ctx->tool_bin('ninja') ) {
                 $gen = 'Ninja';
             }
             elsif ( $abi->is_windows && $abi->is_mingw ) {
@@ -97,17 +103,18 @@ class Xeno::Tool::Cmake v0.0.1 {
             push @cfg, '-DCMAKE_SYSTEM_NAME=' . $abi->cmake_system_name unless grep {/\A-DCMAKE_SYSTEM_NAME=/} @extra_args;
             push @cfg, '-DCMAKE_SYSTEM_PROCESSOR=' . $abi->cmake_arch
                 unless ( $abi->is_windows && !$abi->is_mingw ) || grep {/\A-DCMAKE_SYSTEM_PROCESSOR=/} @extra_args;
-            push @cfg, '-DCMAKE_SYSROOT=' . $abi->sysroot                         if defined $abi->sysroot;
-            push @cfg, '-DCMAKE_TOOLCHAIN_FILE=' . $ctx->option('toolchain_file') if defined $ctx->option('toolchain_file');
+            push @cfg, '-DCMAKE_SYSROOT=' . $abi->sysroot if defined $abi->sysroot && !grep {/\A-DCMAKE_SYSROOT=/} @extra_args;
         }
+        push @cfg, '-DCMAKE_TOOLCHAIN_FILE=' . $ctx->option('toolchain_file')
+            if defined( $ctx->option('toolchain_file') ) && !grep {/\A-DCMAKE_TOOLCHAIN_FILE=/} @extra_args;
         $ctx = $self->_maybe_setup_zig_cc( $ctx, $caps, \@extra_args );
         my @cflags   = ( $ctx->cflags,   norm_opt_list( $opts{cflags} ),   norm_opt_list( $opts{cxflags} ) );
         my @cxxflags = ( $ctx->cxxflags, norm_opt_list( $opts{cxxflags} ), norm_opt_list( $opts{cxflags} ) );
         my @ldflags  = ( $ctx->ldflags,  norm_opt_list( $opts{ldflags} ) );
-        push @cfg, '-DCMAKE_C_FLAGS=' . join( ' ', @cflags )              if @cflags;
-        push @cfg, '-DCMAKE_CXX_FLAGS=' . join( ' ', @cxxflags )          if @cxxflags;
-        push @cfg, '-DCMAKE_SHARED_LINKER_FLAGS=' . join( ' ', @ldflags ) if @ldflags;
-        push @cfg, '-DCMAKE_EXE_LINKER_FLAGS=' . join( ' ', @ldflags )    if @ldflags;
+        push @cfg, '-DCMAKE_C_FLAGS=' . join( ' ', @cflags )              if @cflags   && !grep {/\A-DCMAKE_C_FLAGS=/} @extra_args;
+        push @cfg, '-DCMAKE_CXX_FLAGS=' . join( ' ', @cxxflags )          if @cxxflags && !grep {/\A-DCMAKE_CXX_FLAGS=/} @extra_args;
+        push @cfg, '-DCMAKE_SHARED_LINKER_FLAGS=' . join( ' ', @ldflags ) if @ldflags  && !grep {/\A-DCMAKE_SHARED_LINKER_FLAGS=/} @extra_args;
+        push @cfg, '-DCMAKE_EXE_LINKER_FLAGS=' . join( ' ', @ldflags )    if @ldflags  && !grep {/\A-DCMAKE_EXE_LINKER_FLAGS=/} @extra_args;
         push @cfg, @extra_args;
         return $ctx->run(@cfg);
     }

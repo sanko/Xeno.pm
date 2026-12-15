@@ -2,13 +2,14 @@ use v5.40;
 use experimental qw[class builtin];
 #
 class Xeno::Provider::Conan v0.0.1 : isa(Xeno::Provider) {
-    use File::Spec ();
-    use Xeno::ABI      ();
-    use Xeno::Provider ();
-    use Xeno::Receipt  ();
-    use Xeno::Spec     ();
-    use Xeno::Util     ();
-    use Xeno::Version  ();
+    use File::Spec;
+    use Xeno::ABI;
+    use Xeno::Provider;
+    use Xeno::Receipt;
+    use Xeno::Spec;
+    use Xeno::Util;
+    use Xeno::Version;
+    #
     method id ()             {'conan'}
     method supports_cross () {true}
     method available ()      { defined $self->find_bin('conan') }

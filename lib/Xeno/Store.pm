@@ -136,6 +136,9 @@ class Xeno::Store v0.0.1 {
         my $rfile = $self->receipt_path($slot);
         die "No receipt found at '$rfile'\n" unless -f $rfile;
         my $raw_hash = Xeno::Util::read_json($rfile);
+        if ( ref( $raw_hash->{metadata} ) eq 'HASH' && $raw_hash->{metadata}{external_prefix} ) {
+            return Xeno::Receipt->from_hash($raw_hash);
+        }
         my $expanded = rewrite_paths( $raw_hash, ['${prefix}'], $slot );
         $expanded->{prefix} = $slot;
         return Xeno::Receipt->from_hash($expanded);
@@ -143,6 +146,8 @@ class Xeno::Store v0.0.1 {
 
     method write_slot_receipt ( $target_dir, $receipt, @extra_prefixes ) {
         my $hash = $receipt->to_hash;
+        return Xeno::Util::write_json( $self->receipt_path($target_dir), $hash, pretty => true )
+            if ref( $hash->{metadata} ) eq 'HASH' && $hash->{metadata}{external_prefix};
 
         # Longest paths first so nested matches don't leave fragments
         my @from        = sort { length($b) <=> length($a) } grep { defined $_ && $_ ne '' } ( $target_dir, $receipt->prefix, @extra_prefixes );
@@ -534,6 +539,37 @@ class Xeno::Store v0.0.1 {
         }
     }
 
+    method register_external ($receipt) {
+        die "register_external() requires a Xeno::Receipt instance\n" unless $receipt isa Xeno::Receipt;
+        my $ver    = $receipt->version  // '0.0.0';
+        my $ak     = $receipt->abi_key  // Xeno::ABI->host_abi->abi_key( $receipt->kind );
+        my $prov   = $receipt->provider // 'external';
+        my $digest = $receipt->digest   // $self->compute_digest(
+            name         => $receipt->name,
+            version      => $ver,
+            kind         => $receipt->kind,
+            recipe_hash  => "provider:$prov:" . ( $receipt->prefix // '' ),
+            abi          => $ak,
+            options      => $receipt->options,
+            dependencies => [ $receipt->dependencies ]
+        );
+        my %h = $receipt->to_hash->%*;
+        $h{version}                   = $ver;
+        $h{abi_key}                   = $ak;
+        $h{digest}                    = $digest;
+        $h{metadata}{external_prefix} = true;
+        my $reg  = Xeno::Receipt->from_hash( \%h );
+        my $slot = $self->slot_dir( name => $reg->name, version => $ver, abi_key => $ak, digest => $digest );
+        $self->lock_digest(
+            $digest,
+            sub {
+                Xeno::Util::ensure_dir($slot);
+                $self->write_slot_receipt( $slot, $reg );
+            }
+        );
+        return $self->load_receipt($slot);
+    }
+
     method clean_cache (%opts) {
         my $cache = $self->cache_dir;
         my ( $freed, @removed ) = ( 0, () );
@@ -548,26 +584,28 @@ class Xeno::Store v0.0.1 {
     }
 
     method scan_packages (@patterns) {
-        my @all = map { $_->{receipt} } $self->list_installed;
+        my @all = $self->list_installed;
         my @filtered;
         if (@patterns) {
             for my $p (@patterns) {
                 next unless defined $p && $p =~ /\S/;
                 my $re = ( $p =~ /[*?]/ ) ? do { ( my $q = $p ) =~ s/\*/.*/g; $q =~ s/\?/./g; qr/\A$q\z/i } : qr/\A\Q$p\E\z/i;
-                push @filtered, grep { ( $_->name // '' ) =~ $re } @all;
+                push @filtered, grep { ( $_->{receipt}->name // '' ) =~ $re } @all;
             }
         }
         else {
             @filtered = @all;
         }
         my %seen;
-        my @unique = grep { defined( $_->prefix ) && !$seen{ $_->prefix }++ } @filtered;
+        my @unique = grep { !$seen{ $_->{slot} }++ } @filtered;
         my @results;
-        for my $r (@unique) {
-            my $pfx = $r->prefix;
+        for my $entry (@unique) {
+            my $r    = $entry->{receipt};
+            my $slot = $entry->{slot};
+            my $pfx  = $r->prefix;
             my @missing;
-            push @missing, 'prefix'       unless -d $pfx;
-            push @missing, 'receipt.json' unless -f $self->receipt_path($pfx);
+            push @missing, 'prefix'       unless defined($pfx) && -d $pfx;
+            push @missing, 'receipt.json' unless -f $self->receipt_path($slot);
             for my $b  ( $r->bin_dirs )          { push @missing, "bin_dir: $b"        unless -d $b }
             for my $i  ( $r->include_dirs )      { push @missing, "include_dir: $i"    unless -d $i }
             for my $l  ( $r->lib_dirs )          { push @missing, "lib_dir: $l"        unless -d $l }
