@@ -187,14 +187,14 @@ class Xeno v0.0.1 {
                 }
                 my $root         = $built->{receipts}{$rk};
                 my @dep_receipts = _collect_target_deps( $rk, $plan, $built->{receipts} );
-                my $combined     = @dep_receipts ? $root->combine(@dep_receipts) : $root;
                 if ( $sp->has_components ) {
-                    $combined = $combined->for_components( $sp->components );
+                    $root = $root->for_components( $sp->components );
                 }
-                elsif ( $combined->has_components ) {
+                elsif ( $root->has_components ) {
                     my @def_comp = ( $plan->{nodes}{$rk}{default_components} // [] )->@*;
-                    $combined = $combined->for_components(@def_comp) if @def_comp;
+                    $root = $root->for_components(@def_comp) if @def_comp;
                 }
+                my $combined = @dep_receipts ? $root->combine(@dep_receipts) : $root;
                 push @closures, $combined;
             }
         }
@@ -204,14 +204,14 @@ class Xeno v0.0.1 {
                 my $root         = $built->{receipts}{$rk} // next;
                 my $sp           = $root_specs[$i]         // $plan->{nodes}{$rk}{spec};
                 my @dep_receipts = _collect_target_deps( $rk, $plan, $built->{receipts} );
-                my $combined     = @dep_receipts ? $root->combine(@dep_receipts) : $root;
                 if ( defined($sp) && $sp->has_components ) {
-                    $combined = $combined->for_components( $sp->components );
+                    $root = $root->for_components( $sp->components );
                 }
-                elsif ( $combined->has_components ) {
+                elsif ( $root->has_components ) {
                     my @def_comp = ( $plan->{nodes}{$rk}{default_components} // [] )->@*;
-                    $combined = $combined->for_components(@def_comp) if @def_comp;
+                    $root = $root->for_components(@def_comp) if @def_comp;
                 }
+                my $combined = @dep_receipts ? $root->combine(@dep_receipts) : $root;
                 push @closures, $combined;
             }
         }
