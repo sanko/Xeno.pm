@@ -198,8 +198,12 @@ class Xeno::Spec v0.0.1 {
             $new_ver = defined $new_ver ? $new_ver->and($ov_c) : $ov_c;
         }
         my %merged = $options->%*;
-        $merged{$_} = true  for ( $ov{with}    // [] )->@*;
-        $merged{$_} = false for ( $ov{without} // [] )->@*;
+        for my $w ( ref( $ov{with} ) eq 'ARRAY' ? $ov{with}->@* : defined( $ov{with} ) ? split( /,/, $ov{with} ) : () ) {
+            $merged{$w} = true if $w ne '';
+        }
+        for my $wo ( ref( $ov{without} ) eq 'ARRAY' ? $ov{without}->@* : defined( $ov{without} ) ? split( /,/, $ov{without} ) : () ) {
+            $merged{$wo} = false if $wo ne '';
+        }
         if ( defined $ov{opts} ) {
             for my ( $k, $v )( $ov{opts}->%* ) {
                 $merged{$k} = $v;
