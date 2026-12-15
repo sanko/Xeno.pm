@@ -95,7 +95,20 @@ class Xeno::Provider::Conan v0.0.1 : isa(Xeno::Provider) {
                 my %fields = ( pkgconfig_dirs => [$stage_dir] );
                 require Xeno::Probe;
                 my $probe = Xeno::Probe->new( target_abi => $abi, pkgconfig_dirs => [$stage_dir] );
-                if ( my $pc = eval { $probe->probe_pkgconfig( $spec->name ) } ) {
+                my $pc    = eval { $probe->probe_pkgconfig( $spec->name ) };
+
+                if ( !defined $pc && opendir( my $dh, $stage_dir ) ) {
+                    my @pcs = sort grep { /\.pc\z/i && -f File::Spec->catfile( $stage_dir, $_ ) } readdir($dh);
+                    closedir($dh);
+                    if (@pcs) {
+                        my @parsed = grep {defined} map {
+                            ( my $m = $_ ) =~ s/\.pc\z//i;
+                            eval { $probe->probe_pkgconfig($m) };
+                        } @pcs;
+                        $pc = @parsed > 1 ? $parsed[0]->combine( @parsed[ 1 .. $#parsed ] ) : $parsed[0] if @parsed;
+                    }
+                }
+                if ( defined $pc ) {
                     $fields{include_dirs} = [ $pc->include_dirs ];
                     $fields{lib_dirs}     = [ $pc->lib_dirs ];
                     $fields{defines}      = [ $pc->defines ];
