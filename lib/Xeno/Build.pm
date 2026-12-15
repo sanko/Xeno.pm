@@ -87,20 +87,20 @@ class Xeno::Build {
                 $rm_shim_dir = File::Temp::tempdir( CLEANUP => 0 );
                 my $rm_bat = File::Spec->catfile( $rm_shim_dir, 'rm.bat' );
                 open my $fh, '>', $rm_bat or die "Cannot create Windows rm shim: $!\n";
-                print $fh <<'BAT';
-@echo off
-setlocal enabledelayedexpansion
-:loop
-if "%~1"=="" goto done
-if "%~1"=="-f" (shift & goto loop)
-if "%~1"=="-rf" (shift & goto loop)
-if "%~1"=="-fr" (shift & goto loop)
-if "%~1"=="-r"  (shift & goto loop)
-del /F /Q "%~1" 2>nul
-shift
-goto loop
-:done
-BAT
+                print $fh <<~'BAT';
+                    @echo off
+                    setlocal enabledelayedexpansion
+                    :loop
+                    if "%~1"=="" goto done
+                    if "%~1"=="-f" (shift & goto loop)
+                    if "%~1"=="-rf" (shift & goto loop)
+                    if "%~1"=="-fr" (shift & goto loop)
+                    if "%~1"=="-r"  (shift & goto loop)
+                    del /F /Q "%~1" 2>nul
+                    shift
+                    goto loop
+                    :done
+                    BAT
                 close $fh;
             }
             my @cur = defined( $env{PATH} ) && $env{PATH} ne '' ? split( /;/, $env{PATH} ) : ();
