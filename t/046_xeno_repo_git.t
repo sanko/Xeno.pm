@@ -50,8 +50,10 @@ subtest 'Sync and install recipe from an actual local Git repository' => sub {
             die "Missing xenodemo.h\n" unless -f File::Spec->catfile( $ctx->stage_dir, 'include', 'xenodemo.h' );
         };
         RECIPE
+    my $fetcher = Xeno::Fetch->new;    # gives us access to _git_path() if on cygwin
     my sub run_git (@args) {
-        my $rc = system( $git, '-C', $origin_dir, @args );
+        my $target_dir = $fetcher->can('_git_path') ? $fetcher->_git_path($origin_dir) : $origin_dir;
+        my $rc         = system( $git, '-C', $target_dir, @args );
         die "git failed: @args (exit $rc)\n" unless $rc == 0;
     }
     run_git( 'init',     '--quiet' );
