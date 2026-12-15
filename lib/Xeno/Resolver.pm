@@ -1020,38 +1020,43 @@ class Xeno::Resolver v0.0.1 {
                 }
             }
         }
-        if ($preflight) {
-            my $caps = $self->capabilities;
-            for my $k (@order) {
-                my $node = $nodes{$k};
-                next unless $node->{action} eq 'build';
-                my $eval       = $node->{evaluation} // {};
-                my $recipe     = $node->{recipe};
-                my $first_src  = ( $node->{sources} // [] )->[0];
-                my $eff_driver = ( ref($first_src) eq 'HASH' && defined $first_src->{driver} && $first_src->{driver} ne '' ) ? $first_src->{driver} :
-                    ( $eval->{driver} // ( defined($recipe) ? $recipe->driver : undef ) );
-                if ( !defined($eff_driver) || $eff_driver eq '' ) {
-                    $eff_driver = ( $node->{kind} eq 'header_only' || $node->{kind} eq 'meta' ) ? 'header_only' : 'custom';
-                }
+        my $caps          = $preflight ? $self->capabilities : undef;
+        my $fallback_used = false;
+        for my $k (@order) {
+            my $node = $nodes{$k};
+            next unless $node->{action} eq 'build';
+            my $eval       = $node->{evaluation} // {};
+            my $recipe     = $node->{recipe};
+            my $first_src  = ( $node->{sources} // [] )->[0];
+            my $eff_driver = ( ref($first_src) eq 'HASH' && defined $first_src->{driver} && $first_src->{driver} ne '' ) ? $first_src->{driver} :
+                ( $eval->{driver} // ( defined($recipe) ? $recipe->driver : undef ) );
+            if ( !defined($eff_driver) || $eff_driver eq '' ) {
+                $eff_driver = ( $node->{kind} eq 'header_only' || $node->{kind} eq 'meta' ) ? 'header_only' : 'custom';
+            }
+            my $tool_errs = $node->{tool_errors} // {};
+            my $drv_check = { ok => true };
+            if ($preflight) {
                 my @avail_tools
                     = map { $nodes{ $_->{key} }{name} } grep { $_->{role} eq 'tool' && exists $nodes{ $_->{key} } } ( $node->{edges} // [] )->@*;
-                my $tool_errs = $node->{tool_errors} // {};
-                my $drv_check = $caps->can_run_driver( $eff_driver, kind => $node->{kind}, available_tools => \@avail_tools );
-                if ( keys(%$tool_errs) || !$drv_check->{ok} ) {
-                    if ( my $fb = $self->_fallback_prebuilt_for_node( $node, \@warnings ) ) {
-                        $nodes{$k} = $fb;
-                        next;
-                    }
-                    my @reasons;
-                    push @reasons, values %$tool_errs if keys %$tool_errs;
-                    if ( !$drv_check->{ok} ) {
-                        push @reasons, "Driver '$eff_driver' requires missing host capabilities: " . join( ', ', $drv_check->{missing}->@* );
-                        push @reasons, $drv_check->{hints}->@*;
-                    }
-                    my $detail = join( "\n  ", map { my $s = $_; chomp $s; $s } @reasons );
-                    die "Cannot build '$node->{name}' on host '$host_abi':\n  $detail\n";
-                }
+                $drv_check = $caps->can_run_driver( $eff_driver, kind => $node->{kind}, available_tools => \@avail_tools );
             }
+            if ( keys(%$tool_errs) || !$drv_check->{ok} ) {
+                if ( my $fb = $self->_fallback_prebuilt_for_node( $node, \@warnings ) ) {
+                    $nodes{$k} = $fb;
+                    $fallback_used = true;
+                    next;
+                }
+                my @reasons;
+                push @reasons, values %$tool_errs if keys %$tool_errs;
+                if ( !$drv_check->{ok} ) {
+                    push @reasons, "Driver '$eff_driver' requires missing host capabilities: " . join( ', ', $drv_check->{missing}->@* );
+                    push @reasons, $drv_check->{hints}->@*;
+                }
+                my $detail = join( "\n  ", map { my $s = $_; chomp $s; $s } @reasons );
+                die "Cannot build '$node->{name}' on host '$host_abi':\n  $detail\n";
+            }
+        }
+        if ($fallback_used) {
             ( %topo_seen, @order ) = ( (), () );
             $topo_visit->($_) for @root_keys;
             %nodes = map { $_ => $nodes{$_} } @order;
