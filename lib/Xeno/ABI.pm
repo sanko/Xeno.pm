@@ -207,8 +207,19 @@ class Xeno::ABI v0.0.1 {
         elsif ( $os eq 'linux' ) {
             my $probe        = join ' ', grep {defined} @cfg{qw[libc archname]};
             my @musl_loaders = glob('/lib/ld-musl-*.so*');
-            $libc = ( $probe =~ /musl/i || @musl_loaders ) ? 'musl'  : 'gnu';
-            $cc   = ( $cfg{cc} // '' ) =~ /clang/i         ? 'clang' : 'gcc';
+            my @gnu_loaders  = ( glob('/lib/ld-linux*.so*'), glob('/lib64/ld-linux*.so*'), glob('/lib/*/ld-linux*.so*') );
+            my $is_musl      = ( $probe =~ /musl/i ) ? true : false;
+            if ( !$is_musl && @musl_loaders ) {
+                if ( !@gnu_loaders ) {
+                    $is_musl = true;
+                }
+                else {
+                    my ( $ldd_out, $ldd_rc ) = Xeno::Util::capture_cmd( 'ldd', $^X );
+                    $is_musl = ( $ldd_rc == 0 && $ldd_out =~ /ld-musl/i ) ? true : false;
+                }
+            }
+            $libc = $is_musl                       ? 'musl'  : 'gnu';
+            $cc   = ( $cfg{cc} // '' ) =~ /clang/i ? 'clang' : 'gcc';
         }
         elsif ( $os eq 'android' ) {
             $libc = 'bionic';

@@ -280,17 +280,35 @@ class Xeno::Provider::Xrepo v0.0.1 : isa(Xeno::Provider) {
         my @ldf   = Xeno::Util::dedup_first( as_list( $entry->{ldflags} ), as_list( $entry->{shflags} ) );
         my @defs  = Xeno::Util::dedup_first( as_list( $entry->{defines} ) );
         my @fws   = Xeno::Util::dedup_first( as_list( $entry->{frameworks} ) );
-        my ( @shared, @static );
+        my ( @shared_runtime, @shared_implibs, @static, @bin_dirs );
 
         for my $lf ( as_list( $entry->{libfiles} ) ) {
-            if ( $lf =~ /\.(?:so(?:\.\d+)*|dylib|dll|dll\.a)\z/i ) {
-                push @shared, $lf;
+            if ( $lf =~ /\.(?:so(?:\.\d+)*|dylib|dll)\z/i ) {
+                push @shared_runtime, $lf;
+            }
+            elsif ( $lf =~ /\.dll\.a\z/i ) {
+                push @shared_implibs, $lf;
             }
             elsif ( $lf =~ /\.(?:a|lib)\z/i ) {
                 push @static, $lf;
             }
         }
-        my $kind = ( !@libs && !@shared && !@static && @inc ) ? 'header_only' : 'library';
+        if ( defined $entry->{installdir} && $entry->{installdir} ne '' ) {
+            my $bdir = File::Spec->catdir( $entry->{installdir}, 'bin' );
+            if ( -d $bdir ) {
+                push @bin_dirs, $bdir;
+                if ( !@shared_runtime && opendir( my $dh, $bdir ) ) {
+                    for my $f ( sort readdir($dh) ) {
+                        next unless $f =~ /\.dll\z/i;
+                        my $full = File::Spec->catfile( $bdir, $f );
+                        push @shared_runtime, $full if -f $full;
+                    }
+                    closedir($dh);
+                }
+            }
+        }
+        my @shared = @shared_runtime                            ? @shared_runtime : @shared_implibs;
+        my $kind   = ( !@libs && !@shared && !@static && @inc ) ? 'header_only'   : 'library';
         return Xeno::Receipt->new(
             name         => $s->name,
             version      => $entry->{version},
@@ -299,6 +317,7 @@ class Xeno::Provider::Xrepo v0.0.1 : isa(Xeno::Provider) {
             provider     => 'xrepo',
             abi_key      => $a->abi_key($kind),
             prefix       => $entry->{installdir},
+            bin_dirs     => \@bin_dirs,
             include_dirs => \@inc,
             lib_dirs     => \@ldirs,
             cflags       => \@cf,
