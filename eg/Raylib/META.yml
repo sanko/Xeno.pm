@@ -1,0 +1,45 @@
+---
+abstract: Raylib
+author:
+  - 'Sanko Robinson'
+build_requires:
+  Test2::V0: '0'
+configure_requires:
+  Dist::Build: '0'
+  Dist::Build::Xeno: '0'
+  Xeno: '0'
+  perl: v5.40.0
+dynamic_config: 0
+generated_by: 'App::mii v1.0.0, CPAN::Meta::Converter version 2.150015'
+keywords: []
+license: artistic_2
+meta-spec:
+  url: http://module-build.sourceforge.net/META-spec-v1.4.html
+  version: '1.4'
+name: Raylib
+no_index:
+  directory: []
+  file: []
+  namespace: []
+  package: []
+provides:
+  Raylib:
+    file: lib/Raylib.pm
+    version: v0.0.1
+requires:
+  Affix: '0'
+  Xeno: '0'
+  perl: v5.40.0
+resources:
+  license: http://www.perlfoundation.org/artistic_license_2_0
+version: 0.0.1
+x_ignore:
+  - .tidyallrc
+  - .gitignore
+  - .clang-format
+  - .github/**
+x_serialization_backend: 'CPAN::Meta::YAML version 0.020'
+x_xeno:
+  requires:
+    - raylib[+shared]
+  schema_version: 1
