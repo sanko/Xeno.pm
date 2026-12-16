@@ -114,7 +114,11 @@ class Xeno::Provider::Conda v0.0.1 : isa(Xeno::Provider) {
                 my ( @bin_dirs, @inc_dirs, @lib_dirs, @pc_dirs );
 
                 if ( $abi->is_windows ) {
-                    for my $dir ( File::Spec->catdir( $stage_dir, 'Library', 'bin' ), File::Spec->catdir( $stage_dir, 'bin' ) ) {
+                    for my $dir (
+                        File::Spec->catdir( $stage_dir, 'Scripts' ),
+                        File::Spec->catdir( $stage_dir, 'Library', 'bin' ),
+                        File::Spec->catdir( $stage_dir, 'bin' ), $stage_dir
+                    ) {
                         push @bin_dirs, $dir if -d $dir;
                     }
                     for my $dir ( File::Spec->catdir( $stage_dir, 'Library', 'include' ), File::Spec->catdir( $stage_dir, 'include' ) ) {

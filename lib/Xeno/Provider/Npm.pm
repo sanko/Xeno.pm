@@ -86,6 +86,8 @@ class Xeno::Provider::Npm v0.0.1 : isa(Xeno::Provider) {
                 my $stage_dir = $work->{stage};
                 make_path($stage_dir);
                 if ( basename($bin) =~ /\Abun/i ) {
+                    my $pkg_json = File::Spec->catfile( $stage_dir, 'package.json' );
+                    Xeno::Util::write_text( $pkg_json, "{}\n" ) unless -f $pkg_json;
                     $self->run_cmd( $bin, 'add', '--cwd', $stage_dir, $spec->name . '@' . $ver ) or
                         die "bun add failed for '" . $spec->to_string . "'\n";
                 }

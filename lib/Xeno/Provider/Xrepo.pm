@@ -117,8 +117,10 @@ class Xeno::Provider::Xrepo v0.0.1 : isa(Xeno::Provider) {
             }
         }
         my ( $xr, $xm ) = _find_xrepo_bins();
-        $xrepo_bin  = $xr // $xm;
-        $_xmake_bin = $xm;
+        $xrepo_bin //= $self->_find_bin_in_store('xrepo');
+        my $store_xm = $self->_find_bin_in_store('xmake');
+        $xrepo_bin //= $store_xm;
+        $_xmake_bin //= $store_xm if defined $store_xm;
         return $xrepo_bin if defined $xrepo_bin;
         if ( ( $opts{bootstrap} // $auto_bootstrap ) && defined $bootstrap_cb ) {
             $self->_find_bin_in_store('xrepo') // $self->_find_bin_in_store('xmake');

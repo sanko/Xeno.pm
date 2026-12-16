@@ -37,18 +37,19 @@ class Xeno::Resolver v0.0.1 {
     my %PROBE_PROVS           = map { $_ => true } qw[pkgconfig cmake alien system];
     my %EXTERNAL_PROVS        = map { $_ => true } qw[xrepo vcpkg conan conda scoop github cargo nuget pip uv go npm bun nix];
     my %TOOL_BOOTSTRAP        = (
-        cmake      => [ [ 'xrepo', 'cmake' ], [ 'conda', 'cmake' ], [ 'uv', 'cmake' ], [ 'scoop', 'cmake' ], [ 'github', 'Kitware/CMake' ] ],
-        ninja      => [ [ 'xrepo', 'ninja' ], [ 'conda', 'ninja' ], [ 'uv', 'ninja' ], [ 'scoop', 'ninja' ], [ 'github', 'ninja-build/ninja' ] ],
+        uv         => [ [ 'github', 'astral-sh/uv' ], [ 'scoop', 'uv' ], [ 'conda', 'uv' ] ],
+        micromamba => [ [ 'github', 'mamba-org/micromamba-releases' ], [ 'scoop', 'micromamba' ] ],
+        bun        => [ [ 'github', 'oven-sh/bun' ], [ 'scoop', 'bun' ] ],
+        conan      => [ [ 'uv', 'conan' ], [ 'conda', 'conan' ], [ 'scoop', 'conan' ] ],
+        cmake      => [ [ 'github', 'Kitware/CMake' ], [ 'xrepo', 'cmake' ], [ 'conda', 'cmake' ], [ 'scoop', 'cmake' ] ],
+        ninja      => [ [ 'github', 'ninja-build/ninja' ], [ 'xrepo', 'ninja' ], [ 'conda', 'ninja' ], [ 'scoop', 'ninja' ] ],
+        zig        => [ [ 'github', 'ziglang/zig' ], [ 'scoop', 'zig' ], [ 'conda', 'zig' ] ],
+        xmake      => [ [ 'github', 'xmake-io/xmake' ], [ 'scoop', 'xmake' ], [ 'conda', 'xmake' ] ],
+        xrepo      => [ [ 'github', 'xmake-io/xmake' ], [ 'scoop', 'xmake' ], [ 'conda', 'xmake' ] ],
         meson      => [ [ 'uv', 'meson' ], [ 'conda', 'meson' ], [ 'scoop', 'meson' ], [ 'xrepo', 'meson' ] ],
-        zig        => [ [ 'scoop', 'zig' ], [ 'conda', 'zig' ], [ 'xrepo', 'zig' ], [ 'github', 'ziglang/zig' ] ],
-        git        => [ [ 'scoop', 'git' ], [ 'conda', 'git' ] ],
         go         => [ [ 'xrepo', 'go' ], [ 'conda', 'go' ], [ 'scoop', 'go' ] ],
-        uv         => [ [ 'github', 'astral-sh/uv' ], [ 'xrepo', 'uv' ], [ 'conda', 'uv' ], [ 'scoop', 'uv' ] ],
         cargo      => [ [ 'xrepo', 'rust' ], [ 'conda', 'rust' ], [ 'scoop', 'rustup' ] ],
-        conan      => [ [ 'uv', 'conan' ], [ 'xrepo', 'conan' ], [ 'conda', 'conan' ], [ 'scoop', 'conan' ] ],
-        micromamba => [ [ 'scoop', 'micromamba' ], [ 'xrepo', 'micromamba' ] ],
-        xmake      => [ [ 'scoop', 'xmake' ], [ 'conda', 'xmake' ], [ 'github', 'xmake-io/xmake' ] ],
-        xrepo      => [ [ 'scoop', 'xmake' ], [ 'conda', 'xmake' ], [ 'github', 'xmake-io/xmake' ] ],
+        git        => [ [ 'scoop', 'git' ], [ 'conda', 'git' ] ],
         vcpkg      => [ [ 'scoop', 'vcpkg' ], [ 'xrepo', 'vcpkg' ] ]
     );
     my %PROVIDER_TOOL = (
@@ -618,6 +619,11 @@ class Xeno::Resolver v0.0.1 {
                     }
                     else {
                         die "Provider '${prov}::' is not available on this host\n";
+                    }
+                }
+                if ( ( $prov eq 'conan' || $prov eq 'vcpkg' ) && !defined( $self->capabilities->cmake_bin ) ) {
+                    if ( $self->_can_bootstrap_tool('cmake') ) {
+                        push @auto_tools, Xeno::Spec->new( name => 'cmake' );
                     }
                 }
             }
@@ -1210,41 +1216,45 @@ class Xeno::Resolver v0.0.1 {
         };
     }
 
-    method _try_provider_node ( $fp, $pkg_name, $role, $abi, $con, $exp_opts, $req_key, $kind ) {
+    method _try_provider_node ( $fp, $pkg_name, $role, $abi, $con, $exp_opts, $req_key, $kind, $visited = {} ) {
         return undef if $fp eq 'recipe' || $fp eq 'dist';
+        return undef if $visited->{$fp};
+        my $is_offline = ( $ENV{XENO_OFFLINE} || ( defined($repo) && $repo->offline ) ) ? true : false;
+        return undef if $is_offline && $fp eq 'github';
         my $cand_spec = Xeno::Spec->new( provider => $fp, name => $pkg_name, version => $con, options => $exp_opts );
-        if ( $fp eq 'xrepo' ) {
-            my $p = eval { $self->get_provider('xrepo') };
-            return undef unless defined $p && $p->available;
-            return $provider_resolver->( $cand_spec, $abi, $role ) if defined $provider_resolver;
-            return {
-                key           => $req_key,
-                name          => $pkg_name,
-                role          => $role,
-                abi           => $abi,
-                abi_key       => $abi->abi_key($kind),
-                kind          => $kind,
-                provider      => 'xrepo',
-                action        => 'provider_install',
-                spec          => $cand_spec,
-                version       => defined($con) ? $con->raw : undef,
-                options       => { $exp_opts->%* },
-                edges         => [],
-                requires      => [],
-                requires_tool => [],
-                recommends    => [],
-                conflicts     => [],
-                sources       => [],
-                digest        => undef
-            };
+        my $injected  = exists $providers_map->{$fp};
+        my $p         = eval { $self->get_provider($fp) };
+        return undef unless defined $p;
+
+        if ( !$injected ) {
+            return undef unless $p->supports_os( $abi->os );
         }
-        my $p = eval { $self->get_provider($fp) };
-        return undef unless defined $p && $p->supports_os( $abi->os ) && $p->available;
-        return undef                                           if $p->is_system_mutating;
-        return undef                                           if $abi->is_cross($host_abi) && !$p->supports_cross;
+        return undef if $p->is_system_mutating;
+        return undef if $abi->is_cross($host_abi) && !$p->supports_cross;
+        my @auto_tools;
+        if ( !$p->available ) {
+            return undef if $injected;
+            my $tool_name = $PROVIDER_TOOL{$fp} // return undef;
+            return undef unless $auto_bootstrap_tools;
+            local $visited->{$fp} = true;
+            my $boot_req = {
+                key              => node_key( $tool_name, 'tool', $host_abi ),
+                name             => $tool_name,
+                role             => 'tool',
+                abi              => $host_abi,
+                constraint       => undef,
+                explicit_options => {}
+            };
+            my $boot = $self->_resolve_tool_bootstrap( $boot_req, $visited ) // return undef;
+            push @auto_tools, Xeno::Spec->new( name => $tool_name );
+        }
         return $provider_resolver->( $cand_spec, $abi, $role ) if defined $provider_resolver;
-        my $p_info = eval { $p->info( $cand_spec, abi => $abi ) };
-        return undef unless defined $p_info;
+        my $resolved_ver = defined($con) ? $con->raw : undef;
+        if ( !@auto_tools ) {
+            my $p_info = eval { $p->info( $cand_spec, abi => $abi ) };
+            return undef unless defined $p_info;
+            $resolved_ver = $p_info->version // $resolved_ver;
+        }
         return {
             key           => $req_key,
             name          => $pkg_name,
@@ -1255,11 +1265,11 @@ class Xeno::Resolver v0.0.1 {
             provider      => $fp,
             action        => 'provider_install',
             spec          => $cand_spec,
-            version       => $p_info->version // ( defined($con) ? $con->raw : undef ),
+            version       => $resolved_ver,
             options       => { $exp_opts->%* },
             edges         => [],
             requires      => [],
-            requires_tool => [],
+            requires_tool => \@auto_tools,
             recommends    => [],
             conflicts     => [],
             sources       => [],
@@ -1283,14 +1293,16 @@ class Xeno::Resolver v0.0.1 {
         return $ok ? true : false;
     }
 
-    method _resolve_tool_bootstrap ($req) {
+    method _resolve_tool_bootstrap ( $req, $visited = {} ) {
         return undef unless $auto_bootstrap_tools;
-        my $cands = $TOOL_BOOTSTRAP{ lc( $req->{name} ) } // return undef;
-        my $kind  = $req->{role} eq 'tool' ? 'binary' : 'library';
+        my $cands      = $TOOL_BOOTSTRAP{ lc( $req->{name} ) } // return undef;
+        my $kind       = $req->{role} eq 'tool'                                         ? 'binary' : 'library';
+        my $is_offline = ( $ENV{XENO_OFFLINE} || ( defined($repo) && $repo->offline ) ) ? true     : false;
         for my $pair (@$cands) {
             my ( $fp, $mapped_name ) = @$pair;
+            next if $is_offline && $fp eq 'github';
             my $node = $self->_try_provider_node( $fp, $mapped_name, $req->{role}, $req->{abi}, $req->{constraint}, $req->{explicit_options},
-                $req->{key}, $kind );
+                $req->{key}, $kind, $visited );
             return $node if defined $node;
         }
         return undef;

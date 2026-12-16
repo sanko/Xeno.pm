@@ -295,8 +295,38 @@ class Xeno::Provider v0.0.1 {
         for my $entry (@ordered) {
             my $r     = $entry->{receipt};
             my @bdirs = grep { defined && $_ ne '' && -d $_ } $r->bin_dirs;
+            if ( Xeno::Util::is_windows_os($^O) && defined $r->prefix && -d $r->prefix ) {
+                for my $extra ( 'Scripts', File::Spec->catdir( 'Library', 'bin' ), '' ) {
+                    my $ed = $extra eq '' ? $r->prefix : File::Spec->catdir( $r->prefix, $extra );
+                    push @bdirs, $ed if -d $ed;
+                }
+                @bdirs = Xeno::Util::dedup_first(@bdirs);
+            }
             next unless @bdirs;
             my $hit = Xeno::Util::find_in_env_path( $bin, { PATH => join( $sep, @bdirs ) }, $^O );
+            if ( defined $hit && Xeno::Util::is_windows_os($^O) && $hit =~ /\.exe\z/i ) {
+                my $bytes = eval { Xeno::Util::read_bytes($hit) };
+                if ( defined $bytes && $bytes =~ m{(#!(?:")?[^"\r\n]*?[\\/]python(?:\.exe)?(?:")?)([^\r\n]*)(\r?\n)} ) {
+                    my $old = "$1$2$3";
+                    if ( $old =~ m{[\\/]\.work[\\/]} || $old =~ /<launcher_dir>\\python\.exe/ ) {
+                        my $hdir = dirname($hit);
+                        my $py_rel
+                            = ( -f File::Spec->catfile( $hdir, 'python.exe' ) ) ? '<launcher_dir>\\python.exe' : '<launcher_dir>\\..\\python.exe';
+                        my $orig_len = length($old);
+                        my $eol      = $3;
+                        my $target   = '#!"' . $py_rel . '"' . $2;
+                        if ( length($target) + length($eol) <= $orig_len ) {
+                            my $pad_len = $orig_len - length($target) - length($eol);
+                            my $new     = $target . ( ' ' x $pad_len ) . $eol;
+                            my $pos     = index( $bytes, $old );
+                            if ( $pos >= 0 ) {
+                                substr( $bytes, $pos, $orig_len, $new );
+                                eval { Xeno::Util::write_bytes( $hit, $bytes ) };
+                            }
+                        }
+                    }
+                }
+            }
             return $hit if defined $hit;
         }
         return undef;

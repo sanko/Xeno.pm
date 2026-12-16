@@ -21,7 +21,7 @@ class Xeno::Provider::Uv v0.0.1 : isa(Xeno::Provider) {
     }
 
     method available () {
-        return defined( $self->uv_bin ) || defined( $self->python_bin );
+        return defined( $self->uv_bin );
     }
 
     method info ( $spec, %opts ) {
@@ -71,8 +71,9 @@ class Xeno::Provider::Uv v0.0.1 : isa(Xeno::Provider) {
             builder     => sub ($work) {
                 my $stage_dir = $work->{stage};
                 my $is_win    = $abi->is_windows;
-                my $bin_sub   = $is_win ? 'Scripts' : 'bin';
-                my $vpy       = File::Spec->catfile( $stage_dir, $bin_sub, ( $is_win ? 'python.exe' : 'python' ) );
+                my @cand_dirs = grep { -d $_ } ( File::Spec->catdir( $stage_dir, 'Scripts' ), File::Spec->catdir( $stage_dir, 'bin' ) );
+                my $bin_dir   = $cand_dirs[0] // File::Spec->catdir( $stage_dir, $is_win ? 'Scripts' : 'bin' );
+                my $vpy       = File::Spec->catfile( $bin_dir, ( $is_win ? 'python.exe' : 'python' ) );
                 if ( my $uv = $self->uv_bin ) {
                     $self->run_cmd( $uv, 'venv', $stage_dir ) or die "uv venv failed\n";
                     $self->run_cmd( $uv, 'pip', 'install', '--python', $vpy, $spec->name . "==$ver" ) or
@@ -84,7 +85,9 @@ class Xeno::Provider::Uv v0.0.1 : isa(Xeno::Provider) {
                     $self->run_cmd( $vpy, '-m', 'pip', 'install', $spec->name . "==$ver" ) or
                         die "pip install failed for '" . $spec->to_string . "'\n";
                 }
-                return { bin_dirs => [ File::Spec->catdir( $stage_dir, $bin_sub ) ] };
+                my @bin_dirs = Xeno::Util::dedup_first( grep { -d $_ }
+                        ( File::Spec->catdir( $stage_dir, 'Scripts' ), File::Spec->catdir( $stage_dir, 'bin' ) ) );
+                return { bin_dirs => \@bin_dirs };
             }
         );
     }

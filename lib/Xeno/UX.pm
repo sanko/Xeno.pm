@@ -896,8 +896,16 @@ class Xeno::UX v0.0.1 {
         $task_rendered_lines = $lines_drawn;
     }
 
-    method task_finish() {
-        print {$out} "\n" if $self->is_interactive();
+    method task_finish () {
+        return unless $self->is_interactive;
+        print {$out} "\n";    # Print a clean newline past the bottom of the monitor
+        $task_rendered_lines = 0;
+    }
+
+    method task_pause () {
+        return unless $self->is_interactive && $task_rendered_lines > 0;
+        print {$out} "\e[${task_rendered_lines}A\e[J";
+        $task_rendered_lines = 0;
     }
 };
 #

@@ -190,6 +190,50 @@ class Xeno::Store v0.0.1 {
         Xeno::Util::ensure_dir( $dirs{$_} ) for qw[root src bld stage];
         return \%dirs;
     }
+    my sub _fixup_slot_shebangs ( $stage_dir, $slot_dir ) {
+        for my $sub ( 'bin', 'Scripts', '' ) {
+            my $d = $sub eq '' ? $stage_dir : File::Spec->catdir( $stage_dir, $sub );
+            next unless -d $d;
+            opendir my $dh, $d or next;
+            my @files = grep { $_ ne '.' && $_ ne '..' } readdir $dh;
+            closedir $dh;
+            for my $f (@files) {
+                my $path = File::Spec->catfile( $d, $f );
+                next unless -f $path;
+                if ( Xeno::Util::is_windows_os($^O) && $f =~ /\.exe\z/i ) {
+                    my $bytes = eval { Xeno::Util::read_bytes($path) } // next;
+                    if ( $bytes =~ m{(#!(?:")?[^"\r\n]*?[\\/]python(?:\.exe)?(?:")?)([^\r\n]*)(\r?\n)} ) {
+                        my $old_shebang = "$1$2$3";
+                        my $orig_len    = length($old_shebang);
+                        my $eol         = $3;
+                        my $py_rel = ( -f File::Spec->catfile( $d, 'python.exe' ) ) ? '<launcher_dir>\\python.exe' : '<launcher_dir>\\..\\python.exe';
+                        my $target = '#!"' . $py_rel . '"' . $2;
+                        if ( length($target) + length($eol) <= $orig_len ) {
+                            my $pad_len     = $orig_len - length($target) - length($eol);
+                            my $new_shebang = $target . ( ' ' x $pad_len ) . $eol;
+                            my $pos         = index( $bytes, $old_shebang );
+                            if ( $pos >= 0 ) {
+                                substr( $bytes, $pos, $orig_len, $new_shebang );
+                                eval { Xeno::Util::write_bytes( $path, $bytes ) };
+                            }
+                        }
+                    }
+                }
+                else {
+                    # POSIX scripts: rewrite shebangs pointing to stage_dir
+                    my $content = eval { Xeno::Util::read_bytes($path) } // next;
+                    if ( $content =~ /\A(#!.+?\r?\n)/ ) {
+                        my $line = $1;
+                        if ( index( $line, $stage_dir ) >= 0 ) {
+                            ( my $new_line = $line ) =~ s{\Q$stage_dir\E}{$slot_dir}g;
+                            substr( $content, 0, length($line), $new_line );
+                            eval { Xeno::Util::write_bytes( $path, $content ) };
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     method promote ( $stage_dir, $receipt, %opts ) {
         die "promote() requires a valid stage directory '$stage_dir'\n" unless defined $stage_dir && -d $stage_dir;
@@ -211,6 +255,10 @@ class Xeno::Store v0.0.1 {
                 }
                 remove_tree($slot) if -e $slot;
                 Xeno::Util::ensure_parent_dir($slot);
+
+                # Write relocatable receipt inside stage_dir before atomic move
+                $self->write_slot_receipt( $stage_dir, $receipt, $slot );
+                _fixup_slot_shebangs( $stage_dir, $slot );
 
                 # Write relocatable receipt inside stage_dir before atomic move
                 $self->write_slot_receipt( $stage_dir, $receipt, $slot );
