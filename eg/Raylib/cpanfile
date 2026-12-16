@@ -1,0 +1,14 @@
+requires 'Affix';
+requires 'Xeno';
+requires 'perl', 'v5.40.0';
+
+on configure => sub {
+    requires 'Dist::Build';
+    requires 'Dist::Build::Xeno';
+    requires 'Xeno';
+    requires 'perl', 'v5.40.0';
+};
+
+on test => sub {
+    requires 'Test2::V0';
+};

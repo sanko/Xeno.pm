@@ -22,6 +22,9 @@ no_index:
   namespace: []
   package: []
 provides:
+  Dist::Build::Xeno:
+    file: lib/Dist/Build/Xeno.pm
+    version: v0.0.1
   Xeno:
     file: lib/Xeno.pm
     version: v0.0.1

@@ -1,0 +1,182 @@
+=pod
+
+=encoding utf-8
+
+=head1 NAME
+
+Dist::Build::Xeno - Dist::Build extension for resolving C/C++ dependencies via Xeno
+
+=head1 SYNOPSIS
+
+    # planner/xeno.pl — passing flags directly to Dist::Build::XS
+    load_extension('Dist::Build::XS');
+    load_extension('Dist::Build::Xeno');
+
+    my %xeno_flags = use_xeno( 'zlib', 'libpng@>=1.6' );
+    add_xs( module => 'My::XS', %xeno_flags );
+
+    # Or using the xeno_xs shorthand (merges prior use_xeno calls + inline xeno)
+    xeno_xs( module => 'My::XS', xeno => 'zlib' );
+
+    # Pure-Perl / Affix FFI distribution reading x_xeno from META.json
+    load_extension('Dist::Build::Xeno');
+    use_xeno( meta => 'META.json' );
+
+    # Combining with Alien::* or pkg-config (Dist::Build::XS::Alien / ::PkgConfig style)
+    my %flags = use_xeno(
+        'zlib',
+        alien      => ['OpenSSL'],
+        pkg_config => { library => 'libcurl', min_version => '8.0' },
+        extra_compiler_flags => ['-O2'],
+        extra_linker_flags   => ['-Wl,--as-needed'],
+    );
+    add_xs( module => 'My::Net', %flags );
+
+=head1 DESCRIPTION
+
+C<Dist::Build::Xeno> is an L<ExtUtils::Builder::Planner::Extension> for L<Dist::Build> that integrates L<Xeno> into the
+C<Dist::Build> planning phase.
+
+During C<perl Build.PL>, it installs or resolves native C/C++ libraries and build tools via L<Xeno>, activates any
+resolved C<requires_tool> directories onto C<PATH>, and returns compiler and linker options ready to pass directly to
+L<Dist::Build::XS/add_xs>.
+
+=head1 PLANNER DELEGATES
+
+Loading the extension via C<load_extension('Dist::Build::Xeno')> registers the following delegates on the planner:
+
+=head2 use_xeno
+
+    my %xs_opts = use_xeno( @specs, %opts );
+
+Installs/resolves each spec via L<Xeno> using C<xs_abi> and returns a list of key/value pairs compatible with
+L<Dist::Build::XS/add_xs>:
+
+=over 4
+
+=item * C<include_dirs> - Arrayref of include directories
+
+=item * C<library_dirs> - Arrayref of library search directories
+
+=item * C<libraries> - Arrayref of library stems (in dependent-first linker order)
+
+=item * C<defines> - Hashref of preprocessor definitions (bare flags map to C<undef>; C<KEY=VAL> maps to C<VAL>)
+
+=item * C<extra_compiler_flags> - Arrayref of additional compiler flags
+
+=item * C<extra_linker_flags> - Arrayref of additional linker flags (including sandbox C<-Wl,-rpath,...> and Apple C<-framework> flags)
+
+=back
+
+Multiple C<use_xeno(...)> calls on the same planner accumulate their flags internally so L</xeno_xs> can merge them
+later. If a custom or mock planner also defines C<add_include_dirs>, C<add_cflags>, C<add_defines>,
+C<add_library_dirs>, C<add_libraries>, C<add_lib_dirs>, C<add_libs>, or C<add_ldflags> delegates, C<use_xeno> invokes
+those as well.
+
+Supported options:
+
+=over 4
+
+=item C<meta>
+
+Path to a C<META.json> / C<MYMETA.json> file, a directory containing one (such as C<'.'>), or C<1> to auto-discover in
+the current directory. Reads the C<x_xeno> section, installs C<requires> under C<xs_abi>, resolves C<requires_tool>
+under C<host_abi>, prepends tool C<bin_dirs> to C<PATH>, and forwards any distribution-local C<recipes_dir>.
+
+=item C<alien> / C<external>
+
+One or more L<Alien::Base> module names (or arrayref thereof) whose flags are merged into the result. Names without
+C<::> are prefixed with C<Alien::>. Uses C<cflags_static> / C<libs_static> when C<install_type eq 'share'> or C<static>
+is true.
+
+=item C<pkg_config>
+
+One or more C<pkg-config> package specifications (string, hashref, or arrayref). Hashref entries accept C<library>
+(required), C<min_version> (checked via C<--atleast-version>), and C<static> (passes C<--static>).
+
+=item C<extra_compiler_flags> / C<extra_linker_flags>
+
+Arrayrefs of extra flags to append to C<extra_compiler_flags> and C<extra_linker_flags>.
+
+=item C<rpath>
+
+Boolean controlling whether sandbox C<-Wl,-rpath,...> flags are emitted via L<Xeno::Receipt/ldflags_list>. Defaults to
+the receipt's standard sandbox behavior.
+
+=item C<static>
+
+Boolean requesting static library linkage projections where supported.
+
+=item C<skip_install>
+
+When true, skips C<Xeno-E<gt>install(...)> and C<requires_tool> resolution—useful when merging only C<alien>,
+C<pkg_config>, or explicit extra flags.
+
+=item C<xs_abi> / C<host_abi>
+
+Override the L<Xeno::ABI> used for target libraries (defaults to C<Xeno::ABI-E<gt>perl_abi>) and host build tools
+(defaults to C<Xeno::ABI-E<gt>host_abi>).
+
+=back
+
+=head2 xeno_xs
+
+    xeno_xs( module => 'My::XS', %xs_args );
+    xeno_xs( module => 'My::XS', xeno => 'zlib', %xs_args );
+
+Convenience wrapper around L<Dist::Build::XS/add_xs> (requires C<load_extension('Dist::Build::XS')> first).
+
+If C<xeno> is passed (as a spec string or arrayref of arguments accepted by L</use_xeno>), it runs C<use_xeno> first.
+It then merges all flags accumulated on the planner with any inline C<%xs_args> and calls C<$planner-E<gt>add_xs(...)>.
+
+=head1 METHODS & FUNCTIONS
+
+=head2 add_methods
+
+    $extension->add_methods( $planner, %args );
+
+Implements the L<ExtUtils::Builder::Planner::Extension> interface, registering C<use_xeno> and C<xeno_xs> on
+C<$planner>.
+
+=head2 split_like_shell
+
+    use Dist::Build::Xeno qw[split_like_shell];
+    my @tokens = split_like_shell($flag_string);
+
+Pure-Perl shell word splitter handling single quotes, double quotes, mid-token quoting (such as C<-I"C:/Program
+Files/...">), and backslash escapes. Can be imported Exporter-style without loading a planner.
+
+=head1 ABI MODEL
+
+Xeno distinguishes between two ABIs when planning builds:
+
+=over 4
+
+=item C<xs_abi> (Perl's compiled ABI)
+
+Used for libraries linked into an XS extension or loaded by Perl via FFI, ensuring compiler/CRT compatibility with the
+running Perl binary (for example, Strawberry MinGW UCRT vs. MSVC on Windows).
+
+=item C<host_abi> (Host system ABI)
+
+Used for build-time tools declared in C<requires_tool> (such as C<cmake>, C<ninja>, or C<zig>) that execute on the
+build host rather than linking into Perl.
+
+=back
+
+=head1 SEE ALSO
+
+L<Xeno>, L<Dist::Build>, L<Dist::Build::XS>, L<Dist::Build::XS::Alien>, L<Dist::Build::XS::PkgConfig>,
+L<ExtUtils::Builder::Planner::Extension>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut
