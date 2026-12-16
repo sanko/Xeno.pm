@@ -84,20 +84,21 @@ class Xeno::Lockfile {
             my @dep_ekeys = map { $node_to_ekey{ $_->{key} } // () } ( $n->{edges} // [] )->@*;
             my @dep_digs  = ( $n->{dep_digests} // [] )->@*;
             $lock_entries{$ek} = {
-                name         => $n->{name},
-                role         => $n->{role},
-                abi_key      => $n->{abi_key},
-                kind         => $n->{kind},
-                version      => $ver,
-                provider     => $n->{provider},
-                action       => $n->{action},
-                digest       => $digest,
-                recipe_hash  => $rhash,
-                commit       => $commit,
-                options      => { $opts->%* },
-                sources      => [ map { ref($_) eq 'HASH' ? {%$_} : $_ } @$sources ],
-                dependencies => \@dep_ekeys,
-                dep_digests  => \@dep_digs
+                name               => $n->{name},
+                role               => $n->{role},
+                abi_key            => $n->{abi_key},
+                kind               => $n->{kind},
+                version            => $ver,
+                provider           => $n->{provider},
+                action             => $n->{action},
+                digest             => $digest,
+                recipe_hash        => $rhash,
+                commit             => $commit,
+                options            => { $opts->%* },
+                sources            => [ map { ref($_) eq 'HASH' ? {%$_} : $_ } @$sources ],
+                default_components => [ ( $n->{default_components} // [] )->@* ],
+                dependencies       => \@dep_ekeys,
+                dep_digests        => \@dep_digs
             };
         }
         return $class->new( schema_version => 1, requests => \@reqs, entries => \%lock_entries );
@@ -225,25 +226,31 @@ class Xeno::Lockfile {
         $visit->($_) for sort keys %active_entries;
         my %nodes;
         for my $ek (@order) {
-            my $e    = $active_entries{$ek};
-            my $role = $e->{role} // 'target';
-            my $abi  = $role eq 'tool' ? $host_abi : $target_abi;
-            my $prov = $e->{provider} // 'recipe';
+            my $e        = $active_entries{$ek};
+            my $role     = $e->{role} // 'target';
+            my $abi      = $role eq 'tool' ? $host_abi : $target_abi;
+            my $prov     = $e->{provider} // 'recipe';
+            my $spec_ver = $e->{version};
+            if ( ( $e->{action} // '' ) eq 'reuse_system' && defined $spec_ver && $spec_ver ne '' ) {
+                my $norm = Xeno::Version->normalize_distro($spec_ver) // $spec_ver;
+                $spec_ver = eval { Xeno::Version::Constraint->parse($norm); $norm } // undef;
+            }
             my $node = {
-                key         => $ek,
-                name        => $e->{name},
-                role        => $role,
-                abi         => $abi,
-                abi_key     => $e->{abi_key},
-                kind        => $e->{kind} // 'library',
-                version     => $e->{version},
-                provider    => $prov,
-                digest      => $e->{digest},
-                recipe_hash => $e->{recipe_hash},
-                options     => { ( $e->{options}                                        // {} )->%* },
-                sources     => [ map { ref($_) eq 'HASH' ? {%$_} : $_ } ( $e->{sources} // [] )->@* ],
-                dep_digests => [ ( $e->{dep_digests}                                    // [] )->@* ],
-                edges       => [
+                key                => $ek,
+                name               => $e->{name},
+                role               => $role,
+                abi                => $abi,
+                abi_key            => $e->{abi_key},
+                kind               => $e->{kind} // 'library',
+                version            => $e->{version},
+                provider           => $prov,
+                digest             => $e->{digest},
+                recipe_hash        => $e->{recipe_hash},
+                default_components => [ ( $e->{default_components}                             // [] )->@* ],
+                options            => { ( $e->{options}                                        // {} )->%* },
+                sources            => [ map { ref($_) eq 'HASH' ? {%$_} : $_ } ( $e->{sources} // [] )->@* ],
+                dep_digests        => [ ( $e->{dep_digests}                                    // [] )->@* ],
+                edges              => [
                     map {
                         my $de = $active_entries{$_};
                         { key => $_, role => ( $de->{role} // 'target' ), optional => false }
@@ -252,14 +259,16 @@ class Xeno::Lockfile {
                 spec => Xeno::Spec->new(
                     provider => ( ( $prov eq 'recipe' || $prov eq 'dist' ) ? undef : $prov ),
                     name     => $e->{name},
-                    version  => $e->{version},
+                    version  => $spec_ver,
                     options  => $e->{options} // {}
                 )
             };
-            my $spec_ver = $e->{version};
-            if ( ( $e->{action} // '' ) eq 'reuse_system' && defined $spec_ver && $spec_ver ne '' ) {
-                my $norm = Xeno::Version->normalize_distro($spec_ver) // $spec_ver;
-                $spec_ver = eval { Xeno::Version::Constraint->parse($norm); $norm } // undef;
+            if ( ( $e->{action} // '' ) eq 'reuse_system' ) {
+                my $probe   = $resolver->_make_probe($abi);
+                my $receipt = $probe->probe( $node->{spec}, kind => $node->{kind}, allow_unverified_options => true );
+                die "Locked system package '$e->{name}\@" . ( $e->{version} // '?' ) . "' is not available on this host\n" unless defined $receipt;
+                $node->{action}  = 'reuse_system';
+                $node->{receipt} = $receipt;
             }
             elsif ( defined $e->{digest} && $e->{digest} ne '' ) {
                 my $slot = $store->slot_dir( name => $e->{name}, version => $e->{version}, abi_key => $e->{abi_key}, digest => $e->{digest} );

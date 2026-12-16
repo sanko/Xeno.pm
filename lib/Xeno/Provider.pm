@@ -285,6 +285,53 @@ class Xeno::Provider v0.0.1 {
     method get      ( $url, %opts ) { $fetch->get( $url, %opts ) }
     method get_json ( $url, %opts ) { $fetch->get_json( $url, %opts ) }
 
+    method _find_bin_in_store ($bin) {
+        return undef unless defined $bin && $bin ne '';
+        my $sep     = Xeno::Util::is_windows_os($^O) ? ';' : ':';
+        my @entries = eval { $self->store->list_installed };
+        return undef unless @entries;
+        my @ordered = ( ( grep { lc( $_->{receipt}->name // '' ) eq lc($bin) } @entries ),
+            ( grep { lc( $_->{receipt}->name // '' ) ne lc($bin) } @entries ) );
+        for my $entry (@ordered) {
+            my $r     = $entry->{receipt};
+            my @bdirs = grep { defined && $_ ne '' && -d $_ } $r->bin_dirs;
+            if ( Xeno::Util::is_windows_os($^O) && defined $r->prefix && -d $r->prefix ) {
+                for my $extra ( 'Scripts', File::Spec->catdir( 'Library', 'bin' ), '' ) {
+                    my $ed = $extra eq '' ? $r->prefix : File::Spec->catdir( $r->prefix, $extra );
+                    push @bdirs, $ed if -d $ed;
+                }
+                @bdirs = Xeno::Util::dedup_first(@bdirs);
+            }
+            next unless @bdirs;
+            my $hit = Xeno::Util::find_in_env_path( $bin, { PATH => join( $sep, @bdirs ) }, $^O );
+            if ( defined $hit && Xeno::Util::is_windows_os($^O) && $hit =~ /\.exe\z/i ) {
+                my $bytes = eval { Xeno::Util::read_bytes($hit) };
+                if ( defined $bytes && $bytes =~ m{(#!(?:")?[^"\r\n]*?[\\/]python(?:\.exe)?(?:")?)([^\r\n]*)(\r?\n)} ) {
+                    my $old = "$1$2$3";
+                    if ( $old =~ m{[\\/]\.work[\\/]} || $old =~ /<launcher_dir>\\python\.exe/ ) {
+                        my $hdir = dirname($hit);
+                        my $py_rel
+                            = ( -f File::Spec->catfile( $hdir, 'python.exe' ) ) ? '<launcher_dir>\\python.exe' : '<launcher_dir>\\..\\python.exe';
+                        my $orig_len = length($old);
+                        my $eol      = $3;
+                        my $target   = '#!"' . $py_rel . '"' . $2;
+                        if ( length($target) + length($eol) <= $orig_len ) {
+                            my $pad_len = $orig_len - length($target) - length($eol);
+                            my $new     = $target . ( ' ' x $pad_len ) . $eol;
+                            my $pos     = index( $bytes, $old );
+                            if ( $pos >= 0 ) {
+                                substr( $bytes, $pos, $orig_len, $new );
+                                eval { Xeno::Util::write_bytes( $hit, $bytes ) };
+                            }
+                        }
+                    }
+                }
+            }
+            return $hit if defined $hit;
+        }
+        return undef;
+    }
+
     method find_bin ($bin) {
         if ( defined $bin_path ) {
             return $bin_path->{$bin} if ref($bin_path) eq 'HASH';
@@ -293,7 +340,7 @@ class Xeno::Provider v0.0.1 {
                 return $bin_path;
             }
         }
-        return Xeno::Util::find_bin( $bin, $^O );
+        return Xeno::Util::find_bin( $bin, $^O ) // $self->_find_bin_in_store($bin);
     }
 
     method capture (@cmd) {

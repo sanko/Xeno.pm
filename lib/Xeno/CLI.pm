@@ -747,8 +747,34 @@ class Xeno::CLI v0.0.1 {
         my $parser = make_parser();
         $parser->getoptionsfromarray( \@args, 'all' => \$all, 'force|f' => \$force, 'y|yes' => \$yes, 'gc!' => \$gc ) or
             die "Invalid options for remove\n";
-        die "Usage: xeno remove [--all] [-y] <name|pattern>...\n" unless @args;
+        die "Usage: xeno remove [--all] [-y] <name|pattern>...\n" unless @args || $all;
         my $store = $session->store;
+        if ( $all && !@args ) {
+            my @matches = map { $_->{receipt} } $store->scan_packages;
+            if ( !@matches ) {
+                $self->_out("No packages installed.");
+                return 0;
+            }
+            if ( !$yes && $ux->is_tty ) {
+                my $ok = $ux->ask_bool( sprintf( "Are you sure you want to remove all %d installed package(s)?", scalar(@matches) ), false );
+                return 0 unless $ok;
+            }
+            for my $r (@matches) {
+                $store->remove( $r, gc => false );
+            }
+            my $gcr   = $gc ? $store->gc( dry_run => false ) : { removed => [] };
+            my %swept = map { $_->{digest} => true } ( $gcr->{removed} // [] )->@*;
+            for my $r (@matches) {
+                my $short = substr( $r->digest // '', 0, 8 );
+                if ( !$gc || $swept{ $r->digest // '' } ) {
+                    $self->_out( sprintf( 'Removed %s@%s (%s)', $r->name, $r->version // '?', $short ) );
+                }
+                else {
+                    $self->_out( sprintf( 'Unpinned %s@%s (%s)', $r->name, $r->version // '?', $short ) );
+                }
+            }
+            return 0;
+        }
         for my $target (@args) {
             my @matches;
             if ( $all || $target =~ /[*?]/ ) {

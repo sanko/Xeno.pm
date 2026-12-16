@@ -29,7 +29,7 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
         my $os   = $abi->os   // '';
         my $arch = $abi->arch // 'x86_64';
         my $crt  = $abi->libc // '';
-        return -1 if $name =~ /\.(?:sha\d*|md5|asc|sig|pem|txt|sbom|json)\z/i;
+        return -1 if $name =~ /\.(?:sha\d*|md5|asc|sig|pem|txt|sbom|json|msi|msix|deb|rpm|pkg|dmg)\z/i;
         return -1 if $name =~ /(?<![A-Za-z0-9])(?:source|src)(?![A-Za-z0-9])/i && $name !~ /(?<![A-Za-z0-9])(?:bin|binary)(?![A-Za-z0-9])/i;
         my $score = 0;
         if ( $os eq 'windows' ) {
@@ -63,15 +63,15 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
             return -1 if $name =~ /(?<![A-Za-z0-9])(?:win|windows|darwin|macos|osx|linux)(?![A-Za-z0-9])/i;
         }
         if ( $arch eq 'x64' || $arch eq 'x86_64' ) {
-            return -1 if $name =~ /(?<![A-Za-z0-9])(?:aarch64|arm64|armv\d[a-z]*|i[3-6]86|x86_32)(?![A-Za-z0-9])/i;
-            $score += 40 if $name =~ /(?<![A-Za-z0-9])(?:x86_64|amd64|x64|64[-_]?bit)(?![A-Za-z0-9])/i;
+            return -1 if $name =~ /(?<![A-Za-z0-9])(?:aarch64|arm64|armv\d[a-z]*|i[3-6]86|x86_32|win32)(?![A-Za-z0-9])/i;
+            $score += 40 if $name =~ /(?<![A-Za-z0-9])(?:x86_64|amd64|x64|win64|64[-_]?bit)(?![A-Za-z0-9])/i;
         }
         elsif ( $arch eq 'a64' || $arch eq 'arm64' ) {
             return -1 if $name =~ /(?<![A-Za-z0-9])(?:x86_64|amd64|x64|i[3-6]86|x86_32|x86|win32)(?![A-Za-z0-9])/i;
             $score += 40 if $name =~ /(?<![A-Za-z0-9])(?:arm64|aarch64)(?![A-Za-z0-9])/i;
         }
         elsif ( $arch eq 'x86' ) {
-            return -1 if $name =~ /(?<![A-Za-z0-9])(?:x86_64|amd64|x64|arm64|aarch64)(?![A-Za-z0-9])/i;
+            return -1 if $name =~ /(?<![A-Za-z0-9])(?:x86_64|amd64|x64|win64|arm64|aarch64)(?![A-Za-z0-9])/i;
             $score += 40 if $name =~ /(?<![A-Za-z0-9])(?:i[3-6]86|x86|32[-_]?bit|win32)(?![A-Za-z0-9])/i;
         }
         if ( $name =~ /\.(?:tar\.gz|tgz|zip|tar\.xz|tar\.bz2|7z)\z/i ) {
@@ -98,6 +98,7 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
             $score += 10 if $name =~ /(?:gnu|mingw)/i;
             $score -= 5  if $name =~ /msvc/i;
         }
+        $score -= 5 if $name =~ /(?<![a-z0-9])(?:profile|baseline|debug)(?![a-z0-9])/i;
         return $score;
     }
     my sub clean_tag_version ($tag) {
@@ -234,12 +235,24 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
                     };
                     my $content_root
                         = ( @top == 1 && -d File::Spec->catdir( $extract, $top[0] ) ) ? File::Spec->catdir( $extract, $top[0] ) : $extract;
+                    my $has_bin_dir     = -d File::Spec->catdir( $content_root, 'bin' );
+                    my $has_runtime_dir = grep { -d File::Spec->catdir( $content_root, $_ ) } qw[core modules platforms winenv lib share];
+                    my $has_root_exe    = -f File::Spec->catfile( $content_root, $short ) || -f File::Spec->catfile( $content_root, "$short.exe" );
+                    if ($has_bin_dir) {
+                        Xeno::Util::copy_tree( $content_root, $stage );
+                        return { bin_dirs => [$bin] };
+                    }
+                    elsif ( $has_runtime_dir && $has_root_exe ) {
+                        Xeno::Util::copy_tree( $content_root, $stage );
+                        return { bin_dirs => [$stage] };
+                    }
                     my %seen;
                     $self->_collect_binaries( $content_root, $short, $bin, \%seen );
                     die "GitHub asset '$fname' for '$repo' did not contain any executable or shared library\n" unless %seen;
                 }
                 else {
-                    my $target = File::Spec->catfile( $bin, ( $abi->is_windows && $short !~ /\.exe\z/i ) ? "$short.exe" : $short );
+                    my $bin_name = $spec->option('bin_name') // ( $short =~ /\A(.+?)-releases\z/i ? $1 : $short );
+                    my $target   = File::Spec->catfile( $bin, ( $abi->is_windows && $bin_name !~ /\.exe\z/i ) ? "$bin_name.exe" : $bin_name );
                     $self->fetch->download( $url, $target );
                     chmod 0755, $target if !$abi->is_windows;
                 }
@@ -258,7 +271,6 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
 Xeno::Provider::Github - Pure-Perl GitHub Releases asset scorer and installer
 
 =head1 SYNOPSIS
-
 
     xeno info github::Kitware/CMake
     xeno install github::BurntSushi/ripgrep@^14.0

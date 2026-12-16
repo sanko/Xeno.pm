@@ -188,11 +188,13 @@ package Xeno::Util v0.0.1 {
 
     sub write_bytes ( $path, $bytes ) {
         ensure_parent_dir($path);
-        my $tmp = "$path.tmp.$$." . ( ++$TMP_SEQ );
+        my $mode = -e $path ? ( stat($path) )[2] & 07777 : undef;
+        my $tmp  = "$path.tmp.$$." . ( ++$TMP_SEQ );
         eval {
             open my $fh, '>:raw', $tmp or die "Failed to open '$tmp' for writing: $!\n";
             print {$fh} ( $bytes // '' ) or die "Failed to write '$tmp': $!\n";
             close $fh                    or die "Failed to close '$tmp': $!\n";
+            chmod( $mode, $tmp ) if defined $mode && !is_windows_os($^O);
             rename $tmp, $path or die "Failed to move '$tmp' to '$path': $!\n";
             1;
         } or

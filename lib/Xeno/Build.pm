@@ -343,13 +343,20 @@ class Xeno::Build {
                 $ctx  = $ctx->_with_zig_cc($caps);
             }
             my $configure = File::Spec->catfile( $src_root, 'configure' );
-            my $sh        = $ctx->find_tool('sh') // ( defined($caps) ? $caps->sh_bin : undef ) // ( $ctx->is_windows ? 'sh' : '/bin/sh' );
-            my $make      = Xeno::Tool::Make->new->make_bin($ctx);
-            my @cfg       = (
+            my $stage_sh  = $ctx->stage_dir;
+            my $libdir_sh = File::Spec->catdir( $ctx->stage_dir, 'lib' );
+            if ( $ctx->host_abi->is_windows ) {
+                $configure =~ s{\\}{/}g;
+                $stage_sh  =~ s{\\}{/}g;
+                $libdir_sh =~ s{\\}{/}g;
+            }
+            my $sh   = $ctx->find_tool('sh') // ( defined($caps) ? $caps->sh_bin : undef ) // ( $ctx->is_windows ? 'sh' : '/bin/sh' );
+            my $make = Xeno::Tool::Make->new->make_bin($ctx);
+            my @cfg  = (
                 $sh,
                 $configure,
-                '--prefix=' . $ctx->stage_dir,
-                '--libdir=' . File::Spec->catdir( $ctx->stage_dir, 'lib' ),
+                '--prefix=' . $stage_sh,
+                '--libdir=' . $libdir_sh,
                 ( $ctx->is_shared       ? ( '--enable-shared', '--disable-static' ) : ( '--disable-shared', '--enable-static' ) ),
                 ( $ctx->is_cross        ? ( '--host=' . $abi->gnu_triple )          : () ),
                 ( defined $abi->sysroot ? ( '--with-sysroot=' . $abi->sysroot )     : () ),
@@ -761,6 +768,7 @@ class Xeno::Build {
                     $on_event->( 'fail', $node, 'failed' ) if $on_event;
                     die $err;
                 }
+                $r = $store->register_external($r)   if defined($r) && $r isa Xeno::Receipt && $r->source eq 'sandbox' && !defined( $r->digest );
                 $on_event->( 'pass', $node, 'done' ) if $on_event;
                 $receipts{$key} = $r;
             }
