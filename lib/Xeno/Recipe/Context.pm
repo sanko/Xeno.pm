@@ -27,6 +27,7 @@ class Xeno::Recipe::Context v0.0.1 {
     field $syslinks      = [];
     field $policies      = {};
     field $changed_opts  = {};
+    field $receipt_env   = {};
     #
     ADJUST {
         $host_abi //= Xeno::ABI->host_abi;
@@ -100,6 +101,14 @@ class Xeno::Recipe::Context v0.0.1 {
     method policies ()            { +{ $policies->%* } }
     method policy ($name)         { $policies->{$name} }
 
+    method receipt_env () {
+        +{  map {
+                my $v = $receipt_env->{$_};
+                $_ => ( ref($v) eq 'ARRAY' ? [ $v->@* ] : $v );
+            } keys $receipt_env->%*
+        };
+    }
+
     method set_policy ( $name, $val = true ) {
         $policies->{$name} = $val;
         return $self;
@@ -107,6 +116,12 @@ class Xeno::Recipe::Context v0.0.1 {
 
     method set_source ($s) {
         $source = $s;
+        return $self;
+    }
+
+    method set_receipt_env ( $k, $v ) {
+        return $self unless defined $k && $k ne '';
+        $receipt_env->{$k} = ref($v) eq 'ARRAY' ? [ $v->@* ] : $v;
         return $self;
     }
     my sub parse_dep_args (@args) {
@@ -177,6 +192,22 @@ class Xeno::Recipe::Context v0.0.1 {
     method add_libs       (@v) { push @$libs,       @v; $self }
     method add_links      (@v) { push @$libs,       @v; $self }
     method add_syslinks   (@v) { push @$syslinks,   @v; $self }
+
+    method add_pathenv ( $k, @dirs ) {
+        return $self unless defined $k && $k ne '' && @dirs;
+        my @cur = ref( $receipt_env->{$k} ) eq 'ARRAY' ? $receipt_env->{$k}->@* : ();
+        $receipt_env->{$k} = [ Xeno::Util::dedup_first( @cur, grep { defined && $_ ne '' } @dirs ) ];
+        return $self;
+    }
+
+    method add_env ( $k, @vals ) {
+        return $self unless defined $k && $k ne '' && @vals;
+        if ( @vals > 1 || ref( $receipt_env->{$k} ) eq 'ARRAY' || ref( $vals[0] ) eq 'ARRAY' ) {
+            my @flat = map { ref($_) eq 'ARRAY' ? @$_ : $_ } @vals;
+            return $self->add_pathenv( $k, @flat );
+        }
+        return $self->set_receipt_env( $k, $vals[0] );
+    }
 };
 #
 1;

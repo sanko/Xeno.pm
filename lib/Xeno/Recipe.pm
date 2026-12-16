@@ -833,6 +833,7 @@ class Xeno::Recipe v0.0.1 {
             libs               => \@all_libs,
             explicit_libs      => [ $ctx->libs ],
             syslinks           => [ @$syslinks, $ctx->syslinks ],
+            env                => $ctx->receipt_env,
             components         => $self->components_spec,
             default_components => [ $self->default_components ]
         };

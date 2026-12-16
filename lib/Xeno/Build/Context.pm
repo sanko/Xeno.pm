@@ -11,6 +11,7 @@ class Xeno::Build::Context {
     use Xeno::Util;
     #
     my $SNIPPET_SEQ = 0;
+    #
     field $abi       : param : reader;
     field $host_abi  : param : reader //= Xeno::ABI->host_abi;
     field $name      : param : reader;
@@ -43,16 +44,23 @@ class Xeno::Build::Context {
     field $shared_libs  = [];
     field $static_libs  = [];
     field $receipt     : param : reader = undef;
+    field $receipt_env : param = {};
     field $strict_test : param : reader = false;
     #
     ADJUST {
         die "Build::Context 'abi' must be a Xeno::ABI\n"      unless $abi isa Xeno::ABI;
         die "Build::Context 'host_abi' must be a Xeno::ABI\n" unless $host_abi isa Xeno::ABI;
-        $options  = { $options->%* };
-        $deps     = [ $deps->@* ];
-        $tools    = [ $tools->@* ];
-        $env      = { $env->%* };
-        $policies = { $policies->%* };
+        $options     = { $options->%* };
+        $deps        = [ $deps->@* ];
+        $tools       = [ $tools->@* ];
+        $env         = { $env->%* };
+        $policies    = { $policies->%* };
+        $receipt_env = {
+            map {
+                my $v = $receipt_env->{$_};
+                $_ => ( ref($v) eq 'ARRAY' ? [ $v->@* ] : $v );
+            } keys $receipt_env->%*
+        };
     }
     method plat ()      { $abi->os }
     method os ()        { $abi->os }
@@ -81,6 +89,14 @@ class Xeno::Build::Context {
     method config ($k)   { $options->{$k} }
     method policies ()   { +{ $policies->%* } }
     method policy ($k)   { $policies->{$k} }
+
+    method receipt_env () {
+        +{  map {
+                my $v = $receipt_env->{$_};
+                $_ => ( ref($v) eq 'ARRAY' ? [ $v->@* ] : $v );
+            } keys $receipt_env->%*
+        };
+    }
 
     method is_subhost (@hosts) {
         return Xeno::Util::is_subhost( $host_abi, @hosts );
@@ -147,6 +163,13 @@ class Xeno::Build::Context {
     method add_shared_libs  (@v) { push @$shared_libs,  @v; }
     method add_static_libs  (@v) { push @$static_libs,  @v; }
 
+    method add_pathenv ( $k, @dirs ) {
+        return $self unless defined $k && $k ne '' && @dirs;
+        my @cur = ref( $receipt_env->{$k} ) eq 'ARRAY' ? $receipt_env->{$k}->@* : ();
+        $receipt_env->{$k} = [ Xeno::Util::dedup_first( @cur, grep { defined && $_ ne '' } @dirs ) ];
+        return $self;
+    }
+
     method tool ($tool_name) {
         for my $t ( $tools->@* ) {
             return $t if $t->name eq $tool_name;
@@ -175,6 +198,12 @@ class Xeno::Build::Context {
         return $self->run( $bin, @args );
     }
 
+    method set_receipt_env ( $k, $v ) {
+        return $self unless defined $k && $k ne '';
+        $receipt_env->{$k} = ref($v) eq 'ARRAY' ? [ $v->@* ] : $v;
+        return $self;
+    }
+
     method set_meta (%fields) {
         push @$include_dirs, ( $fields{include_dirs} // [] )->@* if ref( $fields{include_dirs} ) eq 'ARRAY';
         push @$lib_dirs,     ( $fields{lib_dirs}     // [] )->@* if ref( $fields{lib_dirs} ) eq 'ARRAY';
@@ -187,8 +216,10 @@ class Xeno::Build::Context {
         push @$shared_libs,  ( $fields{shared_libs}  // [] )->@* if ref( $fields{shared_libs} ) eq 'ARRAY';
         push @$static_libs,  ( $fields{static_libs}  // [] )->@* if ref( $fields{static_libs} ) eq 'ARRAY';
 
-        if ( ref( $fields{env} ) eq 'HASH' ) {
-            $env->{$_} = $fields{env}{$_} for keys $fields{env}->%*;
+        if ( ref( $fields{receipt_env} ) eq 'HASH' ) {
+            for my ( $k, $v )( $fields{receipt_env}->%* ) {
+                $self->set_receipt_env( $k, $v );
+            }
         }
         return $self;
     }
@@ -221,6 +252,7 @@ class Xeno::Build::Context {
             driver      => $driver,
             source      => $source,
             receipt     => $receipt,
+            receipt_env => $self->receipt_env,
             strict_test => exists $opts{strict_test} ? $opts{strict_test} : $strict_test
         );
         $ctx->add_cflags(@$cflags)             if @$cflags;

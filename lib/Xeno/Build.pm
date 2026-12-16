@@ -633,24 +633,25 @@ class Xeno::Build {
             $eff_driver = $detected if defined $detected;
         }
         my $ctx = Xeno::Build::Context->new(
-            abi        => $abi,
-            host_abi   => $host_abi,
-            name       => $recipe->name,
-            version    => $node->{version},
-            kind       => $node->{kind} // $recipe->kind,
-            src_dir    => $work->{src},
-            build_dir  => $work->{bld},
-            stage_dir  => $work->{stage},
-            options    => $node->{options} // {},
-            deps       => $dep_receipts,
-            tools      => $tool_receipts,
-            env        => $env,
-            jobs       => $jobs,
-            cmd_runner => $cmd_runner,
-            builder    => $self,
-            policies   => $node->{policies} // $eval->{policies} // {},
-            driver     => $eff_driver,
-            source     => $first_src
+            abi         => $abi,
+            host_abi    => $host_abi,
+            name        => $recipe->name,
+            version     => $node->{version},
+            kind        => $node->{kind} // $recipe->kind,
+            src_dir     => $work->{src},
+            build_dir   => $work->{bld},
+            stage_dir   => $work->{stage},
+            options     => $node->{options} // {},
+            deps        => $dep_receipts,
+            tools       => $tool_receipts,
+            env         => $env,
+            jobs        => $jobs,
+            cmd_runner  => $cmd_runner,
+            builder     => $self,
+            policies    => $node->{policies} // $eval->{policies} // {},
+            receipt_env => $eval->{env} // {},
+            driver      => $eff_driver,
+            source      => $first_src
         );
         $ctx->add_cflags( ( $eval->{cflags} // [] )->@* )     if ( $eval->{cflags} // [] )->@*;
         $ctx->add_cxxflags( ( $eval->{cxxflags} // [] )->@* ) if ( $eval->{cxxflags} // [] )->@*;
@@ -675,6 +676,30 @@ class Xeno::Build {
         $self->unnest_destdir( $work->{stage} );
         my $scanned = $self->scan_stage( $work->{stage}, $abi, $ctx->kind );
         $self->fixup_apple_rpaths( $ctx, $scanned->{shared_libs} );
+        my %resolved_env;
+        my $raw_renv = $ctx->receipt_env;
+        for my ( $ek, $ev )( $raw_renv->%* ) {
+            if ( ref($ev) eq 'ARRAY' ) {
+                my @abs = map {
+                    if ( !defined($_) || $_ eq '' ) {
+                        ();
+                    }
+                    elsif ( $_ eq '.' ) {
+                        $work->{stage};
+                    }
+                    elsif ( File::Spec->file_name_is_absolute($_) ) {
+                        File::Spec->canonpath($_);
+                    }
+                    else {
+                        File::Spec->catdir( $work->{stage}, grep { $_ ne '' && $_ ne '.' } split m{[/\\]+}, $_ );
+                    }
+                } $ev->@*;
+                $resolved_env{$ek} = [ Xeno::Util::dedup_first(@abs) ] if @abs;
+            }
+            else {
+                $resolved_env{$ek} = $ev;
+            }
+        }
         my @explicit_libs = ( ( $eval->{explicit_libs} // [] )->@*, $ctx->libs );
         my @base_libs     = @explicit_libs ? @explicit_libs : $scanned->{libs}->@*;
         my @sys_libs      = ( ( $eval->{syslinks} // [] )->@*, $ctx->syslinks );
@@ -692,25 +717,20 @@ class Xeno::Build {
             bin_dirs          => [ Xeno::Util::dedup_first( $ctx->bin_dirs,     $scanned->{bin_dirs}->@* ) ],
             include_dirs      => [ Xeno::Util::dedup_first( $ctx->include_dirs, $scanned->{include_dirs}->@* ) ],
             lib_dirs          => [ Xeno::Util::dedup_first( $ctx->lib_dirs,     $scanned->{lib_dirs}->@* ) ],
-            libs              => [ Xeno::Util::dedup_last( @base_libs, @sys_libs ) ],
             pkgconfig_dirs    => $scanned->{pkgconfig_dirs},
             cmake_prefix_dirs => $scanned->{cmake_prefix_dirs},
             cflags            => [ Xeno::Util::dedup_first( ( $eval->{cflags} // [] )->@*, $ctx->cflags ) ],
             defines           => [ Xeno::Util::dedup_first( ( $eval->{defines} // [] )->@*, $ctx->defines ) ],
             ldflags           => [ Xeno::Util::dedup_first( ( $eval->{ldflags} // [] )->@*, $ctx->ldflags ) ],
             frameworks        => [ Xeno::Util::dedup_first( ( $eval->{frameworks} // [] )->@*, $ctx->frameworks ) ],
-            libs              => [
-                Xeno::Util::dedup_last(
-                    ( $eval->{libs} // [] )->@*, $ctx->libs, ( ( $eval->{libs}->@* || $ctx->libs ) ? () : $scanned->{libs}->@* )
-                )
-            ],
-            shared_libs  => [ Xeno::Util::dedup_first( $ctx->shared_libs, $scanned->{shared_libs}->@* ) ],
-            static_libs  => [ Xeno::Util::dedup_last( $ctx->static_libs, $scanned->{static_libs}->@* ) ],
-            options      => $node->{options} // {},
-            dependencies => $dep_digests,
-            components   => $node->{components} // $eval->{components} // {}
+            libs              => [ Xeno::Util::dedup_last( @base_libs, @sys_libs ) ],
+            shared_libs       => [ Xeno::Util::dedup_first( $ctx->shared_libs, $scanned->{shared_libs}->@* ) ],
+            static_libs       => [ Xeno::Util::dedup_last( $ctx->static_libs, $scanned->{static_libs}->@* ) ],
+            options           => $node->{options} // {},
+            dependencies      => $dep_digests,
+            env               => \%resolved_env,
+            components        => $node->{components} // $eval->{components} // {}
         );
-
         if ( defined $recipe->test_hook && !$opts{skip_test} ) {
             $on_event->( 'log', $node, 'running test verification...' ) if $on_event;
             my $test_ctx = Xeno::Build::Context->new(

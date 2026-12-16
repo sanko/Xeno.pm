@@ -304,6 +304,12 @@ class Xeno::Receipt v0.0.1 {
         return \%merged;
     }
 
+    method env_var ($k) {
+        return undef unless defined $k && exists $env->{$k};
+        my $v = $env->{$k};
+        return ref($v) eq 'ARRAY' ? [ $v->@* ] : $v;
+    }
+
     # Merge this receipt with its transitive dependencies (dependent-first link order)
     method combine (@deps) {
         for my $d (@deps) {

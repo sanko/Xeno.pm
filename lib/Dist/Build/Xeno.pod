@@ -28,7 +28,7 @@ Dist::Build::Xeno - Dist::Build extension for resolving C/C++ dependencies via X
         alien      => ['OpenSSL'],
         pkg_config => { library => 'libcurl', min_version => '8.0' },
         extra_compiler_flags => ['-O2'],
-        extra_linker_flags   => ['-Wl,--as-needed'],
+        extra_linker_flags   => ['-Wl,--as-needed']
     );
     add_xs( module => 'My::Net', %flags );
 
