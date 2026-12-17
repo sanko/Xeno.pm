@@ -285,6 +285,7 @@ class Xeno::Fetch v0.0.1 {
                 Xeno::Util::write_bytes( $out, $entry->get_content );
                 if ( !Xeno::Util::is_windows_os($os) && defined $entry->mode ) {
                     chmod( $entry->mode & 0777, $out );
+                    utime( $entry->mtime, $entry->mtime, $out ) if defined $entry->mtime;
                 }
                 push @extracted, $rel;
             }

@@ -343,6 +343,23 @@ class Xeno::Build {
                 $ctx  = $ctx->_with_zig_cc($caps);
             }
             my $configure = File::Spec->catfile( $src_root, 'configure' );
+
+            # Prevent timestamp skew from triggering missing autoconf / automake
+            if ( -f $configure ) {
+                my $now = time();
+                for my $f (qw[aclocal.m4 configure config.h.in]) {
+                    my $p = File::Spec->catfile( $src_root, $f );
+                    utime( $now, $now, $p ) if -f $p;
+                }
+                File::Find::find(
+                    {   no_chdir => 1,
+                        wanted   => sub {
+                            utime( $now, $now, $File::Find::name ) if -f $File::Find::name && $File::Find::name =~ /Makefile\.in\z/;
+                        }
+                    },
+                    $src_root
+                );
+            }
             my $stage_sh  = $ctx->stage_dir;
             my $libdir_sh = File::Spec->catdir( $ctx->stage_dir, 'lib' );
             if ( $ctx->host_abi->is_windows ) {
