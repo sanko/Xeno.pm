@@ -1,0 +1,12 @@
+use v5.40;
+use Xeno::Recipe;
+name 'libxt';
+homepage 'https://gitlab.freedesktop.org/xorg/lib/libxt';
+description 'X.Org: X Toolkit Intrinsics library';
+license 'X11';
+driver 'autotools';
+urls 'https://www.x.org/archive/individual/lib/libXt-$(version).tar.gz';
+version '1.3.1' => 'cf2212189869adb94ffd58c7d9a545a369b83d2274930bfbe148da354030b355';
+extsources 'pkgconfig::xt', 'apt::libxt-dev', 'pacman::libxt', when => { plat => 'linux' };
+requires_tool 'pkg-config';
+requires qw[libsm libx11];

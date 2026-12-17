@@ -10,8 +10,8 @@ SetTargetFPS(60);
 while ( !WindowShouldClose() ) {
     BeginDrawing();
     ClearBackground(RAYWHITE);
-    DrawText( "Hello, World from Perl + Raylib!",                190, 180, 20, DARKGRAY );
-    DrawText( "Powered by Affix, Xeno, and Module::Build::Tiny", 190, 220, 20, GRAY );
+    DrawText( 'Hello, World from Perl + Raylib!',        190, 180, 20, DARKGRAY );
+    DrawText( 'Powered by Affix, Xeno, and Dist::Build', 190, 220, 20, GRAY );
     DrawFPS( 10, 10 );
     EndDrawing();
 }
