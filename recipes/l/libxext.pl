@@ -1,0 +1,13 @@
+use v5.40;
+use Xeno::Recipe;
+name 'libxext';
+homepage 'https://www.x.org/';
+description 'X.Org: Library for common extensions to the X11 protocol';
+license 'X11';
+driver 'autotools';
+urls 'https://xorg.freedesktop.org/archive/individual/lib/libXext-$(version).tar.gz';
+version '1.3.7' => '6564608dc3b816b0cfddf0c7ddc62bc579055dd70b2f28113a618df2acb64189';
+extsources 'pkgconfig::xext', 'apt::libxext-dev', 'pacman::libxext', when => { plat => 'linux' };
+extsources 'brew::libxext', when => { plat => 'macosx' };
+requires_tool 'pkg-config';
+requires 'libx11';

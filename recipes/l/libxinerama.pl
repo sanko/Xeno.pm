@@ -1,0 +1,13 @@
+use v5.40;
+use Xeno::Recipe;
+name 'libxinerama';
+homepage 'https://www.x.org/';
+description 'X.Org: API for Xinerama extension to X11 Protocol';
+license 'X11';
+driver 'autotools';
+urls 'https://xorg.freedesktop.org/archive/individual/lib/libXinerama-$(version).tar.gz';
+version '1.1.6' => 'c74ee3d05e473671bf86285e2dece345485200bb042bea1540b1e30ff3f74bae';
+extsources 'pkgconfig::xinerama', 'apt::libxinerama-dev', 'pacman::libxinerama', when => { plat => 'linux' };
+extsources 'brew::libxinerama', when => { plat => 'macosx' };
+requires_tool 'pkg-config';
+requires qw[libx11 libxext];

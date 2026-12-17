@@ -1,0 +1,13 @@
+use v5.40;
+use Xeno::Recipe;
+name 'libxrandr';
+homepage 'https://www.x.org/';
+description 'X.Org: X Resize, Rotate and Reflection extension library';
+license 'X11';
+driver 'autotools';
+urls 'https://xorg.freedesktop.org/archive/individual/lib/libXrandr-$(version).tar.gz';
+version '1.5.5' => '23faedab4675890ba579b8103399132a139527306b18b500c6fe28e090e2a056';
+extsources 'pkgconfig::xrandr', 'apt::libxrandr-dev', 'pacman::libxrandr', when => { plat => 'linux' };
+extsources 'brew::libxrandr', when => { plat => 'macosx' };
+requires_tool 'pkg-config';
+requires qw[libx11 libxext libxrender];

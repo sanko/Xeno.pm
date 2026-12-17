@@ -1,0 +1,13 @@
+use v5.40;
+use Xeno::Recipe;
+name 'libxfixes';
+homepage 'https://www.x.org/';
+description 'X.Org: XFIXES Extension library';
+license 'X11';
+driver 'autotools';
+urls 'https://xorg.freedesktop.org/archive/individual/lib/libXfixes-$(version).tar.gz';
+version '6.0.2' => '041331b8e6e36038b3bf836785b6b175ec8515f964c9e4e3316b3bfed0f53ac7';
+extsources 'pkgconfig::xfixes', 'apt::libxfixes-dev', 'pacman::libxfixes', when => { plat => 'linux' };
+extsources 'brew::libxfixes', when => { plat => 'macosx' };
+requires_tool 'pkg-config';
+requires 'libx11';

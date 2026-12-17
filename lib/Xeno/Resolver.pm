@@ -671,6 +671,33 @@ class Xeno::Resolver v0.0.1 {
             try {
                 my $eval  = $self->_evaluate_recipe_auto( $recipe, $abi, $chosen_ver, $con, $exp_opts );
                 my $rkind = $role eq 'tool' ? ( $recipe->kind eq 'toolchain' ? 'toolchain' : 'binary' ) : $recipe->kind;
+                if ( !$no_system && !req_is_explicit_recipe($req) && !defined( $self->_find_store_match( $name, $abi, $con, $exp_opts ) ) ) {
+                    my $probe   = $self->_make_probe($abi);
+                    my $receipt = $probe->probe( $merged_spec, kind => $rkind )
+                        // $self->_probe_readonly_extsources( $recipe, $abi, $merged_spec, $eval->{options} );
+                    if ( defined $receipt ) {
+                        return {
+                            key           => $req->{key},
+                            name          => $name,
+                            role          => $role,
+                            abi           => $abi,
+                            abi_key       => $receipt->abi_key,
+                            kind          => $receipt->kind,
+                            provider      => $receipt->provider,
+                            action        => 'reuse_system',
+                            receipt       => $receipt,
+                            spec          => $merged_spec,
+                            version       => $receipt->version,
+                            options       => $receipt->options,
+                            requires      => [],
+                            requires_tool => [],
+                            recommends    => [],
+                            conflicts     => [],
+                            sources       => [],
+                            digest        => $receipt->digest
+                        };
+                    }
+                }
                 return {
                     key                => $req->{key},
                     name               => $name,
@@ -755,13 +782,20 @@ class Xeno::Resolver v0.0.1 {
         }
         if ( !defined $prov && @$fallback_providers ) {
             for my $fp (@$fallback_providers) {
-                my $cand = $self->_try_provider_node( $fp, $name, $role, $abi, $con, $exp_opts, $req->{key}, $kind );
+                my $cand = $self->_try_provider_node( $fp, $name, $role, $abi, $con, $exp_opts, $req->{key}, $kind, {}, false );
                 return $cand if defined $cand;
             }
         }
         if ( !defined $prov && $role eq 'tool' ) {
             my $boot = $self->_resolve_tool_bootstrap($req);
             return $boot if defined $boot;
+        }
+        if ( !defined $prov && @$fallback_providers ) {
+            for my $fp (@$fallback_providers) {
+                next if $role eq 'tool' && $fp eq $name;
+                my $cand = $self->_try_provider_node( $fp, $name, $role, $abi, $con, $exp_opts, $req->{key}, $kind, {}, false );
+                return $cand if defined $cand;
+            }
         }
         die "Could not resolve '$merged_spec' for ABI '$abi' (not in store, system, or recipes)\n";
     }
@@ -1216,7 +1250,7 @@ class Xeno::Resolver v0.0.1 {
         };
     }
 
-    method _try_provider_node ( $fp, $pkg_name, $role, $abi, $con, $exp_opts, $req_key, $kind, $visited = {} ) {
+    method _try_provider_node ( $fp, $pkg_name, $role, $abi, $con, $exp_opts, $req_key, $kind, $visited = {}, $allow_bootstrap = true ) {
         return undef if $fp eq 'recipe' || $fp eq 'dist';
         return undef if $visited->{$fp};
         my $is_offline = ( $ENV{XENO_OFFLINE} || ( defined($repo) && $repo->offline ) ) ? true : false;
@@ -1233,7 +1267,7 @@ class Xeno::Resolver v0.0.1 {
         return undef if $abi->is_cross($host_abi) && !$p->supports_cross;
         my @auto_tools;
         if ( !$p->available ) {
-            return undef if $injected;
+            return undef if $injected || !$allow_bootstrap;
             my $tool_name = $PROVIDER_TOOL{$fp} // return undef;
             return undef unless $auto_bootstrap_tools;
             local $visited->{$fp} = true;
@@ -1246,7 +1280,7 @@ class Xeno::Resolver v0.0.1 {
                 explicit_options => {}
             };
             my $boot = $self->_resolve_tool_bootstrap( $boot_req, $visited ) // return undef;
-            push @auto_tools, Xeno::Spec->new( name => $tool_name );
+            push @auto_tools, $boot->{spec} // Xeno::Spec->new( name => $tool_name );
         }
         return $provider_resolver->( $cand_spec, $abi, $role ) if defined $provider_resolver;
         my $resolved_ver = defined($con) ? $con->raw : undef;
@@ -1328,7 +1362,7 @@ class Xeno::Resolver v0.0.1 {
                 $fp, $node->{name}, $node->{role}, $node->{abi},
                 $node->{spec}->version,
                 $node->{spec}->options,
-                $node->{key}, $node->{kind}
+                $node->{key}, $node->{kind}, {}, false
             );
             if ( defined $cand ) {
                 push @$warnings, "Falling back to provider '${fp}::$node->{name}' for '$node->{name}'";

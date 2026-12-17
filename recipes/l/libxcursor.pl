@@ -1,0 +1,13 @@
+use v5.40;
+use Xeno::Recipe;
+name 'libxcursor';
+homepage 'https://www.x.org/';
+description 'X.Org: X Window System Cursor management library';
+license 'X11';
+driver 'autotools';
+urls 'https://xorg.freedesktop.org/archive/individual/lib/libXcursor-$(version).tar.xz';
+version '1.2.3' => 'fde9402dd4cfe79da71e2d96bb980afc5e6ff4f8a7d74c159e1966afb2b2c2c0';
+extsources 'pkgconfig::xcursor', 'apt::libxcursor-dev', 'pacman::libxcursor', when => { plat => 'linux' };
+extsources 'brew::libxcursor', when => { plat => 'macosx' };
+requires_tool 'pkg-config';
+requires qw[libx11 libxrender libxfixes];

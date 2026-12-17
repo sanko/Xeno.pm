@@ -69,15 +69,17 @@ for my $v (qw[6.2 6.0 5.5 5.0 4.5.0 4.2.0 4.0.0 3.7.0 3.5.0 3.0.0 2.5.0]) {
         ];
     };
 }
+option shared => { type => 'bool', default => sub ($ctx) { $ctx->abi->is_shared }, description => 'Build shared library' };
+option wayland => { type => 'bool', default => false, description => 'Use Wayland instead of X11 on Linux' };
 requires_tool 'cmake@>=3.11', when => sub ($ctx) {
     !( $ctx->is_plat('macosx') && $ctx->is_arch('x64') && $ctx->is_static );
 };
-frameworks qw[CoreVideo CoreGraphics AppKit IOKit CoreFoundation Foundation QuartzCore], when => { plat => 'macosx' };
-syslinks qw[gdi32 user32 winmm shell32], when => { plat => [qw(windows mingw)] };
-syslinks qw[pthread dl m],               when => { plat => 'linux' };
-requires qw[libx11 libxrandr libxrender libxinerama libxcursor libxi libxfixes libxext], when => { plat => 'linux' };
-syslinks qw[log android EGL GLESv2 OpenSLES m], when => { plat => 'android' };
-recommends 'opengl';
+frameworks qw[CoreVideo CoreGraphics AppKit IOKit CoreFoundation Foundation QuartzCore OpenGL], when => { plat => 'macosx' };
+syslinks qw[gdi32 user32 winmm shell32 opengl32], when => { plat => [qw(windows mingw)] };
+syslinks qw[pthread dl m GL],                     when => { plat => 'linux' };
+syslinks qw[log android EGL GLESv2 OpenSLES m],   when => { plat => 'android' };
+requires qw[libx11 libxrandr libxrender libxinerama libxcursor libxi libxfixes libxext],
+    when => sub ($ctx) { $ctx->is_linux && !$ctx->option('wayland') };
 on_load sub ($ctx) {
     if ( $ctx->is_wasm ) {
         $ctx->add_ldflags( '-sUSE_GLFW=3', '-sASSERTIONS=1', '-sWASM=1', '-sASYNCIFY', '-sGL_ENABLE_GET_PROC_ADDRESS=1' );
@@ -103,7 +105,15 @@ build sub ($ctx) {
         '-DCMAKE_BUILD_TYPE=' .  ( $ctx->is_debug  ? 'Debug' : 'Release' ),
         '-DBUILD_SHARED_LIBS=' . ( $ctx->is_shared ? 'ON'    : 'OFF' )
     );
-    if ( $ctx->is_wasm ) {
+    if ( $ctx->is_linux ) {
+        if ( $ctx->option('wayland') ) {
+            push @configs, '-DGLFW_BUILD_WAYLAND=ON', '-DGLFW_BUILD_X11=OFF';
+        }
+        else {
+            push @configs, '-DGLFW_BUILD_X11=ON', '-DGLFW_BUILD_WAYLAND=OFF';
+        }
+    }
+    elsif ( $ctx->is_wasm ) {
         push @configs, '-DPLATFORM=Web';
     }
     elsif ( $ctx->is_android ) {
