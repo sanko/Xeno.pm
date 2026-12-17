@@ -11,3 +11,4 @@ extsources 'pkgconfig::xinerama', 'apt::libxinerama-dev', 'pacman::libxinerama',
 extsources 'brew::libxinerama', when => { plat => 'macosx' };
 requires_tool 'pkg-config';
 requires qw[libx11 libxext];
+requires 'util-macros', when => { plat => 'linux' };

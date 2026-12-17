@@ -80,12 +80,25 @@ syslinks qw[pthread dl m GL],                     when => { plat => 'linux' };
 syslinks qw[log android EGL GLESv2 OpenSLES m],   when => { plat => 'android' };
 requires qw[libx11 libxrandr libxrender libxinerama libxcursor libxi libxfixes libxext],
     when => sub ($ctx) { $ctx->is_linux && !$ctx->option('wayland') };
+my sub _needs_mesa_override () {
+    return false unless $^O eq 'linux';
+    return true if -d '/sys/bus/virtio/drivers/virtio_gpu';             # Active VirtIO GPU kernel driver (VirGL / crosvm / QEMU / UTM)
+    return true if -e '/dev/wl0' || defined $ENV{SOMMELIER_VERSION};    # ChromeOS Crostini container specifics
+    for my $dev ( glob('/sys/class/drm/card*/device/driver') ) {        # Check sysfs DRM drivers for virtio
+        my $target = eval { readlink($dev) } // '';
+        return true if $target =~ /virtio_gpu/i;
+    }
+    return false;
+}
 on_load sub ($ctx) {
     if ( $ctx->is_wasm ) {
         $ctx->add_ldflags( '-sUSE_GLFW=3', '-sASSERTIONS=1', '-sWASM=1', '-sASYNCIFY', '-sGL_ENABLE_GET_PROC_ADDRESS=1' );
     }
     elsif ( $ctx->is_android ) {
         $ctx->add_ldflags('-Wl,--wrap=fopen');
+    }
+    if ( $ctx->is_linux && _needs_mesa_override() ) {    # Crostini / VirGL virtualized GPU requires Mesa override to expose 3.3 Core Profile
+        $ctx->set_receipt_env( MESA_GL_VERSION_OVERRIDE => '3.3' );
     }
 };
 build sub ($ctx) {
