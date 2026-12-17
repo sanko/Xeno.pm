@@ -1,4 +1,5 @@
 use v5.40;
+use utf8;
 use experimental qw[class];
 #
 class Xeno::UX v0.0.1 {
@@ -160,12 +161,11 @@ class Xeno::UX v0.0.1 {
             }
         }
         $spinner_frames //= $ascii_mode ? [ '[ - ]', '[ \\ ]', '[ | ]', '[ / ]' ] : [ '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏' ];
-        if ( -t $in && -t $out ) {
-            if ( !$is_windows || $win32_backend ne 'none' || $self->_has_native_vt() ) {
-                binmode $out, ':encoding(UTF-8)';
-                binmode $err, ':encoding(UTF-8)';
-            }
-            binmode $in;
+        if ( -t $out ) {
+            binmode $out, ':encoding(UTF-8)' unless grep {/utf-?8/i} eval { PerlIO::get_layers($out) };
+        }
+        if ( -t $err ) {
+            binmode $err, ':encoding(UTF-8)' unless grep {/utf-?8/i} eval { PerlIO::get_layers($err) };
         }
         $out->autoflush(1);
         $err->autoflush(1);
