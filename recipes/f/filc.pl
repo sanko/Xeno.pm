@@ -7,7 +7,7 @@ homepage 'https://fil-c.org/';
 description 'A memory safe implementation of the C and C++ programming languages.';
 license 'LLVM';
 
-# TODO(xrepo): xmake sets URLs/versions only for host linux+x86_64 (os.arch()).
+# TODO: xmake sets URLs/versions only for host linux+x86_64 (os.arch()).
 # Xeno currently has no host-conditional add_urls/add_version selection.
 add_urls 'https://github.com/pizlonator/fil-c/releases/download/v$(version)/filc-$(version)-linux-x86_64.tar.xz';
 add_version '0.678' => '8c515f704b3ba524566847d78a8c324708a64d0eefadabb40094bc5130aa8995';
@@ -38,4 +38,4 @@ on_test sub ($ctx) {
     $ctx->run( 'filcc', '--version' );
 };
 
-# TODO(xrepo): gate add_urls/add_version by host os/arch (xmake sets them only on linux x86_64).
+# TODO: gate add_urls/add_version by host os/arch (xmake sets them only on linux x86_64).

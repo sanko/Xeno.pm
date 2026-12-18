@@ -224,20 +224,22 @@ class Xeno::Repo v0.0.1 {
         for my $entry ( $repos->@* ) {
             next unless defined $entry->{raw_url} && $entry->{raw_url} ne '';
             ( my $base = $entry->{raw_url} ) =~ s{/+\z}{};
-
-            # Try multiple common layouts: sharded, flat, and direct root
-            my @url_candidates = ( "$base/$shard/$pkg", "$base/$pkg" );
-            for my $u_base (@url_candidates) {
-                for my $ext (qw[pl pm]) {
-                    my $url = "$u_base.$ext";
-                    my $res = $fetcher->get( $url, soft_offline => true );
-                    next unless $res->{success} && defined $res->{content};
-                    my $dest_dir = File::Spec->catdir( $self->raw_cache_dir( $entry->{name} ), $shard );
-                    Xeno::Util::ensure_dir($dest_dir);
-                    my $dest = File::Spec->catfile( $dest_dir, "$pkg.$ext" );
-                    Xeno::Util::write_bytes( $dest, $res->{content} );
-                    return $dest;
-                }
+            my $raw_shard_dir = File::Spec->catdir( $self->raw_cache_dir( $entry->{name} ), $shard );
+            my @candidates    = (
+                [ "$base/$shard/$pkg/xenofile.pl", File::Spec->catfile( $raw_shard_dir, $pkg, 'xenofile.pl' ) ],
+                [ "$base/$shard/$pkg/$pkg.pl",     File::Spec->catfile( $raw_shard_dir, $pkg, "$pkg.pl" ) ],
+                [ "$base/$shard/$pkg.pl", File::Spec->catfile( $raw_shard_dir, "$pkg.pl" ) ],
+                [ "$base/$shard/$pkg.pm", File::Spec->catfile( $raw_shard_dir, "$pkg.pm" ) ],
+                [ "$base/$pkg.pl",        File::Spec->catfile( $raw_shard_dir, "$pkg.pl" ) ],
+                [ "$base/$pkg.pm",        File::Spec->catfile( $raw_shard_dir, "$pkg.pm" ) ]
+            );
+            for my $pair (@candidates) {
+                my ( $url, $dest ) = @$pair;
+                my $res = $fetcher->get( $url, soft_offline => true );
+                next unless $res->{success} && defined $res->{content};
+                Xeno::Util::ensure_parent_dir($dest);
+                Xeno::Util::write_bytes( $dest, $res->{content} );
+                return $dest;
             }
         }
         return undef;
@@ -347,10 +349,15 @@ class Xeno::Repo v0.0.1 {
         my $shard = $self->shard_for($pkg);
         for my $dir (@dirs) {
             next unless defined $dir && $dir ne '' && -d $dir;
-            for my $ext (qw[pl pm]) {
-                for my $path ( File::Spec->catfile( $dir, $shard, "$pkg.$ext" ), File::Spec->catfile( $dir, "$pkg.$ext" ) ) {
-                    return Xeno::Recipe->load_file($path) if -f $path;
-                }
+            for my $path (
+                File::Spec->catfile( $dir, $shard, $pkg, 'xenofile.pl' ),
+                File::Spec->catfile( $dir, $shard, $pkg, "$pkg.pl" ),
+                File::Spec->catfile( $dir, $shard, "$pkg.pl" ),
+                File::Spec->catfile( $dir, $shard, "$pkg.pm" ),
+                File::Spec->catfile( $dir, "$pkg.pl" ),
+                File::Spec->catfile( $dir, "$pkg.pm" )
+            ) {
+                return Xeno::Recipe->load_file($path) if -f $path;
             }
         }
         return undef;
@@ -358,8 +365,7 @@ class Xeno::Repo v0.0.1 {
 
     method list_names (%opts) {
         my %seen;
-        my $scan_dir;
-        $scan_dir = sub ($base) {
+        my $scan_dir = sub ($base) {
             return unless defined $base && -d $base;
             opendir my $dh, $base or return;
             my @entries = grep { $_ ne '.' && $_ ne '..' && $_ ne '.git' } readdir $dh;
@@ -371,10 +377,18 @@ class Xeno::Repo v0.0.1 {
                 }
                 elsif ( -d $full ) {
                     opendir my $sdh, $full or next;
-                    for my $sub ( readdir $sdh ) {
-                        next if $sub eq '.' || $sub eq '..';
-                        if ( $sub =~ /\A(.+)\.(?:pl|pm)\z/ && -f File::Spec->catfile( $full, $sub ) ) {
+                    for my $sub ( grep { $_ ne '.' && $_ ne '..' } readdir $sdh ) {
+                        my $sub_path = File::Spec->catdir( $full, $sub );
+                        if ( -f $sub_path && $sub eq 'xenofile.pl' ) {
+                            $seen{$e} = true;
+                        }
+                        elsif ( -f $sub_path && $sub =~ /\A(.+)\.(?:pl|pm)\z/ ) {
                             $seen{$1} = true;
+                        }
+                        elsif ( -d $sub_path ) {
+                            if ( -f File::Spec->catfile( $sub_path, 'xenofile.pl' ) || -f File::Spec->catfile( $sub_path, "$sub.pl" ) ) {
+                                $seen{$sub} = true;
+                            }
                         }
                     }
                     closedir $sdh;

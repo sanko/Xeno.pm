@@ -9,7 +9,7 @@ use File::Temp qw[tempdir];
 use blib;
 use Xeno::ABI;
 use Xeno::Store;
-use Xeno::Util ();
+use Xeno::Util;
 use Xeno::Provider::Cargo;
 use Xeno::Provider::Go;
 use Xeno::Provider::Uv;

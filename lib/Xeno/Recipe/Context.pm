@@ -2,6 +2,8 @@ use v5.40;
 use experimental qw[class builtin];
 #
 class Xeno::Recipe::Context v0.0.1 {
+    use File::Basename;
+    use File::Spec;
     use Xeno::ABI;
     use Xeno::Spec;
     use Xeno::Util;
@@ -185,6 +187,8 @@ class Xeno::Recipe::Context v0.0.1 {
     }
     method add_dep (@args) { $self->add_requires(@args) }
 
+    # TODO: dep() is available during build/install in xmake; during on_load evaluation
+    # dependency receipts are not resolved yet, so return undef.
     method dep ( $name = undef ) { return undef }
 
     method add_requires_tool (@args) {
@@ -230,6 +234,21 @@ class Xeno::Recipe::Context v0.0.1 {
             return $self->add_pathenv( $k, @flat );
         }
         return $self->set_receipt_env( $k, $vals[0] );
+    }
+
+    method recipe_dir () {
+        return defined($recipe) && defined( $recipe->file_path ) ? File::Basename::dirname( $recipe->file_path ) : undef;
+    }
+    method scriptdir () { $self->recipe_dir }
+
+    method asset_path ($rel) {
+        my $rdir = $self->recipe_dir // return $rel;
+        return $rel if File::Spec->file_name_is_absolute($rel);
+        my $direct = File::Spec->catfile( $rdir, $rel );
+        return $direct if -e $direct;
+        my $port = File::Spec->catfile( $rdir, 'port', $rel );
+        return $port if -e $port;
+        return $direct;
     }
 };
 #

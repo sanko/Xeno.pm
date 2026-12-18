@@ -183,6 +183,41 @@ class Xeno::Resolver v0.0.1 {
         return $matches[0];
     }
 
+    method _probe_recipe_fetch_hook ( $recipe, $abi, $spec, $options = {}, $kind = undef ) {
+        return undef unless defined $recipe && defined $recipe->fetch_hook;
+        return undef if $abi->is_cross($host_abi) && !( defined $abi->sysroot && $abi->sysroot ne '' );
+        my ( $coerced, $explicit ) = eval { $recipe->coerce_options( $options // {}, $abi, $host_abi ) };
+        return undef unless defined $coerced;
+        my $ctx
+            = Xeno::Recipe::Context->new( recipe => $recipe, abi => $abi, host_abi => $host_abi, options => $coerced, explicit_options => $explicit );
+        my $res = eval { $recipe->fetch_hook->( $ctx, { spec => $spec } ) };
+        return undef unless ref($res) eq 'HASH';
+        my $k = $res->{kind} // $kind // $recipe->kind;
+        my $r = Xeno::Receipt->new(
+            name              => $spec->name,
+            version           => $res->{version},
+            kind              => $k,
+            source            => 'system',
+            provider          => 'system',
+            abi_key           => $abi->abi_key($k),
+            prefix            => $res->{prefix},
+            bin_dirs          => $res->{bin_dirs}          // $res->{bindirs}     // [],
+            include_dirs      => $res->{include_dirs}      // $res->{includedirs} // [],
+            lib_dirs          => $res->{lib_dirs}          // $res->{linkdirs}    // [],
+            pkgconfig_dirs    => $res->{pkgconfig_dirs}    // [],
+            cmake_prefix_dirs => $res->{cmake_prefix_dirs} // [],
+            cflags            => $res->{cflags}            // [],
+            defines           => $res->{defines}           // [],
+            ldflags           => $res->{ldflags}           // [],
+            frameworks        => $res->{frameworks}        // [],
+            libs              => $res->{libs}              // $res->{links} // [],
+            shared_libs       => $res->{shared_libs}       // [],
+            static_libs       => $res->{static_libs}       // []
+        );
+        my $probe = $self->_make_probe($abi);
+        return $probe->_receipt_satisfies( $r, $spec, allow_unverified_options => true ) ? $r : undef;
+    }
+
     method _probe_readonly_extsources ( $recipe, $abi, $spec, $options = {} ) {
         return undef unless defined $recipe;
         my @exts;
@@ -215,7 +250,8 @@ class Xeno::Resolver v0.0.1 {
             return $direct;
         }
         if ( defined $recipe && !$spec->has_provider ) {
-            my $hit = $self->_probe_readonly_extsources( $recipe, $abi, $spec, $spec->options );
+            my $hit = $self->_probe_readonly_extsources( $recipe, $abi, $spec, $spec->options )
+                // $self->_probe_recipe_fetch_hook( $recipe, $abi, $spec, $spec->options, $kind );
             return $hit if defined $hit;
         }
         return undef;
@@ -654,7 +690,17 @@ class Xeno::Resolver v0.0.1 {
         my $recipe      = defined $recipe_path ? Xeno::Recipe->load_file($recipe_path) : undef;
         die "No ${prov} recipe found for '$name'\n" if defined $prov && ( $prov eq 'dist' || $prov eq 'recipe' ) && !defined $recipe;
         if ( defined $recipe ) {
-            my @cands = $recipe->matching_versions($con);
+            my ( $coerced_probe, $exp_probe ) = eval { $recipe->coerce_options( $exp_opts, $abi, $host_abi ) };
+            my $probe_ctx = $coerced_probe ?
+                Xeno::Recipe::Context->new(
+                recipe           => $recipe,
+                abi              => $abi,
+                host_abi         => $host_abi,
+                options          => $coerced_probe,
+                explicit_options => $exp_probe
+                ) :
+                undef;
+            my @cands = $recipe->matching_versions( $con, $probe_ctx );
             die "No matching version found in recipe '$name'" . ( defined($con) ? " for constraint '$con'" : '' ) . "\n" unless @cands;
             my $chosen_ver;
             if ( defined( my $pin_v = $pinned_versions->{ $req->{key} } ) ) {
@@ -675,7 +721,8 @@ class Xeno::Resolver v0.0.1 {
                 if ( !$no_system && !req_is_explicit_recipe($req) && !defined( $self->_find_store_match( $name, $abi, $con, $exp_opts ) ) ) {
                     my $probe   = $self->_make_probe($abi);
                     my $receipt = $probe->probe( $merged_spec, kind => $rkind )
-                        // $self->_probe_readonly_extsources( $recipe, $abi, $merged_spec, $eval->{options} );
+                        // $self->_probe_readonly_extsources( $recipe, $abi, $merged_spec, $eval->{options} )
+                        // $self->_probe_recipe_fetch_hook( $recipe, $abi, $merged_spec, $eval->{options}, $rkind );
                     if ( defined $receipt ) {
                         return {
                             key           => $req->{key},
@@ -1125,7 +1172,8 @@ class Xeno::Resolver v0.0.1 {
             elsif ( !$no_system && !req_is_explicit_recipe( $reqs{$k} ) ) {
                 my $probe   = $self->_make_probe( $node->{abi} );
                 my $receipt = $probe->probe( $node->{spec}, kind => $node->{kind} )
-                    // $self->_probe_readonly_extsources( $node->{recipe}, $node->{abi}, $node->{spec}, $node->{options} );
+                    // $self->_probe_readonly_extsources( $node->{recipe}, $node->{abi}, $node->{spec}, $node->{options} )
+                    // $self->_probe_recipe_fetch_hook( $node->{recipe}, $node->{abi}, $node->{spec}, $node->{options}, $node->{kind} );
                 if ( defined $receipt ) {
                     $node->{action}  = 'reuse_system';
                     $node->{receipt} = $receipt;
@@ -1169,13 +1217,18 @@ class Xeno::Resolver v0.0.1 {
                     = map { $nodes{ $_->{key} }{name} } grep { $_->{role} eq 'tool' && exists $nodes{ $_->{key} } } ( $node->{edges} // [] )->@*;
                 $drv_check = $caps->can_run_driver( $eff_driver, kind => $node->{kind}, available_tools => \@avail_tools );
             }
-            if ( keys(%$tool_errs) || !$drv_check->{ok} ) {
+            my $check_err;
+            if ( defined($recipe) && defined( $recipe->check_hook ) ) {
+                eval { $recipe->check_hook->( $eval->{context} ); 1 } or $check_err = $@;
+            }
+            if ( keys(%$tool_errs) || !$drv_check->{ok} || defined($check_err) ) {
                 if ( my $fb = $self->_fallback_prebuilt_for_node( $node, \@warnings ) ) {
                     $nodes{$k} = $fb;
                     $fallback_used = true;
                     next;
                 }
                 my @reasons;
+                push @reasons, $check_err         if defined $check_err;
                 push @reasons, values %$tool_errs if keys %$tool_errs;
                 if ( !$drv_check->{ok} ) {
                     push @reasons, "Driver '$eff_driver' requires missing host capabilities: " . join( ', ', $drv_check->{missing}->@* );

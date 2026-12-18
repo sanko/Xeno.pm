@@ -601,6 +601,8 @@ class Xeno::Build {
                 }
                 elsif ( defined $p->{path} ) {
                     my $pfile = $p->{path};
+
+                    # TODO: xmake package patches/port files live next to xmake.lua.
                     # Resolve relative recipe-local assets against the recipe directory.
                     if ( defined $pfile && $pfile ne '' && !File::Spec->file_name_is_absolute($pfile) && !-e $pfile ) {
                         my $rfile = $recipe->file_path;
@@ -665,6 +667,7 @@ class Xeno::Build {
             version     => $node->{version},
             kind        => $node->{kind} // $recipe->kind,
             src_dir     => $work->{src},
+            recipe_dir  => ( defined( $recipe->file_path ) ? dirname( $recipe->file_path ) : undef ),
             build_dir   => $work->{bld},
             stage_dir   => $work->{stage},
             options     => $node->{options} // {},
@@ -766,6 +769,7 @@ class Xeno::Build {
                 version     => $node->{version},
                 kind        => $ctx->kind,
                 src_dir     => $work->{src},
+                recipe_dir  => ( defined( $recipe->file_path ) ? dirname( $recipe->file_path ) : undef ),
                 build_dir   => $work->{bld},
                 stage_dir   => $work->{stage},
                 prefix      => $work->{stage},
