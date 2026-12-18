@@ -366,11 +366,22 @@ class Xeno::Resolver v0.0.1 {
         if ( defined $recipe ) {
             my $con          = $spec->version;
             my @all_versions = $recipe->available_versions;
-            my $chosen_ver = eval                        { $recipe->select_version($con) };
+            my ( $coerced_probe, $exp_probe ) = eval { $recipe->coerce_options( $spec->options, $abi, $host_abi ) };
+            my $probe_ctx = $coerced_probe ?
+                Xeno::Recipe::Context->new(
+                recipe           => $recipe,
+                abi              => $abi,
+                host_abi         => $host_abi,
+                options          => $coerced_probe,
+                explicit_options => $exp_probe
+                ) :
+                undef;
+            my $chosen_ver = eval                        { $recipe->select_version( $con, $probe_ctx ) };
             my $eval       = defined($chosen_ver) ? eval { $self->_evaluate_recipe_auto( $recipe, $abi, $chosen_ver, $con, $spec->options ) } : undef;
             my $slot_dir;
             my $is_installed = false;
             my $receipt_hash;
+
             if ( defined $eval ) {
                 my $dig = $store->compute_digest(
                     name         => $recipe->name,

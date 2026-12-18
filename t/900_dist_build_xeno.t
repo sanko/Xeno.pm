@@ -29,10 +29,6 @@ use Dist::Build::Xeno;
 sub write_file ( $path, $content ) {
     Xeno::Util::write_text( $path, $content );
 }
-
-# ------------------------------------------------------------------------------
-# 1. import() and split_like_shell()
-# ------------------------------------------------------------------------------
 subtest 'import and split_like_shell' => sub {
 
     # Even number of exports must still export (regression test for @args % 2 == 0 bug)
@@ -51,41 +47,37 @@ subtest 'import and split_like_shell' => sub {
     is [ Dist::Build::Xeno::split_like_shell(q{-I"/path with spaces/inc" -DFOO='bar baz' -lfoo\ bar}) ],
         [ '-I/path with spaces/inc', '-DFOO=bar baz', '-lfoo bar' ], 'handles double quotes, single quotes, and escaped spaces';
 };
-
-# ------------------------------------------------------------------------------
-# 2. use_xeno() with Xeno recipe (defines, cflags, ldflags, rpath, frameworks)
-# ------------------------------------------------------------------------------
 subtest 'use_xeno resolves Xeno recipe and returns Dist::Build::XS options' => sub {
     my $recipe_path = File::Spec->catfile( $ENV{XENO_RECIPES}, 'mylib.pl' );
-    write_file( $recipe_path, <<'RECIPE' );
-use v5.40;
-use File::Path qw[make_path];
-use File::Spec ();
-use Xeno::Recipe;
+    write_file( $recipe_path, <<~'RECIPE' );
+        use v5.40;
+        use File::Path qw[make_path];
+        use File::Spec ();
+        use Xeno::Recipe;
 
-name 'mylib';
-kind 'library';
-driver 'custom';
-add_version '1.2.3' => {};
+        name 'mylib';
+        kind 'library';
+        driver 'custom';
+        add_version '1.2.3' => {};
 
-on_install sub ($ctx) {
-    my $inc = File::Spec->catdir( $ctx->stage_dir, 'include' );
-    my $lib = File::Spec->catdir( $ctx->stage_dir, 'lib' );
-    make_path( $inc, $lib );
-    open my $h, '>', File::Spec->catfile( $inc, 'mylib.h' ) or die $!;
-    print {$h} "int mylib_fn(void);\n";
-    close $h;
-    for my $f (qw[libmylib.a libmylib.dylib mylib.lib]) {
-        open my $a, '>', File::Spec->catfile( $lib, $f ) or die $!;
-        print {$a} "stub";
-        close $a;
-    }
-    $ctx->add_defines( 'MYLIB_BARE', 'MYLIB_VER=42', '-DFOO=bar' );
-    $ctx->add_cflags('-O2');
-    $ctx->add_ldflags('-Wl,--custom-flag');
-    $ctx->add_frameworks('CoreFoundation') if $ctx->is_apple;
-};
-RECIPE
+        on_install sub ($ctx) {
+            my $inc = File::Spec->catdir( $ctx->stage_dir, 'include' );
+            my $lib = File::Spec->catdir( $ctx->stage_dir, 'lib' );
+            make_path( $inc, $lib );
+            open my $h, '>', File::Spec->catfile( $inc, 'mylib.h' ) or die $!;
+            print {$h} "int mylib_fn(void);\n";
+            close $h;
+            for my $f (qw[libmylib.a libmylib.dylib mylib.lib]) {
+                open my $a, '>', File::Spec->catfile( $lib, $f ) or die $!;
+                print {$a} "stub";
+                close $a;
+            }
+            $ctx->add_defines( 'MYLIB_BARE', 'MYLIB_VER=42', '-DFOO=bar' );
+            $ctx->add_cflags('-O2');
+            $ctx->add_ldflags('-Wl,--custom-flag');
+            $ctx->add_frameworks('CoreFoundation') if $ctx->is_apple;
+        };
+        RECIPE
 
     # Linux-style sandboxed ABI (verifies rpath, defines normalization, flags)
     my $linux_abi = Xeno::ABI->parse('linux-x64');
@@ -113,55 +105,51 @@ RECIPE
     ok grep( { $_ eq '-framework' } @lf ),     'Apple -framework flag emitted';
     ok grep( { $_ eq 'CoreFoundation' } @lf ), 'Apple CoreFoundation framework name emitted';
 };
-
-# ------------------------------------------------------------------------------
-# 3. meta => ... (META.json x_xeno, local recipes_dir, when filtering, tools)
-# ------------------------------------------------------------------------------
 subtest 'meta reads x_xeno, honors when predicates, and resolves requires_tool on host_abi' => sub {
     my $dist_dir  = File::Spec->catdir( $TMP,      'dist_proj' );
     my $dist_rdir = File::Spec->catdir( $dist_dir, 'local_recipes' );
     make_path($dist_rdir);
-    write_file( File::Spec->catfile( $dist_rdir, 'localdep.pl' ), <<'RECIPE' );
-use v5.40;
-use File::Path qw[make_path];
-use File::Spec ();
-use Xeno::Recipe;
+    write_file( File::Spec->catfile( $dist_rdir, 'localdep.pl' ), <<~'RECIPE' );
+        use v5.40;
+        use File::Path qw[make_path];
+        use File::Spec ();
+        use Xeno::Recipe;
+        #
+        name 'localdep';
+        kind 'library';
+        driver 'custom';
+        add_version '0.1.0' => {};
+        #
+        on_install sub ($ctx) {
+            my $inc = File::Spec->catdir( $ctx->stage_dir, 'include' );
+            my $lib = File::Spec->catdir( $ctx->stage_dir, 'lib' );
+            make_path( $inc, $lib );
+            open my $a, '>', File::Spec->catfile( $lib, ( $ctx->is_windows ? 'localdep.lib' : 'liblocaldep.a' ) ) or die $!;
+            print {$a} "stub";
+            close $a;
+        };
+        RECIPE
+    write_file( File::Spec->catfile( $dist_rdir, 'mytool.pl' ), <<~'RECIPE' );
+        use v5.40;
+        use File::Path qw[make_path];
+        use File::Spec ;
+        use Xeno::Recipe;
 
-name 'localdep';
-kind 'library';
-driver 'custom';
-add_version '0.1.0' => {};
+        name 'mytool';
+        kind 'binary';
+        driver 'custom';
+        add_version '0.1.0' => {};
 
-on_install sub ($ctx) {
-    my $inc = File::Spec->catdir( $ctx->stage_dir, 'include' );
-    my $lib = File::Spec->catdir( $ctx->stage_dir, 'lib' );
-    make_path( $inc, $lib );
-    open my $a, '>', File::Spec->catfile( $lib, ( $ctx->is_windows ? 'localdep.lib' : 'liblocaldep.a' ) ) or die $!;
-    print {$a} "stub";
-    close $a;
-};
-RECIPE
-    write_file( File::Spec->catfile( $dist_rdir, 'mytool.pl' ), <<'RECIPE' );
-use v5.40;
-use File::Path qw[make_path];
-use File::Spec ();
-use Xeno::Recipe;
-
-name 'mytool';
-kind 'binary';
-driver 'custom';
-add_version '0.1.0' => {};
-
-on_install sub ($ctx) {
-    my $bin = File::Spec->catdir( $ctx->stage_dir, 'bin' );
-    make_path($bin);
-    my $exe = File::Spec->catfile( $bin, $ctx->is_windows ? 'mytool.exe' : 'mytool' );
-    open my $fh, '>', $exe or die $!;
-    print {$fh} "#!/bin/sh\necho ok\n";
-    close $fh;
-    chmod 0755, $exe unless $ctx->is_windows;
-};
-RECIPE
+        on_install sub ($ctx) {
+            my $bin = File::Spec->catdir( $ctx->stage_dir, 'bin' );
+            make_path($bin);
+            my $exe = File::Spec->catfile( $bin, $ctx->is_windows ? 'mytool.exe' : 'mytool' );
+            open my $fh, '>', $exe or die $!;
+            print {$fh} "#!/bin/sh\necho ok\n";
+            close $fh;
+            chmod 0755, $exe unless $ctx->is_windows;
+        };
+        RECIPE
 
     # Deliberately omit a recipe for winonly_pkg: it must NOT be evaluated on linux-x64
     my $meta_file = File::Spec->catfile( $dist_dir, 'META.json' );
@@ -201,10 +189,6 @@ RECIPE
     chdir $orig_cwd;
     die $err unless $ok;
 };
-
-# ------------------------------------------------------------------------------
-# 4. alien => ... (loaded via builtin::load_module without path bugs)
-# ------------------------------------------------------------------------------
 subtest 'alien integration loads Alien::* module and merges static flags' => sub {
     {
 
@@ -227,34 +211,30 @@ subtest 'alien integration loads Alien::* module and merges static flags' => sub
     is $opts{defines}, { MOCK_STATIC => undef, MOCK_VAL => '7' }, 'parsed Alien defines';
     is $opts{extra_linker_flags},                                 ['-Wl,-rpath,/mock/static/lib'], 'preserved Alien linker flags';
 };
-
-# ------------------------------------------------------------------------------
-# 5. pkg_config => ... (including defines, -isystem, and min_version checks)
-# ------------------------------------------------------------------------------
 subtest 'pkg_config integration parses flags and enforces min_version' => sub {
     my $pc_bin = File::Spec->catdir( $TMP, 'pc_bin' );
     make_path($pc_bin);
     if ( Xeno::Util::is_windows_os($^O) ) {
         my $bat = File::Spec->catfile( $pc_bin, 'pkg-config.cmd' );
-        write_file( $bat, <<'BAT' );
-@echo off
-echo %* | findstr /C:"--atleast-version=99.0" >nul && exit /b 1
-echo %* | findstr /C:"--atleast-version=1.0" >nul && exit /b 0
-echo -I/pc/inc -isystem/pc/sys -DPC_DEF -DPC_VER=2 -pthread -L/pc/lib -lpcfoo
-BAT
+        write_file( $bat, <<~'BAT' );
+            @echo off
+            echo %* | findstr /C:"--atleast-version=99.0" >nul && exit /b 1
+            echo %* | findstr /C:"--atleast-version=1.0" >nul && exit /b 0
+            echo -I/pc/inc -isystem/pc/sys -DPC_DEF -DPC_VER=2 -pthread -L/pc/lib -lpcfoo
+            BAT
     }
     else {
         my $sh = File::Spec->catfile( $pc_bin, 'pkg-config' );
-        write_file( $sh, <<'SH' );
-#!/bin/sh
-for arg in "$@"; do
-    case "$arg" in
-        --atleast-version=99.0) exit 1 ;;
-        --atleast-version=*) exit 0 ;;
-    esac
-done
-echo "-I/pc/inc -isystem/pc/sys -DPC_DEF -DPC_VER=2 -pthread -L/pc/lib -lpcfoo"
-SH
+        write_file( $sh, <<~'SH' );
+            #!/bin/sh
+            for arg in "$@"; do
+                case "$arg" in
+                    --atleast-version=99.0) exit 1 ;;
+                    --atleast-version=*) exit 0 ;;
+                esac
+            done
+            echo "-I/pc/inc -isystem/pc/sys -DPC_DEF -DPC_VER=2 -pthread -L/pc/lib -lpcfoo"
+            SH
         chmod 0755, $sh;
     }
     #
@@ -277,10 +257,6 @@ SH
         $planner->use_xeno( skip_install => 1, pkg_config => { library => 'pcfoo', min_version => '99.0' } );
     }, qr/does not satisfy version >= 99\.0/, 'min_version failure croaks';
 };
-
-# ------------------------------------------------------------------------------
-# 6. xeno_xs accumulation & custom mock planner delegate compatibility
-# ------------------------------------------------------------------------------
 subtest 'xeno_xs merges accumulated flags and inline xeno spec' => sub {
     my @captured_add_xs;
     my $planner = ExtUtils::Builder::Planner->new;
@@ -315,9 +291,9 @@ subtest 'xeno_xs merges accumulated flags and inline xeno spec' => sub {
     }
     $mock->load_extension('Dist::Build::Xeno');
     $mock->use_xeno( 'mylib', xs_abi => Xeno::ABI->parse('linux-x64') );
-    ok exists $mock_calls{add_include_dirs}, 'custom planner add_include_dirs called';
-    ok exists $mock_calls{add_libraries},    'custom planner add_libraries called';
-    ok exists $mock_calls{add_defines},      'custom planner add_defines called';
+    is $mock_calls{add_include_dirs}, E(), 'custom planner add_include_dirs called';
+    is $mock_calls{add_libraries},    E(), 'custom planner add_libraries called';
+    is $mock_calls{add_defines},      E(), 'custom planner add_defines called';
 };
 #
 done_testing;

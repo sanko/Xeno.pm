@@ -558,7 +558,8 @@ class Xeno::Build {
         my $dep_digests     = $node->{dep_digests} // [ map { $_->digest } grep { defined $_->digest } @$dep_receipts ];
         my $eval            = $node->{evaluation}  // {};
         my $eff_recipe_hash = $node->{recipe_hash} // $eval->{recipe_hash} // $recipe->recipe_hash;
-        my $digest          = $node->{digest}      // $store->compute_digest(
+        my $recipe_dir      = defined( $recipe->file_path ) ? dirname( $recipe->file_path ) : undef;
+        my $digest          = $node->{digest} // $store->compute_digest(
             name         => $recipe->name,
             version      => $node->{version},
             kind         => $node->{kind} // $recipe->kind,
@@ -601,13 +602,9 @@ class Xeno::Build {
                 }
                 elsif ( defined $p->{path} ) {
                     my $pfile = $p->{path};
-
-                    # TODO: xmake package patches/port files live next to xmake.lua.
-                    # Resolve relative recipe-local assets against the recipe directory.
                     if ( defined $pfile && $pfile ne '' && !File::Spec->file_name_is_absolute($pfile) && !-e $pfile ) {
-                        my $rfile = $recipe->file_path;
-                        if ( defined $rfile && $rfile ne '' ) {
-                            my $cand = File::Spec->catfile( File::Basename::dirname($rfile), $pfile );
+                        if ( defined $recipe_dir && $recipe_dir ne '' ) {
+                            my $cand = File::Spec->catfile( $recipe_dir, $pfile );
                             $pfile = $cand if -e $cand;
                         }
                     }
@@ -667,9 +664,9 @@ class Xeno::Build {
             version     => $node->{version},
             kind        => $node->{kind} // $recipe->kind,
             src_dir     => $work->{src},
-            recipe_dir  => ( defined( $recipe->file_path ) ? dirname( $recipe->file_path ) : undef ),
             build_dir   => $work->{bld},
             stage_dir   => $work->{stage},
+            recipe_dir  => $recipe_dir,
             options     => $node->{options} // {},
             deps        => $dep_receipts,
             tools       => $tool_receipts,
@@ -679,6 +676,7 @@ class Xeno::Build {
             builder     => $self,
             policies    => $node->{policies} // $eval->{policies} // {},
             receipt_env => $eval->{env} // {},
+            pathenvs    => $node->{pathenvs} // $eval->{pathenvs} // {},
             driver      => $eff_driver,
             source      => $first_src
         );
@@ -705,25 +703,22 @@ class Xeno::Build {
         $self->unnest_destdir( $work->{stage} );
         my $scanned = $self->scan_stage( $work->{stage}, $abi, $ctx->kind );
         $self->fixup_apple_rpaths( $ctx, $scanned->{shared_libs} );
+        my sub _resolve_stage_path ( $stage, $p ) {
+            return undef unless defined($p) && $p ne '';
+            return $stage                    if $p eq '.';
+            return File::Spec->canonpath($p) if File::Spec->file_name_is_absolute($p);
+            return File::Spec->catdir( $stage, grep { $_ ne '' && $_ ne '.' } split m{[/\\]+}, $p );
+        }
         my %resolved_env;
         my $raw_renv = $ctx->receipt_env;
         for my ( $ek, $ev )( $raw_renv->%* ) {
             if ( ref($ev) eq 'ARRAY' ) {
-                my @abs = map {
-                    if ( !defined($_) || $_ eq '' ) {
-                        ();
-                    }
-                    elsif ( $_ eq '.' ) {
-                        $work->{stage};
-                    }
-                    elsif ( File::Spec->file_name_is_absolute($_) ) {
-                        File::Spec->canonpath($_);
-                    }
-                    else {
-                        File::Spec->catdir( $work->{stage}, grep { $_ ne '' && $_ ne '.' } split m{[/\\]+}, $_ );
-                    }
-                } $ev->@*;
+                my @abs = grep {defined} map { _resolve_stage_path( $work->{stage}, $_ ) } $ev->@*;
                 $resolved_env{$ek} = [ Xeno::Util::dedup_first(@abs) ] if @abs;
+            }
+            elsif ( $ctx->is_pathenv($ek) ) {
+                my $abs = _resolve_stage_path( $work->{stage}, $ev );
+                $resolved_env{$ek} = $abs if defined $abs;
             }
             else {
                 $resolved_env{$ek} = $ev;
@@ -769,10 +764,10 @@ class Xeno::Build {
                 version     => $node->{version},
                 kind        => $ctx->kind,
                 src_dir     => $work->{src},
-                recipe_dir  => ( defined( $recipe->file_path ) ? dirname( $recipe->file_path ) : undef ),
                 build_dir   => $work->{bld},
                 stage_dir   => $work->{stage},
                 prefix      => $work->{stage},
+                recipe_dir  => $recipe_dir,
                 options     => $node->{options} // {},
                 deps        => $dep_receipts,
                 tools       => $tool_receipts,
@@ -781,6 +776,8 @@ class Xeno::Build {
                 cmd_runner  => $cmd_runner,
                 builder     => $self,
                 policies    => $node->{policies} // $eval->{policies} // {},
+                receipt_env => $ctx->receipt_env,
+                pathenvs    => $ctx->pathenvs,
                 receipt     => $draft,
                 driver      => $eff_driver,
                 source      => $first_src,

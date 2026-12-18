@@ -723,8 +723,8 @@ class Xeno::Recipe v0.0.1 {
         } @matched;
     }
 
-    method select_version ( $constraint = undef ) {
-        my @matched = $self->matching_versions($constraint);
+    method select_version ( $constraint = undef, $ctx = undef ) {
+        my @matched = $self->matching_versions( $constraint, $ctx );
         return $matched[0];
     }
 
@@ -959,13 +959,15 @@ class Xeno::Recipe v0.0.1 {
     method evaluate ( $target_abi, %opts ) {
         my $abi      = $target_abi     // Xeno::ABI->host_abi;
         my $host_abi = $opts{host_abi} // Xeno::ABI->host_abi;
-        my $ver      = $opts{version}  // $self->select_version( $opts{constraint} );
+        my ( $coerced, $explicit ) = $self->coerce_options( $opts{options} // {}, $abi, $host_abi );
+        my $probe_ctx
+            = Xeno::Recipe::Context->new( recipe => $self, abi => $abi, host_abi => $host_abi, options => $coerced, explicit_options => $explicit );
+        my $ver = $opts{version} // $self->select_version( $opts{constraint}, $probe_ctx );
 
         # TODO: xmake packages can be versionless (metapackages/toolchain bundles).
         # Allow evaluation to proceed with a synthetic version when none are declared.
         $ver //= '0.0.0' if !defined($ver) && !$version_order->@*;
         die "No matching version found in recipe '$name'\n" unless defined $ver;
-        my ( $coerced, $explicit ) = $self->coerce_options( $opts{options} // {}, $abi, $host_abi );
         my $ctx = Xeno::Recipe::Context->new(
             recipe           => $self,
             abi              => $abi,
@@ -1049,6 +1051,7 @@ class Xeno::Recipe v0.0.1 {
             explicit_libs      => [ $ctx->libs ],
             syslinks           => [ @$syslinks, $ctx->syslinks ],
             env                => $ctx->receipt_env,
+            pathenvs           => $ctx->pathenvs,
             components         => $eval_components,
             default_components => [ $self->default_components ]
         };

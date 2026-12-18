@@ -46,6 +46,7 @@ class Xeno::Build::Context {
     field $static_libs  = [];
     field $receipt     : param : reader = undef;
     field $receipt_env : param = {};
+    field $pathenvs    : param = {};
     field $strict_test : param : reader = false;
     #
     ADJUST {
@@ -62,6 +63,7 @@ class Xeno::Build::Context {
                 $_ => ( ref($v) eq 'ARRAY' ? [ $v->@* ] : $v );
             } keys $receipt_env->%*
         };
+        $pathenvs = { $pathenvs->%* };
     }
     method plat ()      { $abi->os }
     method os ()        { $abi->os }
@@ -98,6 +100,8 @@ class Xeno::Build::Context {
             } keys $receipt_env->%*
         };
     }
+    method pathenvs ()     { +{ $pathenvs->%* } }
+    method is_pathenv ($k) { $pathenvs->{$k} ? true : false }
 
     method is_subhost (@hosts) {
         return Xeno::Util::is_subhost( $host_abi, @hosts );
@@ -124,6 +128,13 @@ class Xeno::Build::Context {
         my $sep = $host_abi->is_windows                         ? ';'                               : $Config{path_sep};
         my @cur = defined( $env->{$var} ) && $env->{$var} ne '' ? split( /\Q$sep\E/, $env->{$var} ) : ();
         $env->{$var} = join( $sep, Xeno::Util::dedup_first( @dirs, @cur ) );
+        return $self;
+    }
+
+    method mark_as_pathenv (@vars) {
+        for my $v (@vars) {
+            $pathenvs->{$v} = true if defined $v && $v ne '';
+        }
         return $self;
     }
 
@@ -266,6 +277,7 @@ class Xeno::Build::Context {
             source      => $source,
             receipt     => $receipt,
             receipt_env => $self->receipt_env,
+            pathenvs    => $self->pathenvs,
             strict_test => exists $opts{strict_test} ? $opts{strict_test} : $strict_test
         );
         $ctx->add_cflags(@$cflags)             if @$cflags;
@@ -591,8 +603,15 @@ class Xeno::Build::Context {
     method add_runenvs  ( $k, @v ) { $self->add_pathenv( $k, @v ) }
 
     method add_env ( $k, @vals ) {
+        state $LIST_PATHENVS //= {
+            map { $_ => true }
+                qw[
+                PATH LD_LIBRARY_PATH DYLD_LIBRARY_PATH PKG_CONFIG_PATH CMAKE_PREFIX_PATH
+                PERL5LIB PYTHONPATH CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH
+                ]
+        };
         return $self unless defined $k && $k ne '' && @vals;
-        if ( @vals > 1 || ref( $receipt_env->{$k} ) eq 'ARRAY' || ref( $vals[0] ) eq 'ARRAY' ) {
+        if ( @vals > 1 || ref( $receipt_env->{$k} ) eq 'ARRAY' || ref( $vals[0] ) eq 'ARRAY' || $LIST_PATHENVS->{$k} ) {
             my @flat = map { ref($_) eq 'ARRAY' ? @$_ : $_ } @vals;
             return $self->add_pathenv( $k, @flat );
         }

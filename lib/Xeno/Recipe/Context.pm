@@ -33,6 +33,7 @@ class Xeno::Recipe::Context v0.0.1 {
     field $policies      = {};
     field $changed_opts  = {};
     field $receipt_env   = {};
+    field $pathenvs      = {};
     #
     ADJUST {
         $host_abi //= Xeno::ABI->host_abi;
@@ -116,6 +117,7 @@ class Xeno::Recipe::Context v0.0.1 {
             } keys $receipt_env->%*
         };
     }
+    method pathenvs () { +{ $pathenvs->%* } }
 
     method set_policy ( $name, $val = true ) {
         $policies->{$name} = $val;
@@ -139,6 +141,13 @@ class Xeno::Recipe::Context v0.0.1 {
         }
         if ( @args == 1 ) {
             die "set_receipt_env expects key/value pairs\n";
+        }
+        return $self;
+    }
+
+    method mark_as_pathenv (@vars) {
+        for my $v (@vars) {
+            $pathenvs->{$v} = true if defined $v && $v ne '';
         }
         return $self;
     }
@@ -228,8 +237,15 @@ class Xeno::Recipe::Context v0.0.1 {
     }
 
     method add_env ( $k, @vals ) {
+        state $LIST_PATHENVS //= {
+            map { $_ => true }
+                qw[
+                PATH LD_LIBRARY_PATH DYLD_LIBRARY_PATH PKG_CONFIG_PATH CMAKE_PREFIX_PATH
+                PERL5LIB PYTHONPATH CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH
+                ]
+        };
         return $self unless defined $k && $k ne '' && @vals;
-        if ( @vals > 1 || ref( $receipt_env->{$k} ) eq 'ARRAY' || ref( $vals[0] ) eq 'ARRAY' ) {
+        if ( @vals > 1 || ref( $receipt_env->{$k} ) eq 'ARRAY' || ref( $vals[0] ) eq 'ARRAY' || $LIST_PATHENVS->{$k} ) {
             my @flat = map { ref($_) eq 'ARRAY' ? @$_ : $_ } @vals;
             return $self->add_pathenv( $k, @flat );
         }
