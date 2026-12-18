@@ -43,7 +43,7 @@ subtest 'tristate auto option probing' => sub {
     write_recipe( 'optlib',   "kind 'library'; add_version '1.0.0' => {};" );
     write_recipe( 'consumer', <<~'BODY' );
         kind 'library';
-        option 'optlib' => ( type => 'tristate', default => 'auto' );
+        add_configs 'optlib' => ( type => 'tristate', default => 'auto' );
         add_version '1.0.0' => {};
         on_load sub ($ctx) {
             $ctx->add_requires('optlib') if $ctx->option('optlib') eq 'on';
@@ -139,7 +139,7 @@ subtest 'Diamond unification, topological order, and explicit vs default options
     ensure_dir $recipe_dir;
     write_text File::Spec->catfile( $recipe_dir, 'zlib.pl' ), <<~'END';
         name   'zlib';
-        option shared => { type => 'bool', default => true };
+        add_configs shared => { type => 'bool', default => true };
         add_version '1.3.1' => { url => 'https://example.invalid/zlib-1.3.1.tgz', sha256 => 'z131' };
         add_version '1.2.13' => { url => 'https://example.invalid/zlib-1.2.13.tgz', sha256 => 'z1213' };
         END

@@ -50,7 +50,7 @@ subtest 'End-to-end build_plan: header_only, archive, custom + test_hook, and st
             my $lib_name = $ctx->is_windows && !$ctx->is_mingw ? 'mylib.lib' : 'libmylib.a';
             Xeno::Util::write_bytes( File::Spec::Functions::catfile( $lib, $lib_name ), 'AR' );
         };
-        test sub ($ctx) {
+        on_test sub ($ctx) {
             die "Missing mylib.h in stage" unless -f File::Spec::Functions::catfile( $ctx->stage_dir, 'include', 'mylib.h' );
             die "Missing jsonpkg dependency receipt" unless defined $ctx->dep('jsonpkg');
         };
@@ -93,9 +93,9 @@ subtest 'Failing test_hook prevents store promotion' => sub {
         name 'badpkg';
         add_version '1.0.0' => {};
         on_install sub ($ctx) {
-            Xeno::Util::write_bytes( File::Spec->catfile( $ctx->stage_dir, 'out.bin' ), 'bad' );
+            Xeno::Util::write_bytes( File::Spec::Functions::catfile( $ctx->stage_dir, 'out.bin' ), 'bad' );
         };
-        test sub ($ctx) {
+        on_test sub ($ctx) {
             die "self-test exploded\n";
         };
         END
