@@ -120,3 +120,13 @@ Tests: `t/105_tools.t` (all passing).
 - [x] `docs/spec.md` updated
 - [ ] Per-provider pods (`lib/Xeno/Provider/*.pod`) if desired for MetaCPAN indexing
 - [ ] Regenerate `README.md` from `lib/Xeno.pod`, update `MANIFEST`, and add `Changes.md` release entry
+
+## 9. xrepo porting / recipe DSL gaps (recorded during port)
+
+- [x] Recipe DSL renamed to xrepo-aligned primary names: add_urls, add_configs/add_config, add_version/add_versions, add_deps, add_tool_deps, add_recommends, add_conflicts, add_extsources, add_patches, add_component(s), add_cmake_args/add_syslinks/add_frameworks, on_install/on_test (+ existing on_load/on_prepare/on_configure). Old DSL names removed from loader (no compat shims; project not public).
+- [x] recipes/7/7zip.pl renamed to canonical recipes/7/7z.pl (name matches xrepo package id).
+- [x] Xeno::Recipe::find_recipe now prefers package-dir layout (recipes/<shard>/<name>/xenofile.pl) and also supports flat recipes/<shard>/<name>.pl for local work. xenofile.pl default name derives from parent dir.
+- [ ] Patch/port asset resolution: add_patches path entries are resolved relative to CWD today; build applies local files but does not yet resolve path relative to the recipe file dir. (Needed for xrepo-style patches/ and port/ assets beside recipe; xrepo has 717 non-xmake.lua files: 513 .patch, 102 .diff, plus rules/port snippets.)
+- [ ] xmake package APIs/features not mapped (record inline as # TODO: ... in recipes): add_versionfiles/version-file imports, dynamic URL/version functions (set_urls(..., version=function), git refs/commit dates), on_check/on_fetch/on_component/package tools, mark_as_pathenv, add_runenvs semantics, platform/host-gated add_urls/add_versions/install, component exports, toolchain registration (set_toolchains/add_toolchains), package:addenv vs receipt env model, and xmake script helpers (os.vrunv-style, import(...), package:dep() during load).
+- [ ] Recipe-local gaps found by evaluation: recipes/n/ndk.pl is a stub (xrepo uses versionfiles + computed URLs); recipes/f/filc.pl only has linux x86_64 URLs/versions in xrepo but Xeno cannot gate URL/version by host yet.
+- [ ] Porting workflow: port xrepo packages into recipes/<shard>/<name>/xenofile.pl (or flat .pl for simple cases), keep 1:1 name mapping, copy/translate patches/port assets into the package dir, and mark unmapped xmake constructs inline + here.

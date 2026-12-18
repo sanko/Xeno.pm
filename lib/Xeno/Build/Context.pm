@@ -564,7 +564,6 @@ class Xeno::Build::Context {
     method run_src (@cmd) {
         return $self->run_in( $src_dir, @cmd );
     }
-
     method scriptdir () {$recipe_dir}
 
     method port_dir ( $sub = 'port' ) {
