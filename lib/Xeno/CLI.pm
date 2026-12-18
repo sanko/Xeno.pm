@@ -1,7 +1,8 @@
 use v5.40;
 use experimental qw[class builtin];
 class Xeno::CLI v0.0.1 {
-    use Getopt::Long qw[GetOptionsFromArray :config no_auto_abbrev no_ignore_case pass_through];
+    use Encode;
+    use Getopt::Long   qw[GetOptionsFromArray :config no_auto_abbrev no_ignore_case pass_through];
     use File::Basename qw[basename];
     use File::Spec;
     use Config qw[%Config];
@@ -22,8 +23,17 @@ class Xeno::CLI v0.0.1 {
     field $xeno   : param : reader //= Xeno->default;
     field $ux     : param : reader //= Xeno::UX->new( out => $stdout, err => $stderr );
     #
-    method _out (@msg) { print {$stdout} @msg, "\n"; }
-    method _err (@msg) { print {$stderr} @msg, "\n"; }
+    method _out (@msg) {
+        my $s = join( '', @msg ) . "\n";
+        $s = Encode::encode( 'UTF-8', $s ) if utf8::is_utf8($s) && !grep {/utf-?8/i} eval { PerlIO::get_layers($stdout) };
+        print {$stdout} $s;
+    }
+
+    method _err (@msg) {
+        my $s = join( '', @msg ) . "\n";
+        $s = Encode::encode( 'UTF-8', $s ) if utf8::is_utf8($s) && !grep {/utf-?8/i} eval { PerlIO::get_layers($stderr) };
+        print {$stderr} $s;
+    }
     my sub make_parser () {
         return Getopt::Long::Parser->new( config => [qw[no_auto_abbrev no_ignore_case pass_through]] );
     }
@@ -1342,37 +1352,37 @@ class Xeno::CLI v0.0.1 {
 
         if ( defined $url ) {
             my $sha_val = $sha256 // '0000000000000000000000000000000000000000000000000000000000000000';
-            $code .= "version '$version' => {\n";
+            $code .= "add_version '$version' => {\n";
             $code .= "    url              => '$url',\n";
             $code .= "    sha256           => '$sha_val',\n";
             $code .= "    strip_components => 1,\n";
             $code .= "};\n\n";
         }
         elsif ( defined $github ) {
-            $code .= "urls(\n";
+            $code .= "add_urls(\n";
             $code .= "    archive => 'https://github.com/$github/archive/refs/tags/v\$(version).tar.gz',\n";
             $code .= "    github  => 'https://github.com/$github.git',\n";
             $code .= ");\n\n";
-            $code .= "version 'archive:$version' => '0000000000000000000000000000000000000000000000000000000000000000';\n";
-            $code .= "version 'github:$version'  => 'v$version';\n\n";
+            $code .= "add_version 'archive:$version' => '0000000000000000000000000000000000000000000000000000000000000000';\n";
+            $code .= "add_version 'github:$version'  => 'v$version';\n\n";
         }
         else {
-            $code .= "version '$version' => {};\n\n";
+            $code .= "add_version '$version' => {};\n\n";
         }
         if ( $driver eq 'cmake' ) {
-            $code .= "requires_tool 'cmake\@>=3.16';\n\n";
-            $code .= "build sub (\$ctx) {\n";
+            $code .= "add_tool_deps 'cmake\@>=3.16';\n\n";
+            $code .= "on_install sub (\$ctx) {\n";
             $code .= "    my \@configs = ( '-DBUILD_SHARED_LIBS=' . ( \$ctx->is_shared ? 'ON' : 'OFF' ) );\n";
             $code .= "    \$ctx->cmake_install( \\\@configs );\n";
             $code .= "};\n\n";
         }
         elsif ( $driver eq 'custom' ) {
-            $code .= "build sub (\$ctx) {\n";
+            $code .= "on_install sub (\$ctx) {\n";
             $code .= "    # Build commands here, e.g.:\n";
             $code .= "    # \$ctx->run('make', '-j' . \$ctx->jobs);\n";
             $code .= "};\n\n";
         }
-        $code .= "test sub (\$ctx) {\n";
+        $code .= "on_test sub (\$ctx) {\n";
         $code .= "    # Verification tests here, e.g.:\n";
         $code .= "    # my \$hdr = File::Spec->catfile( \$ctx->stage_dir, 'include', '$name.h' );\n";
         $code .= "    # die \"Missing $name.h\\n\" unless -f \$hdr;\n";
