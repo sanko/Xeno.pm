@@ -242,7 +242,7 @@ class Xeno::Recipe v0.0.1 {
                 push @local_dirs, File::Spec->catdir( '.', 'recipes' );
             }
             for my $dir (@local_dirs) { $push_base->($dir) }
-            my $repo_dir = $opts{repo_dir} // $class->default_repo_dir;
+            my $repo_dir = exists $opts{repo_dir} ? $opts{repo_dir} : $class->default_repo_dir;
             if ( defined $repo_dir && $repo_dir ne '' ) {
                 $push_base->( File::Spec->catdir( $repo_dir, 'recipes' ) );
                 $push_base->($repo_dir);

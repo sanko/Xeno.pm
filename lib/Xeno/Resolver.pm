@@ -141,13 +141,14 @@ class Xeno::Resolver v0.0.1 {
             ( defined $dist_dirs        ? ( dist_dirs        => $dist_dirs )        : () ),
             ( defined $dist_recipe_dirs ? ( dist_recipe_dirs => $dist_recipe_dirs ) : () ),
             ( defined $recipe_dirs      ? ( recipe_dirs      => $recipe_dirs )      : () ),
-            ( defined $repo_dir         ? ( repo_dir         => $repo_dir )         : () )
+            ( defined $repo_dir         ? ( repo_dir         => $repo_dir )         : ( defined $repo ? ( repo_dir => '' ) : () ) )
         );
         return Xeno::Recipe->find_recipe( $name, %find_opts, dist => true ) if defined $provider && $provider eq 'dist';
         my $found = Xeno::Recipe->find_recipe( $name, %find_opts );
         return $found if defined $found;
-        return undef  if defined $repo_dir && $repo_dir eq '';
-        return $self->repo->find_recipe_file($name);
+        return undef  if defined $repo_dir && $repo_dir eq '' && !defined $repo;
+        my $rp = $self->repo;
+        return $rp ? $rp->find_recipe_file($name) : undef;
     }
 
     method _find_store_match ( $name, $abi, $constraint, $explicit_opts = {}, $provider_filter = undef ) {
