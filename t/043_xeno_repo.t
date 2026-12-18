@@ -17,8 +17,8 @@ subtest 'Local recipe discovery, list, search, and details' => sub {
     my $rd  = File::Spec->catdir( $tmp, 'recipes' );
     write_recipe( $rd, 'z', 'zlib',
         qq{name 'zlib';\ndescription 'zlib compression library';\nhomepage 'https://zlib.net';\n} .
-            qq{version '1.2.13' => { url => 'https://e/z-1.2.13.tgz' };\n} .
-            qq{version '1.3.1'  => { url => 'https://e/z-1.3.1.tgz' };\n} );
+            qq{add_version '1.2.13' => { url => 'https://e/z-1.2.13.tgz' };\n} .
+            qq{add_version '1.3.1'  => { url => 'https://e/z-1.3.1.tgz' };\n} );
     write_recipe( $rd, 'f', 'fmt',     qq{name 'fmt';\ndescription 'formatting library';\nversion '10.2.1' => {};\n} );
     write_recipe( $rd, '',  'flatpkg', qq{name 'flatpkg';\nversion '0.1' => {};\n} );
     my $repo = Xeno::Repo->new( cache_dir => $tmp, local_dirs => [$rd], repos => [], offline => 1 );

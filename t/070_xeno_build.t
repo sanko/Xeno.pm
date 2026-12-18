@@ -32,16 +32,16 @@ subtest 'End-to-end build_plan: header_only, archive, custom + test_hook, and st
         name    'jsonpkg';
         kind    'header_only';
         driver  'header_only';
-        version '1.0.0' => { url => '$hdr_uri', sha256 => '$hdr_sha', strip_components => 1 };
+        add_version '1.0.0' => { url => '$hdr_uri', sha256 => '$hdr_sha', strip_components => 1 };
         END
 
     # Custom library recipe depending on jsonpkg + DESTDIR un-nesting + test hook
     my $test_ran = 0;
     write_text( File::Spec->catfile( $recipe_dir, 'mylib.pl' ), <<~'END' );
         name 'mylib';
-        version '2.1.0' => {};
-        requires 'jsonpkg@^1.0';
-        build sub ($ctx) {
+        add_version '2.1.0' => {};
+        add_deps 'jsonpkg@^1.0';
+        on_install sub ($ctx) {
             my $inc = File::Spec::Functions::catdir( $ctx->stage_dir, 'usr', 'local', 'include' );
             my $lib = File::Spec::Functions::catdir( $ctx->stage_dir, 'usr', 'local', 'lib' );
             Xeno::Util::ensure_dir($inc);
@@ -91,8 +91,8 @@ subtest 'Failing test_hook prevents store promotion' => sub {
     ensure_dir($recipe_dir);
     write_text( File::Spec->catfile( $recipe_dir, 'badpkg.pl' ), <<~'END' );
         name 'badpkg';
-        version '1.0.0' => {};
-        build sub ($ctx) {
+        add_version '1.0.0' => {};
+        on_install sub ($ctx) {
             Xeno::Util::write_bytes( File::Spec->catfile( $ctx->stage_dir, 'out.bin' ), 'bad' );
         };
         test sub ($ctx) {
@@ -212,11 +212,11 @@ subtest 'Build context reflects the source actually acquired from a fallback cha
         use File::Spec::Functions ();
         name 'fallback';
         kind 'header_only';
-        version '1.0.0' => [
+        add_version '1.0.0' => [
             { url => 'file:///no/such/fallback-mirror.tar.gz', sha256 => '0000000000000000000000000000000000000000000000000000000000000000', strip_components => 0 },
             { url => '$uri', sha256 => '$sha', strip_components => 1, driver => 'header_only' }
         ];
-        build sub (\$ctx) {
+        on_install sub (\$ctx) {
             die "wrong driver: " . ( \$ctx->driver // 'undef' ) . "\\n" unless ( \$ctx->driver // '' ) eq 'header_only';
             die "wrong source\\n" unless ( \$ctx->source->{driver} // '' ) eq 'header_only';
             my \$inc = File::Spec::Functions::catdir( \$ctx->stage_dir, 'include' );

@@ -16,8 +16,8 @@ write_text( File::Spec->catfile( $recipe_dir, 'z', 'zlib.pl' ), <<~'END' );
         use File::Spec::Functions ();
         name 'zlib';
         description 'zlib compression library';
-        version '1.3.1' => {};
-        build sub ($ctx) {
+        add_version '1.3.1' => {};
+        on_install sub ($ctx) {
             my $inc = File::Spec::Functions::catdir( $ctx->stage_dir, 'include' );
             my $lib = File::Spec::Functions::catdir( $ctx->stage_dir, 'lib' );
             Xeno::Util::ensure_dir($inc);
@@ -76,8 +76,8 @@ subtest 'install, info, env, lock, remove, and gc' => sub {
     write_text( File::Spec->catfile( $recipe_dir, 'zlib.pl' ), <<~'END' );
         use File::Spec::Functions ();
         name 'zlib';
-        version '1.3.1' => {};
-        build sub ($ctx) {
+        add_version '1.3.1' => {};
+        on_install sub ($ctx) {
             my $inc = File::Spec::Functions::catdir( $ctx->stage_dir, 'include' );
             my $lib = File::Spec::Functions::catdir( $ctx->stage_dir, 'lib' );
             Xeno::Util::ensure_dir($inc);

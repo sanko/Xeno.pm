@@ -27,8 +27,8 @@ subtest 'Xeno->install, receipt with /components, xs_args, and activate_env' => 
     write_text( File::Spec->catfile( $recipe_dir, 'boost.pl' ), <<~'END' );
         use File::Spec::Functions;
         name 'boost';
-        version '1.84.0' => {};
-        build sub ($ctx) {
+        add_version '1.84.0' => {};
+        on_install sub ($ctx) {
             my $inc = File::Spec::Functions::catdir( $ctx->stage_dir, 'include' );
             my $bin = File::Spec::Functions::catdir( $ctx->stage_dir, 'bin' );
             Xeno::Util::ensure_dir($inc);
@@ -86,8 +86,8 @@ subtest 'xs_args_from_meta (META.json x_xeno) & providers()' => sub {
     write_text( File::Spec->catfile( $rec_dir, 'demolib.pl' ), <<~'END' );
         use File::Spec::Functions;
         name 'demolib';
-        version '1.2.0' => {};
-        build sub ($ctx) {
+        add_version '1.2.0' => {};
+        on_install sub ($ctx) {
             my $inc = File::Spec::Functions::catdir( $ctx->stage_dir, 'include' );
             Xeno::Util::ensure_dir($inc);
             Xeno::Util::write_text( File::Spec::Functions::catfile( $inc, 'demo.h' ), "/* demo */\n" );

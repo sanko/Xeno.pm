@@ -22,8 +22,8 @@ my $store     = Xeno::Store->new( root_dir => $sdir );
 my $host_abi  = Xeno::ABI->parse('windows-x64-msvc-msvc-shared');
 my $cross_abi = Xeno::ABI->parse('linux-a64-gnu-libstdcxx-shared');
 subtest 'Cross-compile role keying: same pkg as target lib and host tool' => sub {
-    write_recipe( 'proto', "kind 'library'; version '3.0.0' => {};" );
-    write_recipe( 'app',   "kind 'library'; version '1.0.0' => {}; requires 'proto'; requires_tool 'proto';" );
+    write_recipe( 'proto', "kind 'library'; add_version '3.0.0' => {};" );
+    write_recipe( 'app',   "kind 'library'; add_version '1.0.0' => {}; add_deps 'proto'; add_tool_deps 'proto';" );
     my $res = Xeno::Resolver->new(
         store       => $store,
         target_abi  => $cross_abi,
@@ -40,15 +40,15 @@ subtest 'Cross-compile role keying: same pkg as target lib and host tool' => sub
     is $roles{tool},   'windows', 'tool proto uses host_abi';
 };
 subtest 'tristate auto option probing' => sub {
-    write_recipe( 'optlib',   "kind 'library'; version '1.0.0' => {};" );
-    write_recipe( 'consumer', <<'BODY' );
-kind 'library';
-option 'optlib' => ( type => 'tristate', default => 'auto' );
-version '1.0.0' => {};
-on_load sub ($ctx) {
-    $ctx->add_requires('optlib') if $ctx->option('optlib') eq 'on';
-};
-BODY
+    write_recipe( 'optlib',   "kind 'library'; add_version '1.0.0' => {};" );
+    write_recipe( 'consumer', <<~'BODY' );
+        kind 'library';
+        option 'optlib' => ( type => 'tristate', default => 'auto' );
+        add_version '1.0.0' => {};
+        on_load sub ($ctx) {
+            $ctx->add_requires('optlib') if $ctx->option('optlib') eq 'on';
+        };
+        BODY
     my $res = Xeno::Resolver->new(
         store       => $store,
         target_abi  => $cross_abi,
@@ -78,9 +78,9 @@ BODY
     is $p2->{nodes}{ $p2->{roots}[0] }{options}{optlib}, 'on', 'auto flips on when optlib satisfied in store';
 };
 subtest 'private => 1 dep excluded from consumer combine closure' => sub {
-    write_recipe( 'privdep', "kind 'header_only'; version '1.0.0' => {}; on_load sub (\$ctx) { \$ctx->add_defines('SECRET_PRIV=1') };" );
-    write_recipe( 'pubdep',  "kind 'header_only'; version '1.0.0' => {}; on_load sub (\$ctx) { \$ctx->add_defines('PUBLIC_DEP=1') };" );
-    write_recipe( 'mid',     "kind 'header_only'; version '1.0.0' => {}; requires 'privdep', private => 1; requires 'pubdep';" );
+    write_recipe( 'privdep', "kind 'header_only'; add_version '1.0.0' => {}; on_load sub (\$ctx) { \$ctx->add_defines('SECRET_PRIV=1') };" );
+    write_recipe( 'pubdep',  "kind 'header_only'; add_version '1.0.0' => {}; on_load sub (\$ctx) { \$ctx->add_defines('PUBLIC_DEP=1') };" );
+    write_recipe( 'mid',     "kind 'header_only'; add_version '1.0.0' => {}; add_deps 'privdep', private => 1; add_deps 'pubdep';" );
     my $x = Xeno->new( store => $store, target_abi => $host_abi, host_abi => $host_abi, recipe_dirs => [$rdir], repo_dir => '', no_system => true );
     my $r = $x->install('mid');
     my %defs = map { $_ => 1 } $r->defines;
@@ -88,8 +88,8 @@ subtest 'private => 1 dep excluded from consumer combine closure' => sub {
     is $defs{'SECRET_PRIV=1'}, F(), 'private dependency excluded from consumer receipt';
 };
 subtest 'Soft recommends cycle breaking vs fatal hard cycle' => sub {
-    write_recipe( 'hb', "kind 'library'; version '1.0.0' => {}; requires 'ft';" );
-    write_recipe( 'ft', "kind 'library'; version '1.0.0' => {}; recommends 'hb';" );
+    write_recipe( 'hb', "kind 'library'; add_version '1.0.0' => {}; add_deps 'ft';" );
+    write_recipe( 'ft', "kind 'library'; add_version '1.0.0' => {}; add_recommends 'hb';" );
     my $res = Xeno::Resolver->new(
         store       => $store,
         target_abi  => $host_abi,
@@ -100,21 +100,22 @@ subtest 'Soft recommends cycle breaking vs fatal hard cycle' => sub {
     );
     my $plan = $res->plan('ft');
     ok( scalar( @{ $plan->{warnings} } ) >= 1, 'recommends cycle broken with warning' );
-    write_recipe( 'cycA', "kind 'library'; version '1.0.0' => {}; requires 'cycB';" );
-    write_recipe( 'cycB', "kind 'library'; version '1.0.0' => {}; requires 'cycA';" );
+    write_recipe( 'cycA', "kind 'library'; add_version '1.0.0' => {}; add_deps 'cycB';" );
+    write_recipe( 'cycB', "kind 'library'; add_version '1.0.0' => {}; add_deps 'cycA';" );
     like dies { $res->plan('cycA') }, qr[Dependency cycle detected], 'hard requires cycle dies';
 };
 subtest 'Conflict-directed backtracking & read-only info()' => sub {
-    write_recipe( 'corelib', "kind 'library'; version '1.0.0' => {}; version '2.0.0' => {};" );
+    write_recipe( 'corelib', "kind 'library'; add_version '1.0.0' => {}; add_version '2.0.0' => {};" );
     write_recipe( 'plug',    <<'BODY' );
 kind 'library';
-version '1.0.0' => {};
-version '2.0.0' => {};
+add_version '1.0.0' => {};
+add_version '2.0.0' => {};
 on_load sub ($ctx) {
     $ctx->add_requires( $ctx->version eq '2.0.0' ? 'corelib@^2.0' : 'corelib@^1.0' );
 };
 BODY
-    write_recipe( 'top', "kind 'library'; version '1.0.0' => {}; requires 'plug'; requires 'corelib@^1.0'; build sub { die 'MUST_NOT_BUILD' };" );
+    write_recipe( 'top',
+        "kind 'library'; add_version '1.0.0' => {}; add_deps 'plug'; add_deps 'corelib@^1.0'; on_install sub { die 'MUST_NOT_BUILD' };" );
     my $res = Xeno::Resolver->new(
         store       => $store,
         target_abi  => $host_abi,
@@ -139,24 +140,24 @@ subtest 'Diamond unification, topological order, and explicit vs default options
     write_text File::Spec->catfile( $recipe_dir, 'zlib.pl' ), <<~'END';
         name   'zlib';
         option shared => { type => 'bool', default => true };
-        version '1.3.1' => { url => 'https://example.invalid/zlib-1.3.1.tgz', sha256 => 'z131' };
-        version '1.2.13' => { url => 'https://example.invalid/zlib-1.2.13.tgz', sha256 => 'z1213' };
+        add_version '1.3.1' => { url => 'https://example.invalid/zlib-1.3.1.tgz', sha256 => 'z131' };
+        add_version '1.2.13' => { url => 'https://example.invalid/zlib-1.2.13.tgz', sha256 => 'z1213' };
         END
     write_text File::Spec->catfile( $recipe_dir, 'liba.pl' ), <<~'END';
         name 'liba';
-        version '1.0.0' => { url => 'https://example.invalid/liba.tgz', sha256 => 'a1' };
-        requires 'zlib@>=1.2';
+        add_version '1.0.0' => { url => 'https://example.invalid/liba.tgz', sha256 => 'a1' };
+        add_deps 'zlib@>=1.2';
         END
     write_text File::Spec->catfile( $recipe_dir, 'libb.pl' ), <<~'END';
         name 'libb';
-        version '2.0.0' => { url => 'https://example.invalid/libb.tgz', sha256 => 'b2' };
-        requires 'zlib@^1.3[-shared]';
+        add_version '2.0.0' => { url => 'https://example.invalid/libb.tgz', sha256 => 'b2' };
+        add_deps 'zlib@^1.3[-shared]';
         END
     write_text File::Spec->catfile( $recipe_dir, 'myapp.pl' ), <<~'END';
         name 'myapp';
-        version '0.1.0' => { url => 'https://example.invalid/myapp.tgz', sha256 => 'm1' };
-        requires 'liba';
-        requires 'libb';
+        add_version '0.1.0' => { url => 'https://example.invalid/myapp.tgz', sha256 => 'm1' };
+        add_deps 'liba';
+        add_deps 'libb';
         END
     my $abi   = Xeno::ABI->parse('linux-x64-gnu');
     my $store = Xeno::Store->new( root_dir => $store_dir );
@@ -176,16 +177,16 @@ subtest 'Diamond unification, topological order, and explicit vs default options
     # Conflicting explicit options (+shared vs -shared) must fail
     write_text( File::Spec->catfile( $recipe_dir, 'libc.pl' ), <<~'END' );
         name 'libc';
-        version '1.0.0' => { url => 'https://example.invalid/libc.tgz', sha256 => 'c1' };
-        requires 'zlib[+shared]';
+        add_version '1.0.0' => { url => 'https://example.invalid/libc.tgz', sha256 => 'c1' };
+        add_deps 'zlib[+shared]';
         END
     like dies { $res->plan( 'libb', 'libc' ) }, qr[Option conflict for 'zlib'], 'conflicting explicit options die';
 
     # Conflicting version ranges must fail
     write_text( File::Spec->catfile( $recipe_dir, 'libold.pl' ), <<~'END' );
         name 'libold';
-        version '1.0.0' => { url => 'https://example.invalid/libold.tgz', sha256 => 'o1' };
-        requires 'zlib@<1.3';
+        add_version '1.0.0' => { url => 'https://example.invalid/libold.tgz', sha256 => 'o1' };
+        add_deps 'zlib@<1.3';
         END
     like dies { $res->plan( 'libb', 'libold' ) }, qr[No matching version|Version conflict], 'incompatible version intersection dies';
 };
@@ -195,13 +196,13 @@ subtest 'requires vs requires_tool coexistence (host vs target ABI)' => sub {
     ensure_dir($recipe_dir);
     write_text( File::Spec->catfile( $recipe_dir, 'protobuf.pl' ), <<~'END' );
         name 'protobuf';
-        version '4.25.0' => { url => 'https://example.invalid/pb.tgz', sha256 => 'pb' };
+        add_version '4.25.0' => { url => 'https://example.invalid/pb.tgz', sha256 => 'pb' };
         END
     write_text( File::Spec->catfile( $recipe_dir, 'grpc.pl' ), <<~'END' );
         name 'grpc';
-        version '1.60.0' => { url => 'https://example.invalid/grpc.tgz', sha256 => 'gr' };
-        requires      'protobuf@^4.0';
-        requires_tool 'protobuf@^4.0';
+        add_version '1.60.0' => { url => 'https://example.invalid/grpc.tgz', sha256 => 'gr' };
+        add_deps 'protobuf@^4.0';
+        add_tool_deps 'protobuf@^4.0';
         END
     my $host   = Xeno::ABI->parse('linux-x64-gnu');
     my $target = Xeno::ABI->parse('linux-a64-gnu');
@@ -227,8 +228,8 @@ subtest 'Cycles, optional cycle breaking, and conflicts' => sub {
     ensure_dir $recipe_dir;
     my $res;
     subtest 'Hard cycle: cyca -> cycb -> cyca' => sub {
-        write_text File::Spec->catfile( $recipe_dir, 'cyca.pl' ), "name 'cyca'; version '1.0' => {}; requires 'cycb';\n";
-        write_text File::Spec->catfile( $recipe_dir, 'cycb.pl' ), "name 'cycb'; version '1.0' => {}; requires 'cyca';\n";
+        write_text File::Spec->catfile( $recipe_dir, 'cyca.pl' ), "name 'cyca'; add_version '1.0' => {}; add_deps 'cycb';\n";
+        write_text File::Spec->catfile( $recipe_dir, 'cycb.pl' ), "name 'cycb'; add_version '1.0' => {}; add_deps 'cyca';\n";
         my $abi = Xeno::ABI->parse('linux-x64-gnu');
         $res = Xeno::Resolver->new(
             store       => Xeno::Store->new( root_dir => File::Spec->catdir( $tmp, 'store' ) ),
@@ -241,8 +242,8 @@ subtest 'Cycles, optional cycle breaking, and conflicts' => sub {
         like dies { $res->plan('cyca') }, qr[Dependency cycle detected: cyca -> cycb -> cyca], 'hard cycle fails with trace';
     };
     subtest 'Optional cycle: freetype recommends harfbuzz, harfbuzz requires freetype' => sub {
-        write_text File::Spec->catfile( $recipe_dir, 'freetype.pl' ), "name 'freetype'; version '2.13.0' => {}; recommends 'harfbuzz';\n";
-        write_text File::Spec->catfile( $recipe_dir, 'harfbuzz.pl' ), "name 'harfbuzz'; version '8.3.0' => {}; requires 'freetype';\n";
+        write_text File::Spec->catfile( $recipe_dir, 'freetype.pl' ), "name 'freetype'; add_version '2.13.0' => {}; add_recommends 'harfbuzz';\n";
+        write_text File::Spec->catfile( $recipe_dir, 'harfbuzz.pl' ), "name 'harfbuzz'; add_version '8.3.0' => {}; add_deps 'freetype';\n";
         #
         subtest 'freetype plan' => sub {
             my $ft_plan = $res->plan('freetype');
@@ -256,8 +257,8 @@ subtest 'Cycles, optional cycle breaking, and conflicts' => sub {
         };
     };
     subtest 'Conflicts enforcement' => sub {
-        write_text File::Spec->catfile( $recipe_dir, 'openssl.pl' ),  "name 'openssl'; version '3.2.0' => {}; conflicts 'libressl';\n";
-        write_text File::Spec->catfile( $recipe_dir, 'libressl.pl' ), "name 'libressl'; version '3.8.0' => {};\n";
+        write_text File::Spec->catfile( $recipe_dir, 'openssl.pl' ),  "name 'openssl'; add_version '3.2.0' => {}; add_conflicts 'libressl';\n";
+        write_text File::Spec->catfile( $recipe_dir, 'libressl.pl' ), "name 'libressl'; add_version '3.8.0' => {};\n";
         like dies { $res->plan( 'openssl', 'libressl' ) }, qr[Conflict: 'openssl' forbids 'libressl'], 'conflict diagnostic raised';
     }
 };
@@ -272,7 +273,7 @@ subtest 'Store hit, System probe hit, no_system, and cross-target apt guard' => 
     my $store = Xeno::Store->new( root_dir => $store_dir );
 
     # Pre-populate zlib in Store matching recipe digest
-    write_text File::Spec->catfile( $recipe_dir, 'zlib.pl' ), "name 'zlib'; version '1.3.1' => { url => 'x', sha256 => 'z' };\n";
+    write_text File::Spec->catfile( $recipe_dir, 'zlib.pl' ), "name 'zlib'; add_version '1.3.1' => { url => 'x', sha256 => 'z' };\n";
     my $z_recipe = Xeno::Recipe->load_file( File::Spec->catfile( $recipe_dir, 'zlib.pl' ) );
     my $z_dig    = $store->compute_digest(
         name         => 'zlib',

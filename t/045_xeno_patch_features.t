@@ -43,10 +43,10 @@ subtest 'recipe patch DSL supports xmake-style flat args and version ranges' => 
     write_text( $rfile,
         qq{use v5.40; use Xeno::Recipe;\n} .
             qq{name 'pkg';\n} .
-            qq{version '1.2.3' => { url => 'https://example.invalid/x.tar.gz' };\n} .
-            qq{version '2.0.0' => { url => 'https://example.invalid/x.tar.gz' };\n} .
-            qq{patch '>=1.0.0 <2.0.0', 'a.patch', '$sha1', 'b.patch', '$sha2', { reverse => 0 };\n} .
-            qq{patch '2.0.0', 'b.patch', '$sha2', { reverse => 1 };\n} );
+            qq{add_version '1.2.3' => { url => 'https://example.invalid/x.tar.gz' };\n} .
+            qq{add_version '2.0.0' => { url => 'https://example.invalid/x.tar.gz' };\n} .
+            qq{add_patches '>=1.0.0 <2.0.0', 'a.patch', '$sha1', 'b.patch', '$sha2', { reverse => 0 };\n} .
+            qq{add_patches '2.0.0', 'b.patch', '$sha2', { reverse => 1 };\n} );
     my $recipe = Xeno::Recipe->load_file($rfile);
     my $ctx    = Xeno::Recipe::Context->new( recipe => $recipe, abi => Xeno::ABI->host_abi );
     my $p123   = $recipe->resolve_patches( '1.2.3', $ctx );
@@ -67,7 +67,7 @@ subtest 'local patch path is resolved relative to recipe dir and digest is compu
     write_text( File::Spec->catfile( $patch_dir, 'fix.patch' ), "hello\n" );
     my $rfile = File::Spec->catfile( $dir, 'pkg.pl' );
     write_text( $rfile,
-        "use v5.40; use Xeno::Recipe;\nname 'pkg'; version '1.0' => { url => 'https://example.invalid/x.tar.gz' }; patch '1.0', 'patches/fix.patch';\n"
+        "use v5.40; use Xeno::Recipe;\nname 'pkg'; add_version '1.0' => { url => 'https://example.invalid/x.tar.gz' }; add_patches '1.0', 'patches/fix.patch';\n"
     );
     my $recipe = Xeno::Recipe->load_file($rfile);
     my $ctx    = Xeno::Recipe::Context->new( recipe => $recipe, abi => Xeno::ABI->host_abi );
@@ -84,7 +84,8 @@ subtest 'patch changes invalidate effective recipe hash' => sub {
     my $write = sub ($content) {
         write_text( $p, $content );
         write_text( $rfile,
-            "use v5.40; use Xeno::Recipe;\nname 'pkg'; version '1.0' => { url => 'https://example.invalid/x.tar.gz' }; patch '1.0', 'fix.patch';\n" );
+            "use v5.40; use Xeno::Recipe;\nname 'pkg'; add_version '1.0' => { url => 'https://example.invalid/x.tar.gz' }; add_patches '1.0', 'fix.patch';\n"
+        );
         return Xeno::Recipe->load_file($rfile);
     };
     my $r1 = $write->("one\n");
