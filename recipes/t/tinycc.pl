@@ -5,7 +5,7 @@ name 'tinycc';
 kind 'toolchain';
 homepage 'https://bellard.org/tcc/';
 description 'Tiny C Compiler';
-version '0.9.27' => sub ($ctx) {
+add_version '0.9.27' => sub ($ctx) {
     if ( $ctx->is_windows ) {
         my $suf = $ctx->is_arch('x86') ? 'win32' : 'win64';
         return {
@@ -21,7 +21,7 @@ version '0.9.27' => sub ($ctx) {
         strip_components => 1
     };
 };
-build sub ($ctx) {
+on_install sub ($ctx) {
     if ( $ctx->is_windows ) {
         Xeno::Util::copy_tree( $ctx->src_dir, $ctx->stage_dir );
     }
@@ -31,6 +31,6 @@ build sub ($ctx) {
         $ctx->run_in( $ctx->src_dir, 'make',        'install' );
     }
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->run( 'tcc', '-v' );
 };

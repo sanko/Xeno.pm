@@ -6,7 +6,7 @@ kind 'binary';
 homepage 'https://appimage.org/';
 description 'AppImage packaging tool (appimagetool) for creating AppImage files';
 license 'MIT';
-version '13.0' => sub ($ctx) {
+add_version '13.0' => sub ($ctx) {
     my $arch = $ctx->is_arch('x64') ? 'x86_64' : $ctx->is_arch('a64') ? 'aarch64' : 'i686';
     return {
         url    => "https://github.com/AppImage/AppImageKit/releases/download/13.0/appimagetool-$arch.AppImage",
@@ -15,11 +15,11 @@ version '13.0' => sub ($ctx) {
         strip_components => 0
     };
 };
-option extract_and_run => { type => 'bool', default => true, description => 'Enable APPIMAGE_EXTRACT_AND_RUN environment variable' };
+add_configs extract_and_run => { type => 'bool', default => true, description => 'Enable APPIMAGE_EXTRACT_AND_RUN environment variable' };
 on_load sub ($ctx) {
     $ctx->set_receipt_env( APPIMAGE_EXTRACT_AND_RUN => '1' ) if $ctx->option('extract_and_run');
 };
-build sub ($ctx) {
+on_install sub ($ctx) {
     die "appimage only supports linux\n" unless $ctx->is_linux;
     my $bin = File::Spec->catdir( $ctx->stage_dir, 'bin' );
     make_path($bin);
@@ -27,6 +27,6 @@ build sub ($ctx) {
     copy( $app[0], File::Spec->catfile( $bin, 'appimagetool' ) ) if @app;
     chmod 0755, File::Spec->catfile( $bin, 'appimagetool' );
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->run( 'appimagetool', '--version' );
 };

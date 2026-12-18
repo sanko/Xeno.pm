@@ -35,9 +35,9 @@ print {$rfh} <<~'RECIPE';
     name 'almath';
     kind 'library';
     driver 'custom';
-    version '2.1.0' => {};
+    add_version '2.1.0' => {};
 
-    build sub ($ctx) {
+    on_install sub ($ctx) {
         require ExtUtils::CBuilder;
         my $inc = File::Spec->catdir( $ctx->stage_dir, 'include' );
         my $lib = File::Spec->catdir( $ctx->stage_dir, 'lib' );

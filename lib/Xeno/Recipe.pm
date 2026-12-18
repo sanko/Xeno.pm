@@ -210,21 +210,26 @@ class Xeno::Recipe v0.0.1 {
     sub find_recipe ( $class, $pkg_name, %opts ) {
         my $shard = $class->shard_for($pkg_name);
         my @candidates;
+        my $push_base = sub ($base) {
+
+            # Canonical package-dir layout (xrepo-style): <base>/<shard>/<name>/xenofile.pl
+            push @candidates, File::Spec->catfile( $base, $shard, $pkg_name, 'xenofile.pl' );
+            push @candidates, File::Spec->catfile( $base, $shard, $pkg_name, "$pkg_name.pl" );
+
+            # Flat layout
+            for my $ext (qw[pl pm]) {
+                push @candidates, File::Spec->catfile( $base, $shard, "$pkg_name.$ext" );
+                push @candidates, File::Spec->catfile( $base, "$pkg_name.$ext" );
+            }
+        };
         if ( $opts{dist} ) {
             my @dist_roots = $opts{dist_dirs} ? $opts{dist_dirs}->@* : grep { defined $_ && $_ ne '' } ( $ENV{XENO_DIST_DIR}, '.' );
             for my $root (@dist_roots) {
-                for my $base ( File::Spec->catdir( $root, 'recipes' ), File::Spec->catdir( $root, 'share', 'recipes' ) ) {
-                    for my $ext (qw[pl pm]) {
-                        push @candidates, File::Spec->catfile( $base, $shard, "$pkg_name.$ext" ), File::Spec->catfile( $base, "$pkg_name.$ext" );
-                    }
-                }
+                $push_base->( File::Spec->catdir( $root, 'recipes' ) );
+                $push_base->( File::Spec->catdir( $root, 'share', 'recipes' ) );
             }
             if ( $opts{dist_recipe_dirs} ) {
-                for my $base ( $opts{dist_recipe_dirs}->@* ) {
-                    for my $ext (qw[pl pm]) {
-                        push @candidates, File::Spec->catfile( $base, $shard, "$pkg_name.$ext" ), File::Spec->catfile( $base, "$pkg_name.$ext" );
-                    }
-                }
+                for my $base ( $opts{dist_recipe_dirs}->@* ) { $push_base->($base) }
             }
         }
         else {
@@ -236,21 +241,14 @@ class Xeno::Recipe v0.0.1 {
                 }
                 push @local_dirs, File::Spec->catdir( '.', 'recipes' );
             }
-            for my $dir (@local_dirs) {
-                for my $ext (qw[pl pm]) {
-                    push @candidates, File::Spec->catfile( $dir, $shard, "$pkg_name.$ext" ), File::Spec->catfile( $dir, "$pkg_name.$ext" );
-                }
-            }
+            for my $dir (@local_dirs) { $push_base->($dir) }
             my $repo_dir = $opts{repo_dir} // $class->default_repo_dir;
             if ( defined $repo_dir && $repo_dir ne '' ) {
-                for my $ext (qw[pl pm]) {
-                    push @candidates, File::Spec->catfile( $repo_dir, 'recipes', $shard, "$pkg_name.$ext" );
-                }
+                $push_base->( File::Spec->catdir( $repo_dir, 'recipes' ) );
+                $push_base->($repo_dir);
             }
         }
-        for my $p (@candidates) {
-            return $p if -f $p;
-        }
+        for my $p (@candidates) { return $p if -f $p; }
         return undef;
     }
 
@@ -259,8 +257,13 @@ class Xeno::Recipe v0.0.1 {
         my $bytes          = Xeno::Util::read_bytes($path);
         my $hash           = sha256_hex($bytes);
         my $src            = Xeno::Util::read_text($path);
-        my ($default_name) = basename($path) =~ /\A(.+?)(?:\.pl)?\z/;
-        my $def            = {
+        my $base           = basename($path);
+        my ($default_name) = $base =~ /\A(.+?)(?:\.pl)?\z/;
+        if ( defined $default_name && $default_name eq 'xenofile' ) {
+            my $dir = basename( dirname($path) );
+            $default_name = $dir if defined $dir && $dir ne '' && $dir ne '.';
+        }
+        my $def = {
             name               => $default_name,
             description        => '',
             authors            => [],
@@ -288,6 +291,8 @@ class Xeno::Recipe v0.0.1 {
         {
             no strict 'refs';
             no warnings 'redefine';
+
+            # Metadata names are stable and already xrepo-shaped.
             *{"${pkg}::name"}        = sub ( $v = undef ) { $CURRENT_DEF->{name}        = $v if defined $v; $CURRENT_DEF->{name} };
             *{"${pkg}::description"} = sub ( $v = undef ) { $CURRENT_DEF->{description} = $v if defined $v; $CURRENT_DEF->{description} };
             *{"${pkg}::homepage"}    = sub ( $v = undef ) { $CURRENT_DEF->{homepage}    = $v if defined $v; $CURRENT_DEF->{homepage} };
@@ -307,7 +312,7 @@ class Xeno::Recipe v0.0.1 {
                 $CURRENT_DEF->{driver}      = $d;
                 $CURRENT_DEF->{driver_args} = @args == 1 ? $args[0] : \@args if @args;
             };
-            *{"${pkg}::urls"} = sub (@args) {
+            my $add_urls = sub (@args) {
                 return unless @args;
                 if ( ref( $args[-1] ) eq 'HASH' && defined $args[-1]{alias} ) {
                     my $meta = pop @args;
@@ -320,7 +325,7 @@ class Xeno::Recipe v0.0.1 {
                     !ref( $args[0] )   &&
                     $args[0] !~ m{://} &&
                     ( ref( $args[1] ) eq 'ARRAY' || ( defined( $args[1] ) && $args[1] =~ m{://|git@} ) ) ) {
-                    die "Aliased urls(...) expects key => value pairs\n" unless @args % 2 == 0;
+                    die "Aliased add_urls(...) expects key => value pairs\n" unless @args % 2 == 0;
                     for ( my $i = 0; $i < @args; $i += 2 ) {
                         my ( $al, $val ) = ( $args[$i], $args[ $i + 1 ] );
                         my @list = ref($val) eq 'ARRAY' ? @$val : ($val);
@@ -333,7 +338,8 @@ class Xeno::Recipe v0.0.1 {
                     push @{ $CURRENT_DEF->{url_aliases}{default} }, @args;
                 }
             };
-            *{"${pkg}::option"} = sub ( $opt_name, @rest ) {
+            *{"${pkg}::add_urls"} = $add_urls;
+            my $add_configs = sub ( $opt_name, @rest ) {
                 my $norm;
                 if ( @rest == 0 ) {
                     $norm = { type => 'bool', default => false };
@@ -352,8 +358,25 @@ class Xeno::Recipe v0.0.1 {
                 die "Invalid option type '$norm->{type}' for '$opt_name'\n" unless $VALID_OPT_TYPES{ $norm->{type} };
                 $CURRENT_DEF->{options}{$opt_name} = $norm;
             };
-            *{"${pkg}::version"} = sub ( $ver_key, $src_spec ) {
-                my ( $alias, $ver ) = ( $ver_key =~ /\A([A-Za-z_][A-Za-z0-9_-]*):(.+)\z/ ) ? ( $1, $2 ) : ( 'default', $ver_key );
+            *{"${pkg}::add_configs"} = $add_configs;
+            *{"${pkg}::add_config"}  = $add_configs;
+            my $add_version;
+            $add_version = sub (@args) {
+                my ( $ver_key, $src_spec ) = @args[ 0, 1 ];
+                if ( @args >= 4 && @args % 2 == 0 && !ref($ver_key) && defined($src_spec) && !ref($src_spec) ) {
+                    my $bulk = 1;
+                    for ( my $i = 1; $i < @args; $i += 2 ) {
+                        if ( !defined $args[$i] || ref( $args[$i] ) || $args[$i] !~ /\A[0-9a-fA-F]{64}\z/ ) {
+                            $bulk = 0;
+                            last;
+                        }
+                    }
+                    if ($bulk) {
+                        for ( my $i = 0; $i < @args; $i += 2 ) { $add_version->( $args[$i], $args[ $i + 1 ] ); }
+                        return;
+                    }
+                }
+                my ( $alias, $ver ) = ( "$ver_key" =~ /\A([A-Za-z_][A-Za-z0-9_-]*):(.+)\z/ ) ? ( $1, $2 ) : ( 'default', $ver_key );
                 if ( !exists $CURRENT_DEF->{versions}{$ver} ) {
                     push @{ $CURRENT_DEF->{version_order} }, $ver;
                     $CURRENT_DEF->{versions}{$ver} = { entries => {}, order => [] };
@@ -362,8 +385,10 @@ class Xeno::Recipe v0.0.1 {
                 push @{ $bucket->{order} }, $alias unless exists $bucket->{entries}{$alias};
                 $bucket->{entries}{$alias} = $src_spec;
             };
-            for my $ptype (qw[requires requires_tool recommends conflicts]) {
-                *{"${pkg}::$ptype"} = sub (@args) {
+            *{"${pkg}::add_version"}  = $add_version;
+            *{"${pkg}::add_versions"} = $add_version;
+            my $make_dep_adder = sub ($ptype) {
+                return sub (@args) {
                     my ( @specs, %opts );
                     while (@args) {
                         my $item = shift @args;
@@ -395,8 +420,16 @@ class Xeno::Recipe v0.0.1 {
                             { type => $ptype, spec => $parsed, when => $opts{when}, private => ( $opts{private} ? true : false ) };
                     }
                 };
-            }
-            *{"${pkg}::extsources"} = sub (@args) {
+            };
+            my $requires      = $make_dep_adder->('requires');
+            my $requires_tool = $make_dep_adder->('requires_tool');
+            my $recommends    = $make_dep_adder->('recommends');
+            my $conflicts     = $make_dep_adder->('conflicts');
+            *{"${pkg}::add_deps"}       = $requires;
+            *{"${pkg}::add_tool_deps"}  = $requires_tool;
+            *{"${pkg}::add_recommends"} = $recommends;
+            *{"${pkg}::add_conflicts"}  = $conflicts;
+            my $add_extsources = sub (@args) {
                 my $when;
                 if ( @args >= 2 && defined( $args[-2] ) && !ref( $args[-2] ) && $args[-2] eq 'when' ) {
                     $when = pop @args;
@@ -404,10 +437,11 @@ class Xeno::Recipe v0.0.1 {
                 }
                 for my $raw (@args) {
                     my $spec = $raw isa Xeno::Spec ? $raw : Xeno::Spec->parse($raw);
-                    die "extsources entry '$raw' must specify a provider:: prefix\n" unless $spec->has_provider;
+                    die "add_extsources entry '$raw' must specify a provider:: prefix\n" unless $spec->has_provider;
                     push @{ $CURRENT_DEF->{extsources} }, { spec => $spec, when => $when };
                 }
             };
+            *{"${pkg}::add_extsources"} = $add_extsources;
             my $patch_cb = sub ( $ver_pat, @args ) {
                 die "Patch version pattern must be non-empty\n" unless defined $ver_pat && $ver_pat =~ /\S/;
                 my %opts;
@@ -436,9 +470,8 @@ class Xeno::Recipe v0.0.1 {
                     push @{ $CURRENT_DEF->{patches} }, { ver_pattern => $ver_pat, constraint => $constraint, spec => $p };
                 }
             };
-            *{"${pkg}::patch"}     = $patch_cb;
-            *{"${pkg}::patches"}   = $patch_cb;
-            *{"${pkg}::component"} = sub ( $cname, %spec ) {
+            *{"${pkg}::add_patches"} = $patch_cb;
+            my $component = sub ( $cname, %spec ) {
                 die "Component name must match [A-Za-z0-9._+-]+\n" unless defined $cname && $cname =~ /\A[A-Za-z0-9._+-]+\z/;
                 push @{ $CURRENT_DEF->{component_order} }, $cname unless exists $CURRENT_DEF->{components}{$cname};
                 $CURRENT_DEF->{components}{$cname} = {
@@ -452,10 +485,11 @@ class Xeno::Recipe v0.0.1 {
                     desc         => $spec{desc} // $spec{description}
                 };
             };
-            *{"${pkg}::components"}         = *{"${pkg}::component"};
+            *{"${pkg}::add_component"}      = $component;
+            *{"${pkg}::add_components"}     = $component;
             *{"${pkg}::default_components"} = sub (@names) { $CURRENT_DEF->{default_components} = [@names] };
             for my $meta_list (qw[cmake_args syslinks frameworks]) {
-                *{"${pkg}::$meta_list"} = sub (@args) {
+                my $adder = sub (@args) {
                     my $when;
                     if ( @args >= 2 && defined( $args[-2] ) && !ref( $args[-2] ) && $args[-2] eq 'when' ) {
                         $when = pop @args;
@@ -463,14 +497,14 @@ class Xeno::Recipe v0.0.1 {
                     }
                     push @{ $CURRENT_DEF->{$meta_list} }, { items => \@args, when => $when };
                 };
+                my $primary = $meta_list eq 'cmake_args' ? 'add_cmake_args' : "add_$meta_list";
+                *{"${pkg}::$primary"} = $adder;
             }
             *{"${pkg}::on_load"}      = sub ($cb) { push @{ $CURRENT_DEF->{on_load} }, $cb };
             *{"${pkg}::on_prepare"}   = sub ($cb) { $CURRENT_DEF->{prepare_hook}   = $cb };
             *{"${pkg}::on_configure"} = sub ($cb) { $CURRENT_DEF->{configure_hook} = $cb };
-            *{"${pkg}::build"}        = sub ($cb) { $CURRENT_DEF->{build_hook}     = $cb };
-            *{"${pkg}::test"}         = sub ($cb) { $CURRENT_DEF->{test_hook}      = $cb };
-            *{"${pkg}::on_install"}   = *{"${pkg}::build"};
-            *{"${pkg}::on_test"}      = *{"${pkg}::test"};
+            *{"${pkg}::on_install"}   = sub ($cb) { $CURRENT_DEF->{build_hook}     = $cb };
+            *{"${pkg}::on_test"}      = sub ($cb) { $CURRENT_DEF->{test_hook}      = $cb };
         }
         local $CURRENT_DEF = $def;
         ( my $esc_path = $path ) =~ s/(["\\])/\\$1/g;
@@ -764,6 +798,8 @@ class Xeno::Recipe v0.0.1 {
         my $abi      = $target_abi     // Xeno::ABI->host_abi;
         my $host_abi = $opts{host_abi} // Xeno::ABI->host_abi;
         my $ver      = $opts{version}  // $self->select_version( $opts{constraint} );
+        # Allow evaluation to proceed with a synthetic version when none are declared.
+        $ver //= '0.0.0' if !defined($ver) && !$version_order->@*;
         die "No matching version found in recipe '$name'\n" unless defined $ver;
         my ( $coerced, $explicit ) = $self->coerce_options( $opts{options} // {}, $abi, $host_abi );
         my $ctx = Xeno::Recipe::Context->new(

@@ -10,40 +10,40 @@ homepage 'https://chromium.googlesource.com/angle/angle';
 description 'ANGLE - Almost Native Graphics Layer Engine';
 license 'BSD-3-Clause';
 driver 'cmake';
-urls 'https://github.com/google/angle/archive/refs/heads/chromium/$(version).zip';
-version '6288' => '0d3bcf5bfd9eecd2b1635a6220a18f52a27ae5823928d4b6b083c54c163f963b';
+add_urls 'https://github.com/google/angle/archive/refs/heads/chromium/$(version).zip';
+add_version '6288' => '0d3bcf5bfd9eecd2b1635a6220a18f52a27ae5823928d4b6b083c54c163f963b';
 
 # Options mirroring gni/angle.gni & xmake.lua
-option enable_cl         => { type => 'bool', default => false };
-option with_capture      => { type => 'bool', default => false };
-option use_x11           => { type => 'bool', default => sub ($ctx) { $ctx->is_linux } };
-option use_wayland       => { type => 'bool', default => false };
-option use_libpci        => { type => 'bool', default => false };
-option enable_null       => { type => 'bool', default => false };
-option enable_d3d9       => { type => 'bool', default => sub ($ctx) { $ctx->is_windows } };
-option enable_d3d11      => { type => 'bool', default => sub ($ctx) { $ctx->is_windows } };
-option enable_gl         => { type => 'bool', default => true };
-option enable_metal      => { type => 'bool', default => sub ($ctx) { $ctx->is_plat('macosx') } };
-option enable_vulkan     => { type => 'bool', default => false };
-option enable_gl_desktop => { type => 'bool', default => sub ($ctx) { $ctx->is_plat(qw[windows macosx linux]) } };
-option enable_hlsl       => { type => 'bool', default => sub ($ctx) { $ctx->is_windows } };
-option enable_essl       => { type => 'bool', default => true };
-option enable_glsl       => { type => 'bool', default => true };
-option enable_wgpu       => { type => 'bool', default => false };
-option enable_cgl        => { type => 'bool', default => sub ($ctx) { $ctx->is_plat('macosx') } };
-option enable_eagl       => { type => 'bool', default => sub ($ctx) { $ctx->is_plat('iphoneos') } };
-requires_tool 'cmake';
-requires_tool 'python@3.x';
-requires 'zlib';
-requires qw[libx11 libxext libxi], when => '+use_x11';
-requires 'wayland',                when => '+use_wayland';
-requires 'pciutils',               when => '+use_libpci';
-requires 'vulkansdk',              when => '+enable_vulkan';
-recommends 'opengl', when => '+enable_gl_desktop';
-syslinks qw[user32 gdi32 dxgi dxguid d3d9 delayimp opengl32], when => { plat => 'windows' };
-syslinks 'objc',                                              when => { plat => 'macosx' };
-frameworks qw[CoreFoundation CoreGraphics IOKit Metal IOSurface QuartzCore Cocoa OpenGL], when => { plat => 'macosx' };
-syslinks 'dl', when => { plat => 'linux' };
+add_configs enable_cl         => { type => 'bool', default => false };
+add_configs with_capture      => { type => 'bool', default => false };
+add_configs use_x11           => { type => 'bool', default => sub ($ctx) { $ctx->is_linux } };
+add_configs use_wayland       => { type => 'bool', default => false };
+add_configs use_libpci        => { type => 'bool', default => false };
+add_configs enable_null       => { type => 'bool', default => false };
+add_configs enable_d3d9       => { type => 'bool', default => sub ($ctx) { $ctx->is_windows } };
+add_configs enable_d3d11      => { type => 'bool', default => sub ($ctx) { $ctx->is_windows } };
+add_configs enable_gl         => { type => 'bool', default => true };
+add_configs enable_metal      => { type => 'bool', default => sub ($ctx) { $ctx->is_plat('macosx') } };
+add_configs enable_vulkan     => { type => 'bool', default => false };
+add_configs enable_gl_desktop => { type => 'bool', default => sub ($ctx) { $ctx->is_plat(qw[windows macosx linux]) } };
+add_configs enable_hlsl       => { type => 'bool', default => sub ($ctx) { $ctx->is_windows } };
+add_configs enable_essl       => { type => 'bool', default => true };
+add_configs enable_glsl       => { type => 'bool', default => true };
+add_configs enable_wgpu       => { type => 'bool', default => false };
+add_configs enable_cgl        => { type => 'bool', default => sub ($ctx) { $ctx->is_plat('macosx') } };
+add_configs enable_eagl       => { type => 'bool', default => sub ($ctx) { $ctx->is_plat('iphoneos') } };
+add_tool_deps 'cmake';
+add_tool_deps 'python@3.x';
+add_deps 'zlib';
+add_deps qw[libx11 libxext libxi], when => '+use_x11';
+add_deps 'wayland',                when => '+use_wayland';
+add_deps 'pciutils',               when => '+use_libpci';
+add_deps 'vulkansdk',              when => '+enable_vulkan';
+add_recommends 'opengl', when => '+enable_gl_desktop';
+add_syslinks qw[user32 gdi32 dxgi dxguid d3d9 delayimp opengl32], when => { plat => 'windows' };
+add_syslinks 'objc',                                              when => { plat => 'macosx' };
+add_frameworks qw[CoreFoundation CoreGraphics IOKit Metal IOSurface QuartzCore Cocoa OpenGL], when => { plat => 'macosx' };
+add_syslinks 'dl', when => { plat => 'linux' };
 on_load sub ($ctx) {
     if ( $ctx->is_windows ) {
         $ctx->add_libs(qw[libEGL libGLESv2 libANGLE]);
@@ -57,7 +57,7 @@ on_load sub ($ctx) {
         $ctx->add_defines( 'ANGLE_EXPORT=', 'ANGLE_STATIC=1', 'ANGLE_UTIL_EXPORT=', 'EGLAPI=', 'GL_APICALL=', 'GL_API=', 'KHRONOS_STATIC' );
     }
 };
-build sub ($ctx) {
+on_install sub ($ctx) {
     my $src = $ctx->src_dir;
     my $bld = $ctx->build_dir;
 
@@ -1048,7 +1048,7 @@ CMAKE
         }
     }
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->check_cxxsnippets(
         <<'CPP',
 #include <EGL/egl.h>

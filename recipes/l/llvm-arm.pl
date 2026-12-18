@@ -4,7 +4,7 @@ name 'llvm-arm';
 kind 'toolchain';
 homepage 'https://github.com/ARM-software/LLVM-embedded-toolchain-for-Arm';
 description 'A project dedicated to building LLVM toolchain for 32-bit Arm embedded targets.';
-version '17.0.1' => sub ($ctx) {
+add_version '17.0.1' => sub ($ctx) {
     my $v = '17.0.1';
     if ( $ctx->is_windows ) {
         return {
@@ -25,9 +25,9 @@ version '17.0.1' => sub ($ctx) {
         };
     }
 };
-build sub ($ctx) {
+on_install sub ($ctx) {
     Xeno::Util::copy_tree( $ctx->src_dir, $ctx->stage_dir );
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->run( 'clang' . ( $ctx->is_windows ? '.exe' : '' ), '--version' );
 };

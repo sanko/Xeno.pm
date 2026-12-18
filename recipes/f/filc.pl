@@ -6,10 +6,14 @@ kind 'toolchain';
 homepage 'https://fil-c.org/';
 description 'A memory safe implementation of the C and C++ programming languages.';
 license 'LLVM';
-version '0.678' => '8c515f704b3ba524566847d78a8c324708a64d0eefadabb40094bc5130aa8995';
-version '0.674' => 'a8ec349f383a49dacc09a9540643164c67081245e591c1e6823609653f2c9740';
-requires_tool 'patchelf';
-build sub ($ctx) {
+
+# TODO(xrepo): xmake sets URLs/versions only for host linux+x86_64 (os.arch()).
+# Xeno currently has no host-conditional add_urls/add_version selection.
+add_urls 'https://github.com/pizlonator/fil-c/releases/download/v$(version)/filc-$(version)-linux-x86_64.tar.xz';
+add_version '0.678' => '8c515f704b3ba524566847d78a8c324708a64d0eefadabb40094bc5130aa8995';
+add_version '0.674' => 'a8ec349f383a49dacc09a9540643164c67081245e591c1e6823609653f2c9740';
+add_tool_deps 'patchelf';
+on_install sub ($ctx) {
     die "filc only supports linux x86_64\n" unless $ctx->is_linux && $ctx->is_arch('x64');
     Xeno::Util::copy_tree( $ctx->src_dir, $ctx->stage_dir );
     my $pfix  = File::Spec->catdir( $ctx->stage_dir, 'pizfix' );
@@ -30,6 +34,8 @@ build sub ($ctx) {
     $ctx->run( 'ln', '-sf', '/usr/include/asm-generic', File::Spec->catfile( $dest, 'asm-generic' ) );
     $ctx->add_pathenv( 'PATH', 'build/bin' );
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->run( 'filcc', '--version' );
 };
+
+# TODO(xrepo): gate add_urls/add_version by host os/arch (xmake sets them only on linux x86_64).

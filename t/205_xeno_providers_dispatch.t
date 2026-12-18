@@ -23,7 +23,7 @@ Xeno::Util::write_text( File::Spec->catfile( $local_rec, 'demo.pl' ), <<~'REC' )
         use Xeno::Recipe;
         name 'demo';
         description 'Demo recipe';
-        version '1.0.0' => {};
+        add_version '1.0.0' => {};
         REC
 my $linux_abi = Xeno::ABI->parse('linux-x64');
 my $win_abi   = Xeno::ABI->parse('windows-x64');

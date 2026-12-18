@@ -4,7 +4,7 @@ name 'llvm-mingw';
 kind 'toolchain';
 homepage 'https://github.com/mstorsjo/llvm-mingw';
 description 'An LLVM/Clang/LLD based mingw-w64 toolchain';
-version '20240417' => sub ($ctx) {
+add_version '20240417' => sub ($ctx) {
     my $v    = '20240417';
     my $arch = $ctx->is_arch('a64') ? 'aarch64' : 'x86_64';
     if ( $ctx->is_windows ) {
@@ -22,10 +22,10 @@ version '20240417' => sub ($ctx) {
         };
     }
 };
-build sub ($ctx) {
+on_install sub ($ctx) {
     Xeno::Util::copy_tree( $ctx->src_dir, $ctx->stage_dir );
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     my $gcc = ( $ctx->is_arch('a64') ? 'aarch64-w64-mingw32-gcc' : 'x86_64-w64-mingw32-gcc' ) . ( $ctx->is_windows ? '.exe' : '' );
     $ctx->run( $gcc, '--version' );
 };

@@ -7,14 +7,14 @@ homepage 'https://github.com/smasherprog/clipboard_lite';
 description 'Cross platform clipboard library';
 license 'MIT';
 git_url 'https://github.com/smasherprog/clipboard_lite.git';
-urls 'https://github.com/smasherprog/clipboard_lite.git';
-version '2023.10.16' => 'ffff8f452af0c3587e9789ec40692d519c6170f0';
-requires_tool 'xmake';
-requires 'libx11', when => { plat => 'linux' };
-syslinks qw[user32 gdi32 shlwapi], when => { plat => [qw(windows mingw)] };
-syslinks 'pthread',                when => { plat => 'linux' };
-frameworks qw[CoreFoundation Cocoa], when => { plat => 'macosx' };
-build sub ($ctx) {
+add_urls 'https://github.com/smasherprog/clipboard_lite.git';
+add_version '2023.10.16' => 'ffff8f452af0c3587e9789ec40692d519c6170f0';
+add_tool_deps 'xmake';
+add_deps 'libx11', when => { plat => 'linux' };
+add_syslinks qw[user32 gdi32 shlwapi], when => { plat => [qw(windows mingw)] };
+add_syslinks 'pthread',                when => { plat => 'linux' };
+add_frameworks qw[CoreFoundation Cocoa], when => { plat => 'macosx' };
+on_install sub ($ctx) {
     my $xmake_lua = File::Spec->catfile( $ctx->src_dir, 'xmake.lua' );
     Xeno::Util::write_text( $xmake_lua, <<'LUA' );
 add_rules("mode.debug", "mode.release")
@@ -55,7 +55,7 @@ LUA
     $ctx->run_src( $xmake, 'build',   '-y', '-j', $ctx->jobs );
     $ctx->run_src( $xmake, 'install', '-y', '-o', $ctx->stage_dir );
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->check_cxxsnippets(
         <<'CPP',
 #include <Clipboard_Lite.h>

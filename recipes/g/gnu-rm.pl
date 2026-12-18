@@ -11,7 +11,7 @@ my %VERSION_MAP = (
     '2021.10' => '10.3-2021.10/gcc-arm-none-eabi-10.3-2021.10',
     '2024.12' => '14.2.rel1'
 );
-version '2024.12' => sub ($ctx) {
+add_version '2024.12' => sub ($ctx) {
     my $sub = $VERSION_MAP{'2024.12'};
     if ( $ctx->is_windows ) {
         my $arch_part = $ctx->is_arch('x86') ? 'i686' : 'x86_64';
@@ -41,7 +41,7 @@ version '2024.12' => sub ($ctx) {
         };
     }
 };
-build sub ($ctx) {
+on_install sub ($ctx) {
     my $src = $ctx->src_dir;
     my $dst = $ctx->stage_dir;
     File::Find::find(
@@ -64,7 +64,7 @@ build sub ($ctx) {
         $src
     );
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     my $gcc = 'arm-none-eabi-gcc' . ( $ctx->is_windows ? '.exe' : '' );
     $ctx->run( $gcc, '--version' );
 };

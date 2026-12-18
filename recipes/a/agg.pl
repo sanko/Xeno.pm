@@ -8,19 +8,19 @@ description 'Anti-Grain Geometry: A High Quality Rendering Engine for C++';
 license 'BSD-3-Clause';
 git_url 'https://github.com/aggeom/agg-2.6.git';
 driver 'cmake';
-urls( archive => 'https://github.com/aggeom/agg-2.6/archive/refs/tags/agg-$(version).zip', github => 'https://github.com/aggeom/agg-2.6.git' );
-version '2.7.1' => 'd7b86cdf55282e798aba43194a87705ad30ba950b5723144524e08fe8477db80';
-option shared   => { type => 'bool', default => false, description => 'Build shared library' };
-option freetype => { type => 'bool', default => false, description => 'Use Freetype library' };
-requires_tool 'cmake';
-requires qw[libx11 libxext], when => { plat => [qw(macosx linux)] };
+add_urls( archive => 'https://github.com/aggeom/agg-2.6/archive/refs/tags/agg-$(version).zip', github => 'https://github.com/aggeom/agg-2.6.git' );
+add_version '2.7.1' => 'd7b86cdf55282e798aba43194a87705ad30ba950b5723144524e08fe8477db80';
+add_configs shared   => { type => 'bool', default => false, description => 'Build shared library' };
+add_configs freetype => { type => 'bool', default => false, description => 'Use Freetype library' };
+add_tool_deps 'cmake';
+add_deps qw[libx11 libxext], when => { plat => [qw(macosx linux)] };
 on_load sub ($ctx) {
     $ctx->config_set( shared   => false );
     $ctx->config_set( freetype => false );
     $ctx->add_libs(qw[aggctrl aggplatform agg]);
     $ctx->add_requires('freetype') if $ctx->option('freetype');
 };
-build sub ($ctx) {
+on_install sub ($ctx) {
     my $cm = File::Spec->catfile( $ctx->src_dir, 'src', 'platform', 'CMakeLists.txt' );
     if ( -f $cm ) {
         my $txt = Xeno::Util::read_bytes($cm);
@@ -31,7 +31,7 @@ build sub ($ctx) {
         = ( '-DCMAKE_BUILD_TYPE=' . ( $ctx->is_debug ? 'Debug' : 'Release' ), '-Dagg_USE_FREETYPE=' . ( $ctx->option('freetype') ? 'ON' : 'OFF' ) );
     $ctx->cmake_install( \@configs );
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->check_cxxsnippets(
         <<'CPP',
 #include <agg/agg_rasterizer_scanline_aa.h>

@@ -58,7 +58,7 @@ my %VERSIONS = (
 );
 
 for my $v (qw[6.2 6.0 5.5 5.0 4.5.0 4.2.0 4.0.0 3.7.0 3.5.0 3.0.0 2.5.0]) {
-    version $v => sub ($ctx) {
+    add_version $v => sub ($ctx) {
         if ( $ctx->is_plat('macosx') && $ctx->is_arch('x64') && $ctx->is_static ) {
             my $sub = Xeno::Version::compare( $v, '3.5.0' ) >= 0 ? "$v/raylib-${v}_macos" : "$v/raylib-${v}-macOS";
             return { url => "https://github.com/raysan5/raylib/releases/download/$sub.tar.gz", sha256 => $VERSIONS{$v}{mac}, strip_components => 1 };
@@ -69,16 +69,16 @@ for my $v (qw[6.2 6.0 5.5 5.0 4.5.0 4.2.0 4.0.0 3.7.0 3.5.0 3.0.0 2.5.0]) {
         ];
     };
 }
-option shared => { type => 'bool', default => sub ($ctx) { $ctx->abi->is_shared }, description => 'Build shared library' };
-option wayland => { type => 'bool', default => false, description => 'Use Wayland instead of X11 on Linux' };
-requires_tool 'cmake@>=3.11', when => sub ($ctx) {
+add_configs shared => { type => 'bool', default => sub ($ctx) { $ctx->abi->is_shared }, description => 'Build shared library' };
+add_configs wayland => { type => 'bool', default => false, description => 'Use Wayland instead of X11 on Linux' };
+add_tool_deps 'cmake@>=3.11', when => sub ($ctx) {
     !( $ctx->is_plat('macosx') && $ctx->is_arch('x64') && $ctx->is_static );
 };
-frameworks qw[CoreVideo CoreGraphics AppKit IOKit CoreFoundation Foundation QuartzCore OpenGL], when => { plat => 'macosx' };
-syslinks qw[gdi32 user32 winmm shell32 opengl32], when => { plat => [qw(windows mingw)] };
-syslinks qw[pthread dl m GL],                     when => { plat => 'linux' };
-syslinks qw[log android EGL GLESv2 OpenSLES m],   when => { plat => 'android' };
-requires qw[libx11 libxrandr libxrender libxinerama libxcursor libxi libxfixes libxext],
+add_frameworks qw[CoreVideo CoreGraphics AppKit IOKit CoreFoundation Foundation QuartzCore OpenGL], when => { plat => 'macosx' };
+add_syslinks qw[gdi32 user32 winmm shell32 opengl32], when => { plat => [qw(windows mingw)] };
+add_syslinks qw[pthread dl m GL],                     when => { plat => 'linux' };
+add_syslinks qw[log android EGL GLESv2 OpenSLES m],   when => { plat => 'android' };
+add_deps qw[libx11 libxrandr libxrender libxinerama libxcursor libxi libxfixes libxext],
     when => sub ($ctx) { $ctx->is_linux && !$ctx->option('wayland') };
 my sub _needs_mesa_override () {
     return false unless $^O eq 'linux';
@@ -101,7 +101,7 @@ on_load sub ($ctx) {
         $ctx->set_receipt_env( MESA_GL_VERSION_OVERRIDE => '3.3' );
     }
 };
-build sub ($ctx) {
+on_install sub ($ctx) {
     if ( $ctx->is_plat('macosx') && $ctx->is_arch('x64') && $ctx->is_static ) {
         my $inc = File::Spec->catdir( $ctx->stage_dir, 'include' );
         my $lib = File::Spec->catdir( $ctx->stage_dir, 'lib' );
@@ -135,7 +135,7 @@ build sub ($ctx) {
     }
     $ctx->cmake_install( \@configs );
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->check_cxxsnippets(
         <<'CPP',
 #include <raylib.h>

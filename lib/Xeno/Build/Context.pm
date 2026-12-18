@@ -157,6 +157,7 @@ class Xeno::Build::Context {
     method add_frameworks   (@v) { push @$frameworks,   @v; }
     method add_libs         (@v) { push @$libs,         @v; }
     method add_syslinks     (@v) { push @$syslinks,     @v; }
+    method add_includedirs  (@v) { push @$include_dirs, @v; }
     method add_include_dirs (@v) { push @$include_dirs, @v; }
     method add_lib_dirs     (@v) { push @$lib_dirs,     @v; }
     method add_bin_dirs     (@v) { push @$bin_dirs,     @v; }
@@ -198,9 +199,19 @@ class Xeno::Build::Context {
         return $self->run( $bin, @args );
     }
 
-    method set_receipt_env ( $k, $v ) {
-        return $self unless defined $k && $k ne '';
-        $receipt_env->{$k} = ref($v) eq 'ARRAY' ? [ $v->@* ] : $v;
+    method set_receipt_env (@args) {
+        return $self unless @args;
+        if ( @args == 1 && ref( $args[0] ) eq 'HASH' ) {
+            @args = $args[0]->%*;
+        }
+        while ( @args >= 2 ) {
+            my ( $k, $v ) = ( shift @args, shift @args );
+            next unless defined $k && $k ne '';
+            $receipt_env->{$k} = ref($v) eq 'ARRAY' ? [ $v->@* ] : $v;
+        }
+        if ( @args == 1 ) {
+            die "set_receipt_env expects key/value pairs\n";
+        }
         return $self;
     }
 

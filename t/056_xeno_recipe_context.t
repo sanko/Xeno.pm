@@ -11,7 +11,7 @@ subtest 'Target predicates, options, and defensive copies' => sub {
     my $ctx = Xeno::Recipe::Context->new(
         abi              => $arm,
         host_abi         => $host,
-        version          => '1.2.3',
+        add_version      => '1.2.3',
         options          => { shared => false, mode => 'debug' },
         explicit_options => { shared => true }
     );

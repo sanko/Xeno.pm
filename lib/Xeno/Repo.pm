@@ -246,8 +246,12 @@ class Xeno::Repo v0.0.1 {
     method _find_cached_raw_recipe ( $pkg, $shard ) {
         for my $entry ( $repos->@* ) {
             my $dir = File::Spec->catdir( $self->raw_cache_dir( $entry->{name} ), $shard );
-            for my $ext (qw[pl pm]) {
-                my $p = File::Spec->catfile( $dir, "$pkg.$ext" );
+            for my $p (
+                File::Spec->catfile( $dir, $pkg, 'xenofile.pl' ),
+                File::Spec->catfile( $dir, $pkg, "$pkg.pl" ),
+                File::Spec->catfile( $dir, "$pkg.pl" ),
+                File::Spec->catfile( $dir, "$pkg.pm" )
+            ) {
                 return $p if -f $p;
             }
         }
@@ -266,12 +270,17 @@ class Xeno::Repo v0.0.1 {
         return undef unless validate_pkg_name($pkg);
         my $shard = $self->shard_for($pkg);
 
-        # Local override directories (sharded first, then flat)
+        # Local override directories (package-dir first, then sharded flat, then flat)
         for my $dir ( $self->local_dirs ) {
-            for my $ext (qw[pl pm]) {
-                for my $path ( File::Spec->catfile( $dir, $shard, "$pkg.$ext" ), File::Spec->catfile( $dir, "$pkg.$ext" ) ) {
-                    return $path if -f $path;
-                }
+            for my $path (
+                File::Spec->catfile( $dir, $shard, $pkg, 'xenofile.pl' ),
+                File::Spec->catfile( $dir, $shard, $pkg, "$pkg.pl" ),
+                File::Spec->catfile( $dir, $shard, "$pkg.pl" ),
+                File::Spec->catfile( $dir, $shard, "$pkg.pm" ),
+                File::Spec->catfile( $dir, "$pkg.pl" ),
+                File::Spec->catfile( $dir, "$pkg.pm" )
+            ) {
+                return $path if -f $path;
             }
         }
 
@@ -282,11 +291,15 @@ class Xeno::Repo v0.0.1 {
 
         # Check already-synced Git repositories (local or remote)
         for my $root ( $self->_repo_recipe_roots( %opts, auto_sync => false ) ) {
-            for my $ext (qw[pl pm]) {
-                my $path = File::Spec->catfile( $root, $shard, "$pkg.$ext" );
+            for my $path (
+                File::Spec->catfile( $root, $shard, $pkg, 'xenofile.pl' ),
+                File::Spec->catfile( $root, $shard, $pkg, "$pkg.pl" ),
+                File::Spec->catfile( $root, $shard, "$pkg.pl" ),
+                File::Spec->catfile( $root, $shard, "$pkg.pm" ),
+                File::Spec->catfile( $root, "$pkg.pl" ),
+                File::Spec->catfile( $root, "$pkg.pm" )
+            ) {
                 return $path if -f $path;
-                my $flat = File::Spec->catfile( $root, "$pkg.$ext" );
-                return $flat if -f $flat;
             }
         }
 
@@ -301,11 +314,15 @@ class Xeno::Repo v0.0.1 {
                 if ( -d $dir ) {
                     my $sub_recipes = File::Spec->catdir( $dir, 'recipes' );
                     my $root        = -d $sub_recipes ? $sub_recipes : $dir;
-                    for my $ext (qw[pl pm]) {
-                        my $path = File::Spec->catfile( $root, $shard, "$pkg.$ext" );
+                    for my $path (
+                        File::Spec->catfile( $root, $shard, $pkg, 'xenofile.pl' ),
+                        File::Spec->catfile( $root, $shard, $pkg, "$pkg.pl" ),
+                        File::Spec->catfile( $root, $shard, "$pkg.pl" ),
+                        File::Spec->catfile( $root, $shard, "$pkg.pm" ),
+                        File::Spec->catfile( $root, "$pkg.pl" ),
+                        File::Spec->catfile( $root, "$pkg.pm" )
+                    ) {
                         return $path if -f $path;
-                        my $flat = File::Spec->catfile( $root, "$pkg.$ext" );
-                        return $flat if -f $flat;
                     }
                 }
             }

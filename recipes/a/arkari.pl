@@ -5,7 +5,7 @@ kind 'toolchain';
 homepage 'https://github.com/KomiMoe/Arkari';
 description 'Yet another llvm based obfuscator based on goron.';
 license 'Apache-2.0';
-version '19.1.3' => sub ($ctx) {
+add_version '19.1.3' => sub ($ctx) {
     my $llvm_ver = '19.1.3';
     my $obf_ver  = '1.6.0';
     return {
@@ -15,11 +15,11 @@ version '19.1.3' => sub ($ctx) {
         format           => '7z'
     };
 };
-requires_tool '7z', when => { plat => 'windows' };
-build sub ($ctx) {
+add_tool_deps '7z', when => { plat => 'windows' };
+on_install sub ($ctx) {
     die "arkari only supports windows x64\n" unless $ctx->is_windows && $ctx->is_arch('x64');
     Xeno::Util::copy_tree( $ctx->src_dir, $ctx->stage_dir );
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->run( 'llvm-config', '--version' );
 };

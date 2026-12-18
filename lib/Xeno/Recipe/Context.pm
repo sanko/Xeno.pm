@@ -25,6 +25,9 @@ class Xeno::Recipe::Context v0.0.1 {
     field $frameworks    = [];
     field $libs          = [];
     field $syslinks      = [];
+    field $include_dirs  = [];
+    field $linkdirs      = [];
+    field $rpathdirs     = [];
     field $policies      = {};
     field $changed_opts  = {};
     field $receipt_env   = {};
@@ -98,6 +101,9 @@ class Xeno::Recipe::Context v0.0.1 {
     method frameworks ()          { $frameworks->@* }
     method libs ()                { $libs->@* }
     method syslinks ()            { $syslinks->@* }
+    method include_dirs ()        { $include_dirs->@* }
+    method linkdirs ()            { $linkdirs->@* }
+    method rpathdirs ()           { $rpathdirs->@* }
     method policies ()            { +{ $policies->%* } }
     method policy ($name)         { $policies->{$name} }
 
@@ -119,9 +125,19 @@ class Xeno::Recipe::Context v0.0.1 {
         return $self;
     }
 
-    method set_receipt_env ( $k, $v ) {
-        return $self unless defined $k && $k ne '';
-        $receipt_env->{$k} = ref($v) eq 'ARRAY' ? [ $v->@* ] : $v;
+    method set_receipt_env (@args) {
+        return $self unless @args;
+        if ( @args == 1 && ref( $args[0] ) eq 'HASH' ) {
+            @args = $args[0]->%*;
+        }
+        while ( @args >= 2 ) {
+            my ( $k, $v ) = ( shift @args, shift @args );
+            next unless defined $k && $k ne '';
+            $receipt_env->{$k} = ref($v) eq 'ARRAY' ? [ $v->@* ] : $v;
+        }
+        if ( @args == 1 ) {
+            die "set_receipt_env expects key/value pairs\n";
+        }
         return $self;
     }
     my sub parse_dep_args (@args) {
@@ -169,6 +185,7 @@ class Xeno::Recipe::Context v0.0.1 {
     }
     method add_dep (@args) { $self->add_requires(@args) }
 
+    method dep ( $name = undef ) { return undef }
     method add_requires_tool (@args) {
         my ($specs) = parse_dep_args(@args);
         push @$requires_tool, @$specs;
@@ -183,15 +200,20 @@ class Xeno::Recipe::Context v0.0.1 {
     method add_conflicts (@specs) {
         push @$conflicts, map { $_ isa Xeno::Spec ? $_ : Xeno::Spec->parse($_) } @specs;
     }
-    method add_cflags     (@v) { push @$cflags,     @v; $self }
-    method add_cxxflags   (@v) { push @$cxxflags,   @v; $self }
-    method add_cxflags    (@v) { push @$cflags,     @v; push @$cxxflags, @v; $self }
-    method add_defines    (@v) { push @$defines,    @v; $self }
-    method add_ldflags    (@v) { push @$ldflags,    @v; $self }
-    method add_frameworks (@v) { push @$frameworks, @v; $self }
-    method add_libs       (@v) { push @$libs,       @v; $self }
-    method add_links      (@v) { push @$libs,       @v; $self }
-    method add_syslinks   (@v) { push @$syslinks,   @v; $self }
+    method add_cflags       (@v)       { push @$cflags,       @v; $self }
+    method add_cxxflags     (@v)       { push @$cxxflags,     @v; $self }
+    method add_cxflags      (@v)       { push @$cflags,       @v; push @$cxxflags, @v; $self }
+    method add_defines      (@v)       { push @$defines,      @v; $self }
+    method add_ldflags      (@v)       { push @$ldflags,      @v; $self }
+    method add_frameworks   (@v)       { push @$frameworks,   @v; $self }
+    method add_libs         (@v)       { push @$libs,         @v; $self }
+    method add_links        (@v)       { push @$libs,         @v; $self }
+    method add_syslinks     (@v)       { push @$syslinks,     @v; $self }
+    method add_includedirs  (@v)       { push @$include_dirs, @v; $self }
+    method add_include_dirs (@v)       { push @$include_dirs, @v; $self }
+    method add_linkdirs     (@v)       { push @$linkdirs,     @v; $self }
+    method add_rpathdirs    (@v)       { push @$rpathdirs,    @v; $self }
+    method add_runenvs      ( $k, @v ) { $self->add_pathenv( $k, @v ) }
 
     method add_pathenv ( $k, @dirs ) {
         return $self unless defined $k && $k ne '' && @dirs;

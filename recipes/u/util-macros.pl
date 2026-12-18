@@ -7,8 +7,8 @@ description 'X.Org: Set of common autoconf macros used by X.Org packages';
 license 'MIT';
 driver 'autotools';
 #
-urls 'https://xorg.freedesktop.org/archive/individual/util/util-macros-$(version).tar.gz';
-version '1.20.2' => '4840dd67634f19b22a014a511679093aa899479e0a02a4fc3608d4b3970b5514';
+add_urls 'https://xorg.freedesktop.org/archive/individual/util/util-macros-$(version).tar.gz';
+add_version '1.20.2' => '4840dd67634f19b22a014a511679093aa899479e0a02a4fc3608d4b3970b5514';
 #
-extsources 'pkgconfig::xorg-macros', 'apt::xutils-dev', when => { plat => 'linux' };
-extsources 'brew::util-macros', when => { plat => 'macosx' };
+add_extsources 'pkgconfig::xorg-macros', 'apt::xutils-dev', when => { plat => 'linux' };
+add_extsources 'brew::util-macros', when => { plat => 'macosx' };

@@ -5,7 +5,7 @@ name 'iverilog';
 kind 'toolchain';
 homepage 'https://steveicarus.github.io/iverilog/';
 description 'Icarus Verilog';
-version '2022.6.11' => sub ($ctx) {
+add_version '2022.6.11' => sub ($ctx) {
     if ( $ctx->is_windows ) {
         return {
             url              => 'https://github.com/xmake-mirror/iverilog-windows/releases/download/2022.6.11/iverilog-2022.6.11.zip',
@@ -18,8 +18,8 @@ version '2022.6.11' => sub ($ctx) {
         ref     => 'v12_0',                                         # or HEAD/default branch
     };
 };
-requires_tool qw[autoconf automake libtool flex bison gperf], when => sub ($ctx) { !$ctx->is_windows };
-build sub ($ctx) {
+add_tool_deps qw[autoconf automake libtool flex bison gperf], when => sub ($ctx) { !$ctx->is_windows };
+on_install sub ($ctx) {
     if ( $ctx->is_windows ) {
         Xeno::Util::copy_tree( $ctx->src_dir, $ctx->stage_dir );
     }
@@ -28,7 +28,7 @@ build sub ($ctx) {
         $ctx->autotools_install;
     }
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     my $vl = File::Spec->catfile( $ctx->build_dir, 'hello.vl' );
     Xeno::Util::write_text( $vl, <<'VL' );
 module main();

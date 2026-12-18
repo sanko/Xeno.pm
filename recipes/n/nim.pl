@@ -5,7 +5,7 @@ name 'nim';
 kind 'toolchain';
 homepage 'https://nim-lang.org/';
 description 'Nim is a statically typed compiled systems programming language';
-version '2.0.2' => sub ($ctx) {
+add_version '2.0.2' => sub ($ctx) {
     if ( $ctx->is_windows && $ctx->is_arch('x64') ) {
         return {
             url              => 'https://nim-lang.org/download/nim-2.0.2_x64.zip',
@@ -19,7 +19,7 @@ version '2.0.2' => sub ($ctx) {
         strip_components => 1
     };
 };
-build sub ($ctx) {
+on_install sub ($ctx) {
     if ( $ctx->is_windows && !$ctx->is_arch('x64') && !$ctx->is_arch('x86') ) {
         Xeno::Util::copy_tree( $ctx->src_dir, $ctx->stage_dir );
     }
@@ -31,7 +31,7 @@ build sub ($ctx) {
         Xeno::Util::copy_tree( $ctx->src_dir, $ctx->stage_dir );
     }
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->run( 'nim',    '--version' );
     $ctx->run( 'nimble', '--version' );
 };

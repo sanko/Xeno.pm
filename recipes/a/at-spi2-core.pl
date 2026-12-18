@@ -8,7 +8,7 @@ description 'Contains the DBus interface definitions for AT-SPI - the core of an
 license 'LGPL-2.1';
 git_url 'https://gitlab.gnome.org/GNOME/at-spi2-core.git';
 driver 'meson';
-version '2.53.90' => sub ($ctx) {
+add_version '2.53.90' => sub ($ctx) {
     ( my $tag_ver = $ctx->version ) =~ s/\./_/g;
     return [
         {   url    => "https://gitlab.gnome.org/GNOME/at-spi2-core/-/archive/AT_SPI2_CORE_$tag_ver/at-spi2-core-AT_SPI2_CORE_$tag_ver.tar.gz",
@@ -18,12 +18,12 @@ version '2.53.90' => sub ($ctx) {
         { git_url => 'https://gitlab.gnome.org/GNOME/at-spi2-core.git', ref => "AT_SPI2_CORE_$tag_ver" }
     ];
 };
-requires_tool qw[meson ninja pkg-config];
-requires qw[glib dbus libx11 libxtst libxi libxml2];
+add_tool_deps qw[meson ninja pkg-config];
+add_deps qw[glib dbus libx11 libxtst libxi libxml2];
 on_load sub ($ctx) {
     $ctx->add_libs(qw[atk-bridge-2.0 atspi atk-1.0]);
 };
-build sub ($ctx) {
+on_install sub ($ctx) {
     $ctx->meson_install;
     for my $sub ( ['include'], [ 'include', 'at-spi-2.0' ], [ 'include', 'atk-1.0' ], [ 'include', 'at-spi2-atk', '2.0' ] ) {
         my $dir = File::Spec->catdir( $ctx->stage_dir, @$sub );
@@ -36,7 +36,7 @@ build sub ($ctx) {
         Xeno::Util::write_bytes( $pc, $txt );
     }
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->check_csnippets(<<'C');
 #include <atk-bridge.h>
 #include <atk/atk.h>

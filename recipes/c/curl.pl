@@ -10,23 +10,23 @@ homepage 'https://curl.se/';
 license 'curl';
 driver 'cmake';
 #
-extsources 'pacman::curl',              when => sub ($ctx) { $ctx->is_mingw };
-extsources 'apt::libcurl4-openssl-dev', 'pacman::curl', when => sub ($ctx) { $ctx->is_linux };
-extsources 'brew::curl',                when => sub ($ctx) { $ctx->is_darwin };
+add_extsources 'pacman::curl',              when => sub ($ctx) { $ctx->is_mingw };
+add_extsources 'apt::libcurl4-openssl-dev', 'pacman::curl', when => sub ($ctx) { $ctx->is_linux };
+add_extsources 'brew::curl',                when => sub ($ctx) { $ctx->is_darwin };
 #
-option 'shared' => ( type => 'bool', default => true, desc => 'Build shared library' );
+add_configs 'shared' => ( type => 'bool', default => true, desc => 'Build shared library' );
 #
-urls(
+add_urls(
     archive => [ 'https://github.com/curl/curl/releases/download/curl-8_9_1/curl-8.9.1.tar.gz', 'https://curl.se/download/curl-$(version).tar.gz' ],
     github  => 'https://github.com/curl/curl.git'
 );
 #
-version 'archive:8.9.1' => '291124a007ee5111997825940b3876b3048f7d31e73e9caa681b80fe48b2dcd5';
-version 'github:8.9.1'  => 'curl-8_9_1';
+add_version 'archive:8.9.1' => '291124a007ee5111997825940b3876b3048f7d31e73e9caa681b80fe48b2dcd5';
+add_version 'github:8.9.1'  => 'curl-8_9_1';
 #
-requires 'zlib@^1.2 || ^1.3';
-requires 'openssl@^3.0 || ^1.1';
-requires_tool 'cmake@>=3.16';
+add_deps 'zlib@^1.2 || ^1.3';
+add_deps 'openssl@^3.0 || ^1.1';
+add_tool_deps 'cmake@>=3.16';
 #
 on_load sub ($ctx) {
     if ( $ctx->is_plat('windows') ) {

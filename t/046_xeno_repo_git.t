@@ -27,9 +27,9 @@ subtest 'Sync and install recipe from an actual local Git repository' => sub {
         description 'A demonstration library for testing Xeno recipe repositories';
         license     'MIT';
 
-        version '1.0.0' => {};
+        add_version '1.0.0' => {};
 
-        build sub ($ctx) {
+        on_install sub ($ctx) {
             my $inc = File::Spec->catdir( $ctx->stage_dir, 'include' );
             my $lib = File::Spec->catdir( $ctx->stage_dir, 'lib' );
             Xeno::Util::ensure_dir($inc);
@@ -46,7 +46,7 @@ subtest 'Sync and install recipe from an actual local Git repository' => sub {
             $ctx->add_libs('xenodemo');
         };
 
-        test sub ($ctx) {
+        on_test sub ($ctx) {
             die "Missing xenodemo.h\n" unless -f File::Spec->catfile( $ctx->stage_dir, 'include', 'xenodemo.h' );
         };
         RECIPE

@@ -5,7 +5,7 @@ kind 'toolchain';
 homepage 'https://github.com/clice-io/xclang';
 description 'A relocatable Clang toolchain with bundled Linux and Windows sysroots';
 license 'Apache-2.0';
-version '23.1.2' => sub ($ctx) {
+add_version '23.1.2' => sub ($ctx) {
     my $os   = $ctx->is_windows     ? 'w64-mingw32' : $ctx->is_plat('macosx') ? 'apple-darwin' : 'unknown-linux-gnu';
     my $arch = $ctx->is_arch('a64') ? 'aarch64'     : 'x86_64';
     return {
@@ -17,10 +17,10 @@ version '23.1.2' => sub ($ctx) {
 on_load sub ($ctx) {
     $ctx->add_pathenv( 'PATH', 'bin' );
 };
-build sub ($ctx) {
+on_install sub ($ctx) {
     Xeno::Util::copy_tree( $ctx->src_dir, $ctx->stage_dir );
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->run( 'xclang',  '--version' );
     $ctx->run( 'clang++', '--version' );
     $ctx->run( 'llvm-ar', '--version' );

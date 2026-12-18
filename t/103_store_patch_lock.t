@@ -54,7 +54,7 @@ subtest 'Xeno::Store relocation, export/import, scan, and GC' => sub {
     Xeno::Util::write_bytes( File::Spec->catfile( $work->{stage}, 'include', 'a.h' ), '/* h */' );
     my $draft = Xeno::Receipt->new(
         name         => 'pkgA',
-        version      => '1.0.0',
+        add_version  => '1.0.0',
         kind         => 'library',
         source       => 'sandbox',
         provider     => 'recipe',

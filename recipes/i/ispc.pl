@@ -5,7 +5,7 @@ kind 'toolchain';
 homepage 'https://ispc.github.io/';
 description 'Intel Implicit SPMD Program Compiler';
 license 'BSD-3-Clause';
-version '1.28.2' => sub ($ctx) {
+add_version '1.28.2' => sub ($ctx) {
     my $v = '1.28.2';
     if ( $ctx->is_windows ) {
         return {
@@ -34,9 +34,9 @@ version '1.28.2' => sub ($ctx) {
         };
     }
 };
-build sub ($ctx) {
+on_install sub ($ctx) {
     Xeno::Util::copy_tree( $ctx->src_dir, $ctx->stage_dir );
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->run( 'ispc', '--version' );
 };

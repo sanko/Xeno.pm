@@ -10,9 +10,9 @@ name 'lame';
 homepage 'https://lame.sourceforge.io/';
 description 'High quality MPEG Audio Layer III (MP3) encoder';
 license 'LGPL-2.0-or-later';
-urls 'https://downloads.sourceforge.net/project/lame/lame/$(version)/lame-$(version).tar.gz';
-version '3.100' => 'ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e';
-requires_tool 'nasm';
+add_urls 'https://downloads.sourceforge.net/project/lame/lame/$(version)/lame-$(version).tar.gz';
+add_version '3.100' => 'ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e';
+add_tool_deps 'nasm';
 my sub replace_in_file ( $path, $old, $new, $is_regex = false ) {
     return unless -f $path;
     my $txt = Xeno::Util::read_bytes($path);
@@ -24,7 +24,7 @@ my sub replace_in_file ( $path, $old, $new, $is_regex = false ) {
     }
     Xeno::Util::write_bytes( $path, $txt );
 }
-build sub ($ctx) {
+on_install sub ($ctx) {
     my $src = $ctx->src_dir;
     if ( $ctx->is_windows && $ctx->is_msvc ) {
         my $mf = File::Spec->catfile( $src, 'Makefile.MSVC' );
@@ -74,7 +74,7 @@ build sub ($ctx) {
         $ctx->autotools_install( ['--enable-nasm'] );
     }
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->check_csnippets(<<'C');
 #include <lame/lame.h>
 int main(void) {

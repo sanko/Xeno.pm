@@ -5,7 +5,7 @@ name 'ifort';
 kind 'toolchain';
 homepage 'https://www.intel.com/content/www/us/en/developer/tools/oneapi/fortran-compiler.html';
 description 'The Fortran Compiler provided by Intel';
-version '2021.4.0+3224' => sub ($ctx) {
+add_version '2021.4.0+3224' => sub ($ctx) {
     ( my $v = $ctx->version ) =~ s/\+/\./g;
     if ( $ctx->is_linux ) {
         return {
@@ -38,7 +38,7 @@ on_load sub ($ctx) {
     $ctx->add_pathenv( 'LD_LIBRARY_PATH', $libdir );
     $ctx->set_receipt_env( PATH => [$bindir], LD_LIBRARY_PATH => [$libdir] );
 };
-build sub ($ctx) {
+on_install sub ($ctx) {
     my $homedir = File::Spec->catdir( $ctx->build_dir, 'home' );
     make_path($homedir);
     $ctx->set_env( HOME => $homedir );
@@ -67,6 +67,6 @@ build sub ($ctx) {
         qx(hdiutil detach "$mount" >/dev/null 2>&1);
     }
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->run( 'ifort', '--version' );
 };

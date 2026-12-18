@@ -5,7 +5,7 @@ kind 'toolchain';
 homepage 'https://ziglang.org';
 description 'Zig is a general-purpose programming language and toolchain for maintaining robust, optimal, and reusable software.';
 license 'MIT';
-version '0.13.0' => sub ($ctx) {
+add_version '0.13.0' => sub ($ctx) {
     my $os   = $ctx->is_windows     ? 'windows' : $ctx->is_plat('macosx') ? 'macos' : 'linux';
     my $arch = $ctx->is_arch('a64') ? 'aarch64' : 'x86_64';
     my $ext  = $ctx->is_windows     ? 'zip'     : 'tar.xz';
@@ -15,9 +15,9 @@ version '0.13.0' => sub ($ctx) {
         strip_components => 1
     };
 };
-build sub ($ctx) {
+on_install sub ($ctx) {
     Xeno::Util::copy_tree( $ctx->src_dir, $ctx->stage_dir );
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->run( 'zig', 'version' );
 };

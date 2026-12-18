@@ -5,7 +5,7 @@ name 'kotlin-native';
 kind 'toolchain';
 homepage 'https://kotlinlang.org';
 description 'The Kotlin Programming Language (Native Prebuilt)';
-version '2.1.21' => sub ($ctx) {
+add_version '2.1.21' => sub ($ctx) {
     my $v = '2.1.21';
     if ( $ctx->is_windows && $ctx->is_arch('x64') ) {
         return {
@@ -32,7 +32,7 @@ version '2.1.21' => sub ($ctx) {
         };
     }
 };
-requires 'openjdk';
+add_deps 'openjdk';
 on_load sub ($ctx) {
     $ctx->add_pathenv( 'PATH', 'bin' );
     if ( my $openjdk = $ctx->dep('openjdk') ) {
@@ -41,10 +41,10 @@ on_load sub ($ctx) {
         }
     }
 };
-build sub ($ctx) {
+on_install sub ($ctx) {
     Xeno::Util::copy_tree( $ctx->src_dir, $ctx->stage_dir );
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     my $kt = File::Spec->catfile( $ctx->build_dir, 'hello.kt' );
     Xeno::Util::write_text( $kt, <<'KT' );
 fun main() {

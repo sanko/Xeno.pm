@@ -6,7 +6,7 @@ kind 'binary';
 homepage 'https://github.com/miurahr/aqtinstall';
 description 'aqt: Another (unofficial) Qt CLI Installer on multi-platforms';
 license 'MIT';
-version '3.3.0' => sub ($ctx) {
+add_version '3.3.0' => sub ($ctx) {
     if ( $ctx->is_windows ) {
         my $suf = $ctx->is_arch(qw[x64 x86_64]) ? 'aqt_x64.exe' : 'aqt_x86.exe';
         return {
@@ -24,9 +24,9 @@ version '3.3.0' => sub ($ctx) {
     }
     return {};
 };
-requires 'python@>=3.6', when => sub ($ctx) { !$ctx->is_windows && !$ctx->is_plat('macosx') };
-requires_tool '7z', when => sub ($ctx) { !$ctx->is_windows && !$ctx->is_plat('macosx') };
-build sub ($ctx) {
+add_deps 'python@>=3.6', when => sub ($ctx) { !$ctx->is_windows && !$ctx->is_plat('macosx') };
+add_tool_deps '7z', when => sub ($ctx) { !$ctx->is_windows && !$ctx->is_plat('macosx') };
+on_install sub ($ctx) {
     my $bin = File::Spec->catdir( $ctx->stage_dir, 'bin' );
     make_path($bin);
     if ( $ctx->is_windows ) {
@@ -46,6 +46,6 @@ build sub ($ctx) {
         make_path($pbin);
     }
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->run( 'aqt', '-h' );
 };

@@ -5,7 +5,7 @@ kind 'toolchain';
 homepage 'https://github.com/espressif/crosstool-NG';
 description 'crosstool-NG with support for Xtensa';
 license 'GPL-3.0-with-GCC-exception';
-version '15.2.0' => sub ($ctx) {
+add_version '15.2.0' => sub ($ctx) {
     my $os   = $ctx->is_windows     ? 'windows' : $ctx->is_plat('macosx') ? 'macosx' : 'linux';
     my $arch = $ctx->is_arch('a64') ? 'arm64'   : $ctx->is_arch('a32')    ? 'armel'  : 'x86_64';
     my $suf
@@ -18,10 +18,10 @@ version '15.2.0' => sub ($ctx) {
         strip_components => 1
     };
 };
-build sub ($ctx) {
+on_install sub ($ctx) {
     Xeno::Util::copy_tree( $ctx->src_dir, $ctx->stage_dir );
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     my $gcc = 'xtensa-esp-elf-gcc' . ( $ctx->is_windows ? '.exe' : '' );
     $ctx->run( $gcc, '--version' );
 };

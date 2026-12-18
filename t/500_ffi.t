@@ -33,9 +33,9 @@ print {$fh1} <<~'RECIPE';
         name 'tinymath';
         kind 'library';
         driver 'custom';
-        version '1.0.0' => {};
+        add_version '1.0.0' => {};
 
-        build sub ($ctx) {
+        on_install sub ($ctx) {
             require ExtUtils::CBuilder;
             my $inc = File::Spec->catdir( $ctx->stage_dir, 'include' );
             my $lib = File::Spec->catdir( $ctx->stage_dir, 'lib' );
@@ -102,10 +102,10 @@ print {$fh2} <<~'RECIPE';
         name 'tinycalc';
         kind 'library';
         driver 'custom';
-        version '1.0.0' => {};
-        requires 'tinymath';
+        add_version '1.0.0' => {};
+        add_deps 'tinymath';
 
-        build sub ($ctx) {
+        on_install sub ($ctx) {
             require ExtUtils::CBuilder;
             my $dep = $ctx->dep('tinymath') // die "Missing tinymath dep\n";
             my $inc = File::Spec->catdir( $ctx->stage_dir, 'include' );

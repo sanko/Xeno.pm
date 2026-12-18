@@ -5,7 +5,7 @@ name 'ti-cgt';
 kind 'toolchain';
 homepage 'https://www.ti.com';
 description 'TI CGT (code generate tool) are TI compilers for TI C2000 DSP, TI C6000 DSP, TI Arm board.';
-version '8.3.13' => sub ($ctx) {
+add_version '8.3.13' => sub ($ctx) {
     my $os = $ctx->is_windows ? 'windows-x64' : 'linux-x64';
     return {
         url =>
@@ -14,7 +14,7 @@ version '8.3.13' => sub ($ctx) {
         strip_components => 0
     };
 };
-build sub ($ctx) {
+on_install sub ($ctx) {
     my @installer = glob( File::Spec->catfile( $ctx->src_dir, '*.exe' ) );
     push @installer, glob( File::Spec->catfile( $ctx->src_dir, '*.bin' ) );
     die "TI installer not found\n" unless @installer;
@@ -26,6 +26,6 @@ build sub ($ctx) {
         Xeno::Util::copy_tree( $d, File::Spec->catdir( $ctx->stage_dir, $sub ) ) if -d $d;
     }
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->run( 'cl6x', '-h', 'Include' );
 };

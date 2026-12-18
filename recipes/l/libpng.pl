@@ -10,13 +10,13 @@ homepage 'http://www.libpng.org/pub/png/libpng.html';
 license 'libpng-2.0';
 driver 'cmake';
 #
-extsources 'pacman::libpng',  when => sub ($ctx) { $ctx->is_mingw };
-extsources 'apt::libpng-dev', 'pacman::libpng', when => sub ($ctx) { $ctx->is_linux };
-extsources 'brew::libpng',    when => sub ($ctx) { $ctx->is_darwin };
+add_extsources 'pacman::libpng',  when => sub ($ctx) { $ctx->is_mingw };
+add_extsources 'apt::libpng-dev', 'pacman::libpng', when => sub ($ctx) { $ctx->is_linux };
+add_extsources 'brew::libpng',    when => sub ($ctx) { $ctx->is_darwin };
 #
-option 'shared' => ( type => 'bool', default => true, desc => 'Build shared library' );
+add_configs 'shared' => ( type => 'bool', default => true, desc => 'Build shared library' );
 #
-urls(
+add_urls(
     archive => [
         'https://downloads.sourceforge.net/project/libpng/libpng16/$(version)/libpng-$(version).tar.gz',
         'https://github.com/pnggroup/libpng/releases/download/v$(version)/libpng-$(version).tar.gz'
@@ -24,11 +24,11 @@ urls(
     github => 'https://github.com/pnggroup/libpng.git'
 );
 #
-version 'archive:1.6.44' => '8c25a7792099a0089fa1cc76c94260d0bb3f1ec52b93671b572f8bb61577b732';
-version 'github:1.6.44'  => 'v1.6.44';
+add_version 'archive:1.6.44' => '8c25a7792099a0089fa1cc76c94260d0bb3f1ec52b93671b572f8bb61577b732';
+add_version 'github:1.6.44'  => 'v1.6.44';
 #
-requires 'zlib@^1.2 || ^1.3';
-requires_tool 'cmake@>=3.16';
+add_deps 'zlib@^1.2 || ^1.3';
+add_tool_deps 'cmake@>=3.16';
 #
 on_load sub ($ctx) {
     if ( $ctx->is_plat('windows') ) {

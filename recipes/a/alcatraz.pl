@@ -6,11 +6,11 @@ kind 'binary';
 homepage 'https://github.com/weak1337/Alcatraz';
 description 'x64 binary obfuscator';
 git_url 'https://github.com/weak1337/Alcatraz.git';
-urls 'https://github.com/weak1337/Alcatraz.git';
-version '2023.07.14' => '739e65ebadaeb3f8206fb2199700725331465abb';
-requires_tool 'xmake';
-requires qw[asmjit zydis];
-build sub ($ctx) {
+add_urls 'https://github.com/weak1337/Alcatraz.git';
+add_version '2023.07.14' => '739e65ebadaeb3f8206fb2199700725331465abb';
+add_tool_deps 'xmake';
+add_deps qw[asmjit zydis];
+on_install sub ($ctx) {
     my $obf = File::Spec->catfile( $ctx->src_dir, 'Alcatraz', 'obfuscator', 'obfuscator.cpp' );
     if ( -f $obf ) {
         my $txt = Xeno::Util::read_bytes($obf);
@@ -33,6 +33,6 @@ LUA
     $ctx->run_src( $xmake, 'build',   '-y', '-j', $ctx->jobs );
     $ctx->run_src( $xmake, 'install', '-y', '-o', $ctx->stage_dir );
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->run('alcatraz');
 };

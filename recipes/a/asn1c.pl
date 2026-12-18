@@ -5,13 +5,13 @@ kind 'binary';
 homepage 'http://lionet.info/asn1c/';
 description 'The ASN.1 Compiler';
 driver 'autotools';
-urls 'https://github.com/vlm/asn1c/archive/refs/tags/$(version).tar.gz';
-version 'v0.9.29' => 'cdcfa0638d9657da3b114ceef3d6c9919e9e1e4da0de49456f8d9e398826d5ab';
-requires_tool qw[autoconf automake libtool];
-build sub ($ctx) {
+add_urls 'https://github.com/vlm/asn1c/archive/refs/tags/$(version).tar.gz';
+add_version 'v0.9.29' => 'cdcfa0638d9657da3b114ceef3d6c9919e9e1e4da0de49456f8d9e398826d5ab';
+add_tool_deps qw[autoconf automake libtool];
+on_install sub ($ctx) {
     $ctx->autotools_install( [ '--mandir=' . File::Spec->catdir( $ctx->stage_dir, 'man' ) ] );
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     my $asn = File::Spec->catfile( $ctx->build_dir, 'test.asn1' );
     Xeno::Util::write_text( $asn, <<'ASN' );
 MyModule DEFINITIONS ::=

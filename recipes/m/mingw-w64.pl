@@ -5,7 +5,7 @@ kind 'toolchain';
 homepage 'https://sourceforge.net/projects/mingw-w64/';
 description
     'The mingw-w64 project is a complete runtime environment for gcc to support binaries native to Windows 64-bit and 32-bit operating systems.';
-version '15.2.0' => sub ($ctx) {
+add_version '15.2.0' => sub ($ctx) {
     my $is_x86 = $ctx->is_arch('x86');
     my $fn     = $is_x86 ? '15.2.0-rt_v13-rev0/i686-15.2.0-release-posix-dwarf-ucrt-rt_v13-rev0' :
         '15.2.0-rt_v13-rev0/x86_64-15.2.0-release-posix-seh-ucrt-rt_v13-rev0';
@@ -17,11 +17,11 @@ version '15.2.0' => sub ($ctx) {
         format           => '7z'
     };
 };
-requires_tool '7z', when => { plat => 'windows' };
-build sub ($ctx) {
+add_tool_deps '7z', when => { plat => 'windows' };
+on_install sub ($ctx) {
     Xeno::Util::copy_tree( $ctx->src_dir, $ctx->stage_dir );
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->run( 'gcc',      '-v' );
     $ctx->run( 'gfortran', '-v' );
 };

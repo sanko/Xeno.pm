@@ -600,8 +600,17 @@ class Xeno::Build {
                     Xeno::Patch->apply_text( $p->{content}, $target, strip => $strip, reverse => $reverse );
                 }
                 elsif ( defined $p->{path} ) {
+                    my $pfile = $p->{path};
+                    # Resolve relative recipe-local assets against the recipe directory.
+                    if ( defined $pfile && $pfile ne '' && !File::Spec->file_name_is_absolute($pfile) && !-e $pfile ) {
+                        my $rfile = $recipe->file_path;
+                        if ( defined $rfile && $rfile ne '' ) {
+                            my $cand = File::Spec->catfile( File::Basename::dirname($rfile), $pfile );
+                            $pfile = $cand if -e $cand;
+                        }
+                    }
                     $self->_apply_patch_item(
-                        $p->{path}, $target,
+                        $pfile, $target,
                         strip    => $strip,
                         reverse  => $reverse,
                         work_dir => $work->{bld},

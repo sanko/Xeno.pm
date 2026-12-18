@@ -9,18 +9,18 @@ description 'Simple DirectMedia Layer';
 homepage 'https://www.libsdl.org/';
 license 'zlib';
 #
-extsources 'pacman::SDL3', when => sub ($ctx) { $ctx->is_mingw && $ctx->is_subhost('msys') };
-extsources 'pacman::sdl3', 'apt::libsdl3-dev', when => sub ($ctx) { $ctx->is_linux };
-extsources 'brew::sdl3',   when => sub ($ctx) { $ctx->is_darwin };
+add_extsources 'pacman::SDL3', when => sub ($ctx) { $ctx->is_mingw && $ctx->is_subhost('msys') };
+add_extsources 'pacman::sdl3', 'apt::libsdl3-dev', when => sub ($ctx) { $ctx->is_linux };
+add_extsources 'brew::sdl3',   when => sub ($ctx) { $ctx->is_darwin };
 #
-option 'shared'         => ( type => 'bool',     default => true, desc => 'Build shared library' );
-option 'x11'            => ( type => 'tristate', default => 'auto', desc => 'Enables X11 support' );
-option 'x11_shared'     => ( type => 'bool',     default => true, desc => 'Dynamically load X11 support' );
-option 'wayland'        => ( type => 'tristate', default => 'auto', desc => 'Enables Wayland support' );
-option 'wayland_shared' => ( type => 'bool',     default => true,  desc => 'Dynamically load Wayland support' );
-option 'threads'        => ( type => 'bool',     default => false, desc => 'Enables pthread support (WASM)' );
+add_configs 'shared'         => ( type => 'bool',     default => true, desc => 'Build shared library' );
+add_configs 'x11'            => ( type => 'tristate', default => 'auto', desc => 'Enables X11 support' );
+add_configs 'x11_shared'     => ( type => 'bool',     default => true, desc => 'Dynamically load X11 support' );
+add_configs 'wayland'        => ( type => 'tristate', default => 'auto', desc => 'Enables Wayland support' );
+add_configs 'wayland_shared' => ( type => 'bool',     default => true,  desc => 'Dynamically load Wayland support' );
+add_configs 'threads'        => ( type => 'bool',     default => false, desc => 'Enables pthread support (WASM)' );
 #
-urls(
+add_urls(
     archive => [
         'https://www.libsdl.org/release/SDL3-$(version).zip',
         'https://github.com/libsdl-org/SDL/releases/download/release-$(version)/SDL3-$(version).zip'
@@ -28,38 +28,38 @@ urls(
     github => 'https://github.com/libsdl-org/SDL.git'
 );
 #
-version 'archive:3.4.20' => '9850235fa6c9e99631dbe6f30dd620e4fba2e9c879b551a8c479e505e9e3f617';
-version 'archive:3.4.16' => '5f399fdfbc040169ef4418a3cb99ccc5a0641681f7ccc1da66eeec3c97fa4076';
-version 'archive:3.4.12' => '3d4de8967a49c0451e775a0c1e9022092c19fdef41ba38a83fcf031c5a6496e2';
-version 'archive:3.4.4'  => '6bd4fbb665f77899a488b381c5b6e9681fc57c60b669738f985fea714f3456c5';
-version 'archive:3.4.2'  => '4954d436c95c42aa258d4eb3fb95f8ecc5d7a3dc411f0f41ac2692d34b9b9e9c';
-version 'archive:3.4.0'  => '9ac2debb493e0d3e13dbd2729fb91f4bfeb00a0f4dff5e04b73cc9bac276b38d';
-version 'archive:3.2.28' => '24a30069af514a6c6b773bdc8ccca8b321661b251381acc1daeebf8c8f4a109a';
-version 'archive:3.2.26' => '739356eef1192fff9d641c320a8f5ef4a10506b8927def4b9ceb764c7e947369';
-version 'archive:3.2.22' => '3d60068b1e5c83c66bb14c325dfef46f8fcc380735b4591de6f5e7b9738929d1';
-version 'archive:3.2.16' => '0cc7430fb827c1f843e31b8b26ba7f083b1eeb8f6315a65d3744fd4d25b6c373';
-version 'archive:3.2.14' => '46a17d3ea71fe2580a7f43ca7da286c5b9106dd761e2fd5533bb113e5d86b633';
-version 'archive:3.2.10' => '01d9ab20fc071b076be91df5396b464b4ef159e93b2b2addda1cc36750fc1f29';
-version 'archive:3.2.8'  => '7f8ff5c8246db4145301bc122601a5f8cef25ee2c326eddb3e88668849c61ddf';
-version 'archive:3.2.6'  => '665e5aa2a613affe099a38d61257ecc5ef4bf38b109d915147aa8b005399d68a';
-version 'archive:3.2.2'  => '58d8adc7068d38923f918e0bdaa9c4948f93d9ba204fe4de8cc6eaaf77ad6f82';
-version 'archive:3.2.0'  => 'abe7114fa42edcc8097856787fa5d37f256d97e365b71368b60764fe7c10e4f8';
+add_version 'archive:3.4.20' => '9850235fa6c9e99631dbe6f30dd620e4fba2e9c879b551a8c479e505e9e3f617';
+add_version 'archive:3.4.16' => '5f399fdfbc040169ef4418a3cb99ccc5a0641681f7ccc1da66eeec3c97fa4076';
+add_version 'archive:3.4.12' => '3d4de8967a49c0451e775a0c1e9022092c19fdef41ba38a83fcf031c5a6496e2';
+add_version 'archive:3.4.4'  => '6bd4fbb665f77899a488b381c5b6e9681fc57c60b669738f985fea714f3456c5';
+add_version 'archive:3.4.2'  => '4954d436c95c42aa258d4eb3fb95f8ecc5d7a3dc411f0f41ac2692d34b9b9e9c';
+add_version 'archive:3.4.0'  => '9ac2debb493e0d3e13dbd2729fb91f4bfeb00a0f4dff5e04b73cc9bac276b38d';
+add_version 'archive:3.2.28' => '24a30069af514a6c6b773bdc8ccca8b321661b251381acc1daeebf8c8f4a109a';
+add_version 'archive:3.2.26' => '739356eef1192fff9d641c320a8f5ef4a10506b8927def4b9ceb764c7e947369';
+add_version 'archive:3.2.22' => '3d60068b1e5c83c66bb14c325dfef46f8fcc380735b4591de6f5e7b9738929d1';
+add_version 'archive:3.2.16' => '0cc7430fb827c1f843e31b8b26ba7f083b1eeb8f6315a65d3744fd4d25b6c373';
+add_version 'archive:3.2.14' => '46a17d3ea71fe2580a7f43ca7da286c5b9106dd761e2fd5533bb113e5d86b633';
+add_version 'archive:3.2.10' => '01d9ab20fc071b076be91df5396b464b4ef159e93b2b2addda1cc36750fc1f29';
+add_version 'archive:3.2.8'  => '7f8ff5c8246db4145301bc122601a5f8cef25ee2c326eddb3e88668849c61ddf';
+add_version 'archive:3.2.6'  => '665e5aa2a613affe099a38d61257ecc5ef4bf38b109d915147aa8b005399d68a';
+add_version 'archive:3.2.2'  => '58d8adc7068d38923f918e0bdaa9c4948f93d9ba204fe4de8cc6eaaf77ad6f82';
+add_version 'archive:3.2.0'  => 'abe7114fa42edcc8097856787fa5d37f256d97e365b71368b60764fe7c10e4f8';
 #
-version 'github:3.4.20' => 'release-3.4.20';
-version 'github:3.4.16' => 'release-3.4.16';
-version 'github:3.4.12' => 'release-3.4.12';
-version 'github:3.4.4'  => 'release-3.4.4';
-version 'github:3.4.2'  => 'release-3.4.2';
-version 'github:3.4.0'  => 'release-3.4.0';
-version 'github:3.2.28' => 'release-3.2.28';
+add_version 'github:3.4.20' => 'release-3.4.20';
+add_version 'github:3.4.16' => 'release-3.4.16';
+add_version 'github:3.4.12' => 'release-3.4.12';
+add_version 'github:3.4.4'  => 'release-3.4.4';
+add_version 'github:3.4.2'  => 'release-3.4.2';
+add_version 'github:3.4.0'  => 'release-3.4.0';
+add_version 'github:3.2.28' => 'release-3.2.28';
 #
-version '3.2.18' => {
+add_version '3.2.18' => {
     url              => 'https://github.com/libsdl-org/SDL/releases/download/release-3.2.18/SDL3-3.2.18.tar.gz',
     sha256           => '1a775bde924397a8e0c08bfda198926c17be859d0288ad0dec1dea1b2ee04f8f',
     strip_components => 1
 };
 #
-requires_tool 'cmake@>=3.16';
+add_tool_deps 'cmake@>=3.16';
 #
 on_load sub ($ctx) {
     if ( $ctx->is_plat('windows') ) {

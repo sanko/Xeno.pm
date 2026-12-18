@@ -7,11 +7,11 @@ homepage 'https://verilator.org';
 description 'Verilator open-source SystemVerilog simulator and lint system';
 license 'LGPL-3.0';
 driver 'cmake';
-urls 'https://github.com/verilator/verilator/archive/refs/tags/$(version).tar.gz';
-version 'v5.054' => '18658731b46922ef660bcb650be0aa503d751e5c17eb9d4644fdfabb11835198';
-requires_tool 'cmake';
-requires qw[flex bison python@3.x];
-build sub ($ctx) {
+add_urls 'https://github.com/verilator/verilator/archive/refs/tags/$(version).tar.gz';
+add_version 'v5.054' => '18658731b46922ef660bcb650be0aa503d751e5c17eb9d4644fdfabb11835198';
+add_tool_deps 'cmake';
+add_deps qw[flex bison python@3.x];
+on_install sub ($ctx) {
     my @configs = (
         '-DOBJCACHE_ENABLED=OFF',                                         '-DDEBUG_AND_RELEASE_AND_COVERAGE=OFF',
         '-DCMAKE_BUILD_TYPE=' . ( $ctx->is_debug ? 'Debug' : 'Release' ), '-DBUILD_SHARED_LIBS=' . ( $ctx->is_shared ? 'ON' : 'OFF' )
@@ -20,6 +20,6 @@ build sub ($ctx) {
     $ctx->cmake_install( \@configs );
     $ctx->set_receipt_env( VERILATOR_ROOT => '.' );
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     $ctx->run( 'verilator', '--version' );
 };

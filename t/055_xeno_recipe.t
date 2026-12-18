@@ -44,12 +44,12 @@ subtest 'Isolated DSL loading, GitHub sugar, options, and lazy evaluation' => su
         github      'libsdl-org/SDL';
         driver      'cmake';
 
-        option shared  => { type => 'bool',     default => true };
-        option wayland => { type => 'tristate', default => 'auto' };
-        option backend => { type => 'enum',     values  => [qw/auto x11 wayland/], default => 'auto' };
-        option sdk_dir => { type => 'path',     default => undef };
+        add_configs shared  => { type => 'bool',     default => true };
+        add_configs wayland => { type => 'tristate', default => 'auto' };
+        add_configs backend => { type => 'enum',     values  => [qw/auto x11 wayland/], default => 'auto' };
+        add_configs sdk_dir => { type => 'path',     default => undef };
 
-        version '3.4.20' => [
+        add_version '3.4.20' => [
             sub ($ctx) {
                 return $ctx->is_plat('windows')
                     ? { github_release => 'SDL3-devel-3.4.20-VC.zip', release_tag => 'release-3.4.20', sha256 => 'winsha' }
@@ -57,11 +57,11 @@ subtest 'Isolated DSL loading, GitHub sugar, options, and lazy evaluation' => su
             },
             { github_archive => 'release-3.4.20', sha256 => 'srcsha', strip_components => 1 },
         ];
-        version '3.2.0' => { github_archive => 'release-3.2.0', sha256 => 'oldsha' };
+        add_version '3.2.0' => { github_archive => 'release-3.2.0', sha256 => 'oldsha' };
 
-        requires_tool 'cmake@>=3.25';
-        requires_tool 'ninja', when => { plat => 'windows' };
-        requires 'wayland@>=1.20', when => sub ($ctx) {
+        add_tool_deps 'cmake@>=3.25';
+        add_tool_deps 'ninja', when => { plat => 'windows' };
+        add_deps 'wayland@>=1.20', when => sub ($ctx) {
             $ctx->is_plat('linux') && $ctx->option('wayland') ne 'off';
         };
 
@@ -75,8 +75,8 @@ subtest 'Isolated DSL loading, GitHub sugar, options, and lazy evaluation' => su
         };
 
         my $built = 0;
-        build sub ($ctx) { $built++ };
-        test  sub ($ctx) { $built++ };
+        on_install sub ($ctx) { $built++ };
+        on_test sub ($ctx) { $built++ };
         END_RECIPE
     write_text( $rfile, $body );
     my $recipe = Xeno::Recipe->load_file($rfile);
