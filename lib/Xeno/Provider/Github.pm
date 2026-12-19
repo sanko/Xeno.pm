@@ -68,7 +68,7 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
         }
         elsif ( $arch eq 'a64' || $arch eq 'arm64' ) {
             return -1 if $name =~ /(?<![A-Za-z0-9])(?:x86_64|amd64|x64|i[3-6]86|x86_32|x86|win32)(?![A-Za-z0-9])/i;
-            $score += 40 if $name =~ /(?<![A-Za-z0-9])(?:arm64|aarch64)(?![A-Za-z0-9])/i;
+            $score += 40 if $name =~ /(?<![A-Za-z0-9])(?:arm64|aarch64|universal)(?![A-Za-z0-9])/i;
         }
         elsif ( $arch eq 'x86' ) {
             return -1 if $name =~ /(?<![A-Za-z0-9])(?:x86_64|amd64|x64|win64|arm64|aarch64)(?![A-Za-z0-9])/i;

@@ -173,7 +173,8 @@ class Xeno::Fetch v0.0.1 {
                 if ( !$res->{success} ) {
 
                     # Fall back to OS downloader if HTTP::Tiny lacks IO::Socket::SSL
-                    my $is_ssl_gap = ( $res->{status} // 0 ) == 599 && ( $res->{content} // '' ) =~ /IO::Socket::SSL|SSL/i;
+                    my $is_ssl_gap = ( $res->{status} // 0 ) == 599 &&
+                        ( ( $res->{content} // '' ) =~ /IO::Socket::SSL|SSL/i || ( $res->{reason} // '' ) =~ /IO::Socket::SSL|SSL/i );
                     if ( !defined($http_client) && $is_ssl_gap && $self->_download_via_os_tool( $url, $tmp ) ) {
 
                         # Fallback succeeded
