@@ -130,13 +130,22 @@ class Xeno::Fetch v0.0.1 {
 
     method _download_via_os_tool ( $url, $tmp_dest ) {
         if ( my $curl = find_bin( 'curl', $os ) ) {
-            return system( $curl, '-fsSL', '-o', $tmp_dest, $url ) == 0;
+            my @ca_opts;
+            for my $ca ( '/etc/ssl/cert.pem', '/etc/openssl/certs/ca-certificates.crt', '/usr/local/share/certs/ca-root-nss.crt' ) {
+                if ( -f $ca ) { push @ca_opts, '--cacert', $ca; last; }
+            }
+            return true if system( $curl, '-fsSL', @ca_opts, '-o', $tmp_dest, $url ) == 0;
         }
         if ( my $wget = find_bin( 'wget', $os ) ) {
-            return system( $wget, '-q', '-O', $tmp_dest, $url ) == 0;
+            return true if system( $wget, '-q', '-O', $tmp_dest, $url ) == 0;
         }
         if ( my $fetch = find_bin( 'fetch', $os ) ) {
-            return system( $fetch, '-q', '-o', $tmp_dest, $url ) == 0;
+            return true if system( $fetch, '-q', '-o', $tmp_dest, $url ) == 0;
+        }
+        if ( $os eq 'openbsd' || $os eq 'netbsd' ) {
+            if ( my $ftp = find_bin( 'ftp', $os ) ) {
+                return true if system( $ftp, '-Vo', $tmp_dest, $url ) == 0;
+            }
         }
         if ( Xeno::Util::is_windows_os($os) ) {
             if ( my $ps = find_bin( 'powershell', $os ) ) {
