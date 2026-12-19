@@ -142,6 +142,18 @@ class Xeno::Tool::Cmake v0.0.1 {
             push @cxxflags, $asan_flag;
             push @ldflags,  '-fsanitize=address' unless $abi->is_windows && !$abi->is_mingw;
         }
+        if ( !$ctx->is_windows ) {
+            my @sys_prefixes;
+            push @sys_prefixes, '/usr/X11R7' if $abi->os eq 'netbsd'  && -d '/usr/X11R7';
+            push @sys_prefixes, '/usr/X11R6' if $abi->os eq 'openbsd' && -d '/usr/X11R6';
+            push @sys_prefixes, '/usr/local' if -d '/usr/local';
+            if (@sys_prefixes) {
+                my $cur = $ctx->env->{CMAKE_PREFIX_PATH} // '';
+                my $sep = ':';
+                my $add = join( $sep, @sys_prefixes );
+                push @cfg, '-DCMAKE_PREFIX_PATH=' . ( $cur ne '' ? "$cur$sep$add" : $add ) unless grep {/\A-DCMAKE_PREFIX_PATH=/} @extra_args;
+            }
+        }
         push @cfg, '-DCMAKE_C_FLAGS=' . join( ' ', @cflags )              if @cflags   && !grep {/\A-DCMAKE_C_FLAGS=/} @extra_args;
         push @cfg, '-DCMAKE_CXX_FLAGS=' . join( ' ', @cxxflags )          if @cxxflags && !grep {/\A-DCMAKE_CXX_FLAGS=/} @extra_args;
         push @cfg, '-DCMAKE_SHARED_LINKER_FLAGS=' . join( ' ', @ldflags ) if @ldflags  && !grep {/\A-DCMAKE_SHARED_LINKER_FLAGS=/} @extra_args;

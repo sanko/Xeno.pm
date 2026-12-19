@@ -123,6 +123,8 @@ class Xeno::Probe v0.0.1 {
             my @multis   = $self->_linux_multiarch_tuples;
             push @dirs, ( map {"$root/usr/local/lib/$_/pkgconfig"} @multis ), "$root/usr/local/lib/pkgconfig", "$root/usr/local/share/pkgconfig",
                 ( map {"$root/usr/lib/$_/pkgconfig"} @multis ), "$root/usr/lib64/pkgconfig", "$root/usr/lib/pkgconfig", "$root/usr/share/pkgconfig";
+            push @dirs, "$root/usr/X11R7/lib/pkgconfig", "$root/usr/X11R7/share/pkgconfig" if $target_abi->os eq 'netbsd';
+            push @dirs, "$root/usr/X11R6/lib/pkgconfig", "$root/usr/X11R6/share/pkgconfig" if $target_abi->os eq 'openbsd';
         }
         elsif ( $target_abi->is_mingw && defined $ENV{MINGW_PREFIX} && $ENV{MINGW_PREFIX} ne '' ) {
             push @dirs, File::Spec->catdir( $ENV{MINGW_PREFIX}, 'lib', 'pkgconfig' ), File::Spec->catdir( $ENV{MINGW_PREFIX}, 'share', 'pkgconfig' );
@@ -139,7 +141,9 @@ class Xeno::Probe v0.0.1 {
         elsif ( !$target_abi->is_windows || defined $target_abi->sysroot ) {
             my $root = $self->_default_root;
             push @dirs, "$root/usr/local/include", "$root/usr/include";
-            push @dirs, '/opt/homebrew/include' if $target_abi->is_apple && !$target_abi->is_cross($host_abi);
+            push @dirs, "$root/usr/X11R7/include" if $target_abi->os eq 'netbsd';
+            push @dirs, "$root/usr/X11R6/include" if $target_abi->os eq 'openbsd';
+            push @dirs, '/opt/homebrew/include'   if $target_abi->is_apple && !$target_abi->is_cross($host_abi);
         }
         elsif ( $target_abi->is_mingw && defined $ENV{MINGW_PREFIX} && $ENV{MINGW_PREFIX} ne '' ) {
             push @dirs, File::Spec->catdir( $ENV{MINGW_PREFIX}, 'include' );
@@ -159,7 +163,9 @@ class Xeno::Probe v0.0.1 {
             my @multis   = $self->_linux_multiarch_tuples;
             push @dirs, ( map {"$root/usr/local/lib/$_"} @multis ), "$root/usr/local/lib", ( map {"$root/usr/lib/$_"} @multis ), "$root/usr/lib64",
                 "$root/usr/lib";
-            push @dirs, '/opt/homebrew/lib' if $target_abi->is_apple && !$target_abi->is_cross($host_abi);
+            push @dirs, "$root/usr/X11R7/lib" if $target_abi->os eq 'netbsd';
+            push @dirs, "$root/usr/X11R6/lib" if $target_abi->os eq 'openbsd';
+            push @dirs, '/opt/homebrew/lib'   if $target_abi->is_apple && !$target_abi->is_cross($host_abi);
         }
         elsif ( $target_abi->is_mingw && defined $ENV{MINGW_PREFIX} && $ENV{MINGW_PREFIX} ne '' ) {
             push @dirs, File::Spec->catdir( $ENV{MINGW_PREFIX}, 'lib' );
