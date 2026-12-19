@@ -412,10 +412,44 @@ subtest 'xeno shell, xeno upgrade, xeno cache push' => sub {
         PL
     reset_out();
     is $cli->run( 'upgrade', '--no-update', '--dry-run' ), 0, 'xeno upgrade --dry-run exited 0';
-    like $out, qr/upgrade\s+upgpkg\s+2\.0\.0/, 'dry-run detects available upgrade to 2.0.0';
+    like $out, qr[upgrade\s+upgpkg\s+2\.0\.0], 'dry-run detects available upgrade to 2.0.0';
     reset_out();
     is $cli->run( 'upgrade', '--no-update' ), 0, 'xeno upgrade exited 0';
-    like $out, qr/Upgraded upgpkg\@2\.0\.0/, 'upgraded pinned root to 2.0.0';
+    like $out, qr[Upgraded upgpkg\@2\.0\.0], 'upgraded pinned root to 2.0.0';
+};
+subtest 'per-command --help, -h, help <cmd>, and exec -- --help passthrough' => sub {
+    my $cli = Xeno::CLI->new( stdout => $out_fh, stderr => $err_fh );
+    reset_out();
+    is $cli->run( 'clean', '--help' ), 0, 'xeno clean --help exits 0';
+    like $out, qr[Usage: xeno clean \[options\]], 'clean usage printed';
+    like $out, qr[Command options \(clean\):],    'clean command options printed';
+    like $out, qr[--cache],                       'clean --cache documented';
+    reset_out();
+    is $cli->run( 'install', '-h' ), 0, 'xeno install -h exits 0';
+    like $out, qr[Usage: xeno install], 'install usage printed';
+    like $out, qr[--binary-cache],      'install --binary-cache documented';
+    reset_out();
+    is $cli->run( 'help', 'rm' ), 0, 'xeno help rm resolves alias to remove';
+    like $out, qr[Usage: xeno remove], 'remove usage printed for rm alias';
+    reset_err();
+    is $cli->run( 'help', 'no_such_cmd' ), 2, 'unknown help topic exits 2';
+    like $err, qr[Unknown help topic], 'unknown help topic error printed';
+
+    # Ensure '--help' after '--' in exec is NOT swallowed by CLI help
+    my $tmp  = tempdir( CLEANUP => 1 );
+    my $rdir = File::Spec->catdir( $tmp, 'recipes' );
+    ensure_dir($rdir);
+    write_text( File::Spec->catfile( $rdir, 'dummy.pl' ), "name 'dummy';\nkind 'header_only';\nadd_version '1.0' => {};\n" );
+    my $x = Xeno->new(
+        store       => Xeno::Store->new( root_dir => File::Spec->catdir( $tmp, 'store' ) ),
+        recipe_dirs => [$rdir],
+        repo_dir    => '',
+        no_system   => true
+    );
+    my $ec = Xeno::CLI->new( stdout => $out_fh, stderr => $err_fh, xeno => $x );
+    reset_out();
+    is $ec->run( 'exec', 'dummy', '--', $^X, '-e', 'die "saw:$ARGV[0]\n"', '--help' ), 255, 'exec forwards --help after -- to child command';
+    unlike $out, qr[Usage: xeno exec], 'xeno exec did not intercept child --help';
 };
 #
 done_testing;
