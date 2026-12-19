@@ -486,8 +486,9 @@ class Xeno::Build::Context {
         );
         my $static_link = $self->is_static;
         my @link_flags  = (
+            ( map {"-L$_"} $effective->lib_dirs ),
             $effective->link_flags_list( msvc => $is_msvc, static => $static_link, os => $host_os, rpath => ( !$is_msvc && $host_os ne 'windows' ) ),
-            norm_args( $opts->{ldflags} )
+            norm_args( $opts{ldflags} )
         );
         my $work = File::Spec->catdir( $build_dir, "xeno-snippet-$$-" . ++$SNIPPET_SEQ );
         make_path($work);
