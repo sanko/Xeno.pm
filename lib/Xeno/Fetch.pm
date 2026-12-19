@@ -177,20 +177,25 @@ class Xeno::Fetch v0.0.1 {
             }
             else {
                 die "Cannot download '$url' in offline mode\n" if $offline && !defined($http_client);
-                my $client = $self->client( timeout => 30 );
-                my $res    = $client->mirror( $url, $tmp );
-                if ( !$res->{success} ) {
+                my $has_ssl    = eval { require IO::Socket::SSL; 1 };
+                my $downloaded = false;
+                if ( !$has_ssl && $url =~ /^https:/i && !defined($http_client) ) {
+                    $downloaded = $self->_download_via_os_tool( $url, $tmp );
+                }
+                if ( !$downloaded ) {
+                    my $client = $self->client( timeout => 30 );
+                    my $res    = $client->mirror( $url, $tmp );
+                    if ( !$res->{success} ) {
+                        my $is_ssl_gap = ( $res->{status} // 0 ) == 599 &&
+                            ( ( $res->{content} // '' ) =~ /IO::Socket::SSL|SSL/i || ( $res->{reason} // '' ) =~ /IO::Socket::SSL|SSL/i );
+                        if ( !defined($http_client) && $is_ssl_gap && $self->_download_via_os_tool( $url, $tmp ) ) {
 
-                    # Fall back to OS downloader if HTTP::Tiny lacks IO::Socket::SSL
-                    my $is_ssl_gap = ( $res->{status} // 0 ) == 599 &&
-                        ( ( $res->{content} // '' ) =~ /IO::Socket::SSL|SSL/i || ( $res->{reason} // '' ) =~ /IO::Socket::SSL|SSL/i );
-                    if ( !defined($http_client) && $is_ssl_gap && $self->_download_via_os_tool( $url, $tmp ) ) {
-
-                        # Fallback succeeded
-                    }
-                    else {
-                        my $extra = $is_ssl_gap ? ' (IO::Socket::SSL is missing and no curl/wget/fetch/powershell fallback succeeded)' : '';
-                        die "Failed to download '$url': HTTP " . ( $res->{status} // '?' ) . ' ' . ( $res->{reason} // '' ) . "$extra\n";
+                            # Fallback succeeded
+                        }
+                        else {
+                            my $extra = $is_ssl_gap ? ' (IO::Socket::SSL is missing and no curl/wget/fetch/powershell fallback succeeded)' : '';
+                            die "Failed to download '$url': HTTP " . ( $res->{status} // '?' . ' ' . ( $res->{reason} // '' ) ) . "$extra\n";
+                        }
                     }
                 }
             }
@@ -598,6 +603,11 @@ class Xeno::Fetch v0.0.1 {
         if ( $offline && !defined($http_client) ) {
             return { success => false, status => 599, reason => 'Offline mode', content => '' } if $opts{soft_offline};
             die "Cannot fetch '$url' in offline mode\n";
+        }
+        my $has_ssl = eval { require IO::Socket::SSL; 1 };
+        if ( !$has_ssl && $url =~ /^https:/i && !defined($http_client) ) {
+            my ( $ok, $body ) = $self->_get_via_os_tool($url);
+            return { success => true, status => 200, reason => 'OK', content => $body } if $ok;
         }
         my %headers = ( 'User-Agent' => $user_agent, %{ $opts{headers} // {} } );
         my $client  = $self->client(%opts);
