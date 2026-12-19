@@ -1,5 +1,6 @@
 use v5.40;
 use experimental qw[class builtin];
+#
 class Xeno::Capabilities v0.0.1 {
     use Config qw[%Config];
     use File::Basename qw[dirname];
@@ -107,19 +108,8 @@ class Xeno::Capabilities v0.0.1 {
 
     method _has_visual_studio () {
         return false unless $host_abi->is_windows;
-        return $self->_memo(
-            'vs',
-            sub {
-                return true if defined( $env->{VSINSTALLDIR} ) || defined( $env->{VisualStudioVersion} ) || defined( $env->{VCToolsInstallDir} );
-                for my $pf ( grep { defined && $_ ne '' } $env->{'ProgramFiles(x86)'}, $env->{ProgramFiles} ) {
-                    my $vswhere = File::Spec->catfile( $pf, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe' );
-                    next unless -f $vswhere;
-                    my ( $out, $rc ) = Xeno::Util::capture_cmd( $vswhere, '-latest', '-products', '*', '-property', 'installationPath' );
-                    return true if $rc == 0 && defined($out) && $out =~ /\S/;
-                }
-                return false;
-            }
-        );
+        return true if defined( $env->{VSINSTALLDIR} ) || defined( $env->{VisualStudioVersion} ) || defined( $env->{VCToolsInstallDir} );
+        return defined( $self->vs_install_path ) ? true : false;
     }
 
     method has_cmake_backend () {
@@ -174,18 +164,22 @@ class Xeno::Capabilities v0.0.1 {
     method git_bin ()      { $self->find_tool('git') }
     method tar_bin ()      { $self->find_tool('tar') }
     method sevenz_bin ()   { scalar $self->find_first(qw[7z 7za]) }
+    method xmake_bin ()    { $self->find_tool('xmake') }
+    method msbuild_bin ()  { $self->find_tool('msbuild') }
     method download_bin () { scalar $self->find_first( $host_abi->is_windows ? qw[curl wget powershell] : qw[curl wget fetch] ) }
-    method has_make ()     { defined $self->make_bin     ? true : false }
-    method has_sh ()       { defined $self->sh_bin       ? true : false }
-    method has_cmake ()    { defined $self->cmake_bin    ? true : false }
-    method has_ninja ()    { defined $self->ninja_bin    ? true : false }
-    method has_meson ()    { defined $self->meson_bin    ? true : false }
-    method has_cargo ()    { defined $self->cargo_bin    ? true : false }
-    method has_zig ()      { defined $self->zig_bin      ? true : false }
-    method has_git ()      { defined $self->git_bin      ? true : false }
-    method has_tar ()      { defined $self->tar_bin      ? true : false }
-    method has_7z ()       { defined $self->sevenz_bin   ? true : false }
-    method has_download () { defined $self->download_bin ? true : false }
+    method has_make ()     { defined $self->make_bin                                     ? true : false }
+    method has_sh ()       { defined $self->sh_bin                                       ? true : false }
+    method has_cmake ()    { defined $self->cmake_bin                                    ? true : false }
+    method has_ninja ()    { defined $self->ninja_bin                                    ? true : false }
+    method has_meson ()    { defined $self->meson_bin                                    ? true : false }
+    method has_cargo ()    { defined $self->cargo_bin                                    ? true : false }
+    method has_zig ()      { defined $self->zig_bin                                      ? true : false }
+    method has_git ()      { defined $self->git_bin                                      ? true : false }
+    method has_tar ()      { defined $self->tar_bin                                      ? true : false }
+    method has_7z ()       { defined $self->sevenz_bin                                   ? true : false }
+    method has_xmake ()    { defined $self->xmake_bin                                    ? true : false }
+    method has_msbuild ()  { ( defined $self->msbuild_bin || $self->_has_visual_studio ) ? true : false }
+    method has_download () { defined $self->download_bin                                 ? true : false }
 
     method has_ssl () {
         $self->_memo(
@@ -270,20 +264,6 @@ class Xeno::Capabilities v0.0.1 {
         if ( $d eq 'archive' || $d eq 'binary' || $d eq 'header_only' ) {
             return { ok => true, missing => [], hints => [] };
         }
-        elsif ( $d eq 'cmake' ) {
-            push @missing, 'cmake'      unless $self->has_cmake         || $tools{cmake};
-            push @missing, 'make'       unless $self->has_cmake_backend || $tools{ninja}         || $tools{make};
-            push @missing, 'c_compiler' unless $header_only             || $self->has_c_compiler || $tools{zig};
-        }
-        elsif ( $d eq 'meson' ) {
-            push @missing, 'meson'      unless $self->has_meson || $tools{meson};
-            push @missing, 'ninja'      unless $self->has_ninja || $tools{ninja};
-            push @missing, 'c_compiler' unless $header_only     || $self->has_c_compiler || $tools{zig};
-        }
-        elsif ( $d eq 'make' ) {
-            push @missing, 'make' unless $self->has_make || $tools{make};
-            push @missing, 'c_compiler' unless $header_only || $self->has_c_compiler || $tools{zig};
-        }
         elsif ( $d eq 'autotools' ) {
             push @missing, 'sh'         unless $self->has_sh;
             push @missing, 'make'       unless $self->has_make || $tools{make};
@@ -291,6 +271,31 @@ class Xeno::Capabilities v0.0.1 {
         }
         elsif ( $d eq 'cargo' ) {
             push @missing, 'cargo' unless $self->has_cargo || $tools{cargo};
+        }
+        elsif ( $d eq 'cmake' ) {
+            push @missing, 'cmake'      unless $self->has_cmake         || $tools{cmake};
+            push @missing, 'make'       unless $self->has_cmake_backend || $tools{ninja}         || $tools{make};
+            push @missing, 'c_compiler' unless $header_only             || $self->has_c_compiler || $tools{zig};
+        }
+        elsif ( $d eq 'make' ) {
+            push @missing, 'make' unless $self->has_make || $tools{make};
+            push @missing, 'c_compiler' unless $header_only || $self->has_c_compiler || $tools{zig};
+        }
+        elsif ( $d eq 'meson' ) {
+            push @missing, 'meson'      unless $self->has_meson || $tools{meson};
+            push @missing, 'ninja'      unless $self->has_ninja || $tools{ninja};
+            push @missing, 'c_compiler' unless $header_only     || $self->has_c_compiler || $tools{zig};
+        }
+        elsif ( $d eq 'msbuild' ) {
+            push @missing, 'msbuild' unless $self->has_msbuild || $tools{msbuild};
+        }
+        elsif ( $d eq 'ninja' ) {
+            push @missing, 'ninja' unless $self->has_ninja || $tools{ninja};
+            push @missing, 'c_compiler' unless $header_only || $self->has_c_compiler || $tools{zig};
+        }
+        elsif ( $d eq 'xmake' ) {
+            push @missing, 'xmake' unless $self->has_xmake || $tools{xmake};
+            push @missing, 'c_compiler' unless $header_only || $self->has_c_compiler || $tools{zig};
         }
         elsif ( $d eq 'zig' ) {
             push @missing, 'zig' unless $self->has_zig || $tools{zig};
@@ -324,6 +329,61 @@ class Xeno::Capabilities v0.0.1 {
             archive =>
                 { tar => $self->tar_bin, '7z' => $self->sevenz_bin, bunzip2 => $self->has_bunzip2, unxz => $self->has_unxz, zlib => $self->has_zlib }
         };
+    }
+
+    method vs_install_path () {
+        return undef unless $host_abi->is_windows;
+        return $self->_memo(
+            'vs_path',
+            sub {
+                return $env->{VSINSTALLDIR} if defined( $env->{VSINSTALLDIR} ) && -d $env->{VSINSTALLDIR};
+                for my $pf ( grep { defined && $_ ne '' } $env->{'ProgramFiles(x86)'}, $env->{ProgramFiles} ) {
+                    my $vswhere = File::Spec->catfile( $pf, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe' );
+                    next unless -f $vswhere;
+                    for my $extra ( [ '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64' ], [] ) {
+                        my ( $out, $rc ) = Xeno::Util::capture_cmd( $vswhere, '-latest', '-products', '*', @$extra, '-property', 'installationPath' );
+                        if ( $rc == 0 && defined($out) && $out =~ /\S/ ) {
+                            my ($first) = grep {/\S/} split /\r?\n/, $out;
+                            return trim($first) if defined $first && -d trim($first);
+                        }
+                    }
+                }
+                return undef;
+            }
+        );
+    }
+
+    method msvc_env ( $target_abi = $host_abi ) {
+        return {} unless $host_abi->is_windows;
+        return {} if defined( $env->{VSINSTALLDIR} ) || defined( $env->{VCToolsInstallDir} );
+        my $vs     = $self->vs_install_path // return {};
+        my $vcvars = File::Spec->catfile( $vs, 'VC', 'Auxiliary', 'Build', 'vcvarsall.bat' );
+        return {} unless -f $vcvars;
+        my $tarch = $target_abi->arch;
+        my $harch = $host_abi->arch;
+        my $vc_arch
+            = ( $harch eq 'x64' && $tarch eq 'x64' ) ? 'amd64' :
+            ( $harch eq 'x64' && $tarch eq 'x86' )   ? 'amd64_x86' :
+            ( $harch eq 'x64' && $tarch eq 'a64' )   ? 'amd64_arm64' :
+            ( $harch eq 'x64' && $tarch eq 'a32' )   ? 'amd64_arm' :
+            ( $tarch eq 'a64' )                      ? 'arm64' :
+            ( $tarch eq 'x86' )                      ? 'x86' :
+            'amd64';
+        return $self->_memo(
+            "msvc_env:$vc_arch",
+            sub {
+                my ( $out, $rc ) = Xeno::Util::capture_cmd( 'cmd', '/c', qq{"$vcvars" $vc_arch >NUL 2>&1 && set} );
+                return {} unless $rc == 0 && defined($out) && $out =~ /\S/;
+                my %delta;
+                for my $line ( split /\r?\n/, $out ) {
+                    next unless $line =~ /\A([^=]+)=(.*)\z/;
+                    my ( $k, $v ) = ( $1, $2 );
+                    next if exists $env->{$k} && defined( $env->{$k} ) && $env->{$k} eq $v;
+                    $delta{$k} = $v;
+                }
+                return \%delta;
+            }
+        );
     }
 };
 #

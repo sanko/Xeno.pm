@@ -293,54 +293,14 @@ class Xeno::Build {
             copy_tree $src_inc, File::Spec->catdir( $ctx->stage_dir, 'include' );
             return true;
         }
-        if ( $d eq 'cmake' ) {
-            return Xeno::Tool::Cmake->new->run_all( $ctx, $driver_args, %opts );
-        }
-        if ( $d eq 'make' ) {
-            $ctx = ctx_with_env_flags( $ctx, %opts );
-            $ctx = $ctx->_with_zig_cc() unless $ctx->cmd_runner;
-            my @extra = ( $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
-            my $mk    = Xeno::Tool::Make->new;
-            $mk->build( $ctx, \@extra, %opts );
-            $mk->install( $ctx, \@extra, %opts ) unless $src_meta->{no_install};
-            return true;
-        }
-        if ( $d eq 'meson' ) {
-            $ctx = ctx_with_env_flags( $ctx, %opts );
-            $ctx = $ctx->_with_zig_cc() unless $ctx->cmd_runner;
-            my $meson      = $ctx->tool_bin('meson') // 'meson';
-            my $build_type = $opts{build_type}       // ( $ctx->is_debug ? 'debug' : 'release' );
-            my $def_lib    = $ctx->is_shared ? 'shared' : 'static';
-            my @cfg        = (
-                $meson, 'setup', $ctx->build_dir, $src_root, '--prefix=' . $ctx->stage_dir,
-                '--libdir=lib', "--buildtype=$build_type", "--default-library=$def_lib"
-            );
-            if ( $ctx->is_cross ) {
-                my $cross_file = $src_meta->{cross_file} // $ctx->option('cross_file');
-                if ( !defined $cross_file ) {
-                    $cross_file = File::Spec->catfile( $ctx->build_dir, 'xeno-cross.ini' );
-                    make_path( $ctx->build_dir ) unless -d $ctx->build_dir;
-                    my %sys_map = ( linux => 'linux', windows => 'windows', macosx => 'darwin' );
-                    my $sys     = $sys_map{ $abi->os } // $abi->os;
-                    my %cpu_map = ( x64 => 'x86_64', a64 => 'aarch64', x86 => 'x86', a32 => 'arm' );
-                    my $cpu     = $cpu_map{ $abi->arch } // $abi->arch;
-                    Xeno::Util::write_bytes( $cross_file, "[host_machine]\nsystem = '$sys'\ncpu_family = '$cpu'\ncpu = '$cpu'\nendian = 'little'\n" );
-                }
-                push @cfg, "--cross-file=$cross_file";
-            }
-            push @cfg, $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} );
-            $ctx->run(@cfg);
-            $ctx->run( $meson, 'compile', '-C', $ctx->build_dir, '-j', $ctx->jobs );
-            $ctx->run( $meson, 'install', '-C', $ctx->build_dir );
-            return true;
-        }
         if ( $d eq 'autotools' ) {
             $ctx = ctx_with_env_flags( $ctx, %opts );
             my $caps;
             if ( !$ctx->cmd_runner ) {
                 require Xeno::Capabilities;
                 $caps = Xeno::Capabilities->new( host_abi => $ctx->host_abi, env => $ctx->env );
-                $ctx  = $ctx->_with_zig_cc($caps);
+                $ctx  = $ctx->_with_msvc_env()    unless $ctx->cmd_runner;
+                $ctx  = $ctx->_with_zig_cc($caps) unless $ctx->cmd_runner;
             }
             my $configure = File::Spec->catfile( $src_root, 'configure' );
 
@@ -425,6 +385,92 @@ class Xeno::Build {
             }
             return true;
         }
+        if ( $d eq 'cmake' ) {
+            return Xeno::Tool::Cmake->new->run_all( $ctx, $driver_args, %opts );
+        }
+        if ( $d eq 'make' ) {
+            $ctx = ctx_with_env_flags( $ctx, %opts );
+            $ctx = $ctx->_with_msvc_env() unless $ctx->cmd_runner;
+            $ctx = $ctx->_with_zig_cc()   unless $ctx->cmd_runner;
+            my @extra = ( $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
+            my $mk    = Xeno::Tool::Make->new;
+            $mk->build( $ctx, \@extra, %opts );
+            $mk->install( $ctx, \@extra, %opts ) unless $src_meta->{no_install};
+            return true;
+        }
+        if ( $d eq 'meson' ) {
+            $ctx = ctx_with_env_flags( $ctx, %opts );
+            $ctx = $ctx->_with_msvc_env() unless $ctx->cmd_runner;
+            $ctx = $ctx->_with_zig_cc()   unless $ctx->cmd_runner;
+            my $meson      = $ctx->tool_bin('meson') // 'meson';
+            my $build_type = $opts{build_type}       // ( $ctx->is_debug ? 'debug' : 'release' );
+            my $def_lib    = $ctx->is_shared ? 'shared' : 'static';
+            my @cfg        = (
+                $meson, 'setup', $ctx->build_dir, $src_root, '--prefix=' . $ctx->stage_dir,
+                '--libdir=lib', "--buildtype=$build_type", "--default-library=$def_lib"
+            );
+            if ( $ctx->is_cross ) {
+                my $cross_file = $src_meta->{cross_file} // $ctx->option('cross_file');
+                if ( !defined $cross_file ) {
+                    $cross_file = File::Spec->catfile( $ctx->build_dir, 'xeno-cross.ini' );
+                    make_path( $ctx->build_dir ) unless -d $ctx->build_dir;
+                    my %sys_map = ( linux => 'linux', windows => 'windows', macosx => 'darwin' );
+                    my $sys     = $sys_map{ $abi->os } // $abi->os;
+                    my %cpu_map = ( x64 => 'x86_64', a64 => 'aarch64', x86 => 'x86', a32 => 'arm' );
+                    my $cpu     = $cpu_map{ $abi->arch } // $abi->arch;
+                    Xeno::Util::write_bytes( $cross_file, "[host_machine]\nsystem = '$sys'\ncpu_family = '$cpu'\ncpu = '$cpu'\nendian = 'little'\n" );
+                }
+                push @cfg, "--cross-file=$cross_file";
+            }
+            push @cfg, $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} );
+            $ctx->run(@cfg);
+            $ctx->run( $meson, 'compile', '-C', $ctx->build_dir, '-j', $ctx->jobs );
+            $ctx->run( $meson, 'install', '-C', $ctx->build_dir );
+            return true;
+        }
+        if ( $d eq 'msbuild' ) {
+            $ctx = $ctx->_with_msvc_env() unless $ctx->cmd_runner;
+            my $msbuild = $ctx->tool_bin('msbuild') // 'msbuild';
+            my $cfg     = $opts{build_type}         // ( $ctx->is_debug ? 'Debug' : 'Release' );
+            my $plat    = $abi->cmake_arch;
+            my @extra   = ( $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
+            my $sln     = $opts{project} // $src_meta->{project};
+            if ( !defined $sln && opendir( my $dh, $src_root ) ) {
+                my @slns = sort grep { /\.sln\z/i && -f File::Spec->catfile( $src_root, $_ ) } readdir($dh);
+                closedir($dh);
+                $sln = $slns[0] if @slns;
+            }
+            my @cmd = ( $msbuild, ( defined($sln) ? ($sln) : () ), '/m:' . $ctx->jobs, "/p:Configuration=$cfg", "/p:Platform=$plat", @extra );
+            $ctx->run_in( $src_root, @cmd );
+            return true;
+        }
+        if ( $d eq 'ninja' ) {
+            $ctx = ctx_with_env_flags( $ctx, %opts );
+            $ctx = $ctx->_with_msvc_env() unless $ctx->cmd_runner;
+            $ctx = $ctx->_with_zig_cc()   unless $ctx->cmd_runner;
+            my $ninja = $ctx->tool_bin('ninja') // 'ninja';
+            my @extra = ( $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
+            $ctx->run_in( $src_root, $ninja, '-j', $ctx->jobs, @extra );
+            unless ( $src_meta->{no_install} || $opts{no_install} ) {
+                my $inst_ctx = $ctx->_with_driver_opts( env => { DESTDIR => $ctx->stage_dir } );
+                $inst_ctx->run_in( $src_root, $ninja, 'install' );
+            }
+            return true;
+        }
+        if ( $d eq 'xmake' ) {
+            $ctx = ctx_with_env_flags( $ctx, %opts );
+            $ctx = $ctx->_with_msvc_env() unless $ctx->cmd_runner;
+            my $xmake = $ctx->tool_bin('xmake') // 'xmake';
+            my $mode  = $ctx->is_debug  ? 'debug'  : 'release';
+            my $kind  = $ctx->is_shared ? 'shared' : 'static';
+            my @cfg   = ( $xmake, 'f', '-y', '-p', $abi->xrepo_plat, '-a', $abi->xrepo_arch, '-m', $mode, '-k', $kind );
+            push @cfg, '--sdk=' . $abi->sysroot if defined $abi->sysroot;
+            push @cfg, $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} );
+            $ctx->run_in( $src_root, @cfg );
+            $ctx->run_in( $src_root, $xmake, '-j', $ctx->jobs );
+            $ctx->run_in( $src_root, $xmake, 'install', '-y', '-o', $ctx->stage_dir );
+            return true;
+        }
         if ( $d eq 'zig' ) {
             my $opt = $ctx->is_debug ? 'Debug' : 'ReleaseFast';
             my @cmd = ( $ctx->tool_bin('zig') // 'zig', 'build', '--prefix', $ctx->stage_dir, "-Doptimize=$opt" );
@@ -451,8 +497,11 @@ class Xeno::Build {
         return 'meson' if -f File::Spec->catfile( $src_dir, 'meson.build' );
         return 'cargo' if -f File::Spec->catfile( $src_dir, 'Cargo.toml' );
         return 'zig'   if -f File::Spec->catfile( $src_dir, 'build.zig' );
+        return 'xmake' if -f File::Spec->catfile( $src_dir, 'xmake.lua' );
+        return 'ninja' if -f File::Spec->catfile( $src_dir, 'build.ninja' );
         my $is_windows = $ctx ? $ctx->is_windows : Xeno::Util::is_windows_os($^O);
         return 'autotools' if -f File::Spec->catfile( $src_dir, 'configure' ) && !$is_windows;
+
         if ( -f File::Spec->catfile( $src_dir, 'Makefile' ) ||
             -f File::Spec->catfile( $src_dir, 'makefile' ) ||
             -f File::Spec->catfile( $src_dir, 'GNUmakefile' ) ) {
@@ -467,7 +516,12 @@ class Xeno::Build {
         for my $src (@$sources) {
             my $commit;
             my $ok = eval {
-                if ( defined $src->{git_url} ) {
+                if ( defined $src->{local_dir} ) {
+                    die "Local source directory '$src->{local_dir}' does not exist\n" unless -d $src->{local_dir};
+                    copy_tree( $src->{local_dir}, $src_dir );
+                    $commit = undef;
+                }
+                elsif ( defined $src->{git_url} ) {
                     $commit = $fetcher->checkout_git(
                         $src->{git_url}, $src_dir,
                         ref        => $src->{ref}        // $src->{tag} // $src->{commit} // $src->{branch},
@@ -481,7 +535,8 @@ class Xeno::Build {
                         sha256           => $src->{sha256},
                         filename         => $src->{filename},
                         strip_components => $src->{strip_components} // 1,
-                        format           => $src->{format}
+                        format           => $src->{format},
+                        excludes         => $src->{excludes}
                     );
                     $commit = undef;
                 }
@@ -576,11 +631,44 @@ class Xeno::Build {
         );
         return $store->load_receipt($slot) if !$opts{force} && $store->has_slot($slot);
         my $work = $store->prepare_work($digest);
+        my $env  = $self->build_environment( $abi, $dep_receipts, $tool_receipts );
+        $env->{XENO_STAGE}  = $work->{stage};
+        $env->{XENO_PREFIX} = $work->{stage};
+        $env->{XENO_SRC}    = $work->{src};
+        my ( $commit, $acquired_src );
 
-        if ( ( $node->{sources} // [] )->@* ) {
-            $on_event->( 'log', $node, 'fetching sources...' ) if $on_event;
+        if ( defined $recipe->download_hook ) {
+            $on_event->( 'log', $node, 'running custom on_download...' ) if $on_event;
+            my $dl_ctx = Xeno::Build::Context->new(
+                abi         => $abi,
+                host_abi    => $host_abi,
+                name        => $recipe->name,
+                version     => $node->{version},
+                kind        => $node->{kind} // $recipe->kind,
+                src_dir     => $work->{src},
+                build_dir   => $work->{bld},
+                stage_dir   => $work->{stage},
+                recipe_dir  => $recipe_dir,
+                options     => $node->{options} // {},
+                deps        => $dep_receipts,
+                tools       => $tool_receipts,
+                env         => $env,
+                jobs        => $jobs,
+                cmd_runner  => $cmd_runner,
+                builder     => $self,
+                policies    => $node->{policies} // $eval->{policies} // {},
+                receipt_env => $eval->{env} // {},
+                pathenvs    => $node->{pathenvs} // $eval->{pathenvs} // {},
+                source      => ( $node->{sources} // [] )->[0]
+            );
+            $recipe->download_hook->($dl_ctx);
         }
-        my ( $commit, $acquired_src ) = $self->_acquire_sources( $node->{sources} // [], $work->{src} );
+        else {
+            if ( ( $node->{sources} // [] )->@* ) {
+                $on_event->( 'log', $node, 'fetching sources...' ) if $on_event;
+            }
+            ( $commit, $acquired_src ) = $self->_acquire_sources( $node->{sources} // [], $work->{src} );
+        }
         my $patches = $node->{patches} // $eval->{patches} // [];
         if (@$patches) {
             $on_event->( 'log', $node, 'applying patches...' ) if $on_event;
@@ -633,14 +721,9 @@ class Xeno::Build {
                 }
             }
         }
-        my $env = $self->build_environment( $abi, $dep_receipts, $tool_receipts );
-        $env->{XENO_STAGE}  = $work->{stage};
-        $env->{XENO_PREFIX} = $work->{stage};
-        $env->{XENO_SRC}    = $work->{src};
         my $first_src       = $acquired_src        // ( $node->{sources} // [] )->[0];
         my $eff_driver      = $eval->{driver}      // $recipe->driver;
         my $eff_driver_args = $eval->{driver_args} // $recipe->driver_args;
-
         if ( ref($first_src) eq 'HASH' ) {
             $eff_driver = $first_src->{driver} if defined $first_src->{driver} && $first_src->{driver} ne '';
             if ( ref( $first_src->{cmake_args} ) eq 'ARRAY' && $first_src->{cmake_args}->@* ) {
@@ -680,13 +763,23 @@ class Xeno::Build {
             driver      => $eff_driver,
             source      => $first_src
         );
-        $ctx->add_cflags( ( $eval->{cflags} // [] )->@* )     if ( $eval->{cflags} // [] )->@*;
-        $ctx->add_cxxflags( ( $eval->{cxxflags} // [] )->@* ) if ( $eval->{cxxflags} // [] )->@*;
-        $ctx->add_ldflags( ( $eval->{ldflags} // [] )->@* )   if ( $eval->{ldflags} // [] )->@*;
-        $recipe->prepare_hook->($ctx)                         if defined $recipe->prepare_hook;
-        $recipe->configure_hook->($ctx)                       if defined $recipe->configure_hook;
-        $on_event->( 'log', $node, 'building artifacts...' )  if $on_event;
-
+        $ctx->add_cflags( ( $eval->{cflags}             // [] )->@* ) if ( $eval->{cflags}       // [] )->@*;
+        $ctx->add_cxxflags( ( $eval->{cxxflags}         // [] )->@* ) if ( $eval->{cxxflags}     // [] )->@*;
+        $ctx->add_ldflags( ( $eval->{ldflags}           // [] )->@* ) if ( $eval->{ldflags}      // [] )->@*;
+        $ctx->add_include_dirs( ( $eval->{include_dirs} // [] )->@* ) if ( $eval->{include_dirs} // [] )->@*;
+        if ( ( $eff_driver // '' ) ne 'cmake' ) {
+            if ( $ctx->option('asan') || $ctx->policy('build.sanitizer.address') ) {
+                my $asan_flag = ( $abi->is_windows && !$abi->is_mingw ) ? '/fsanitize=address' : '-fsanitize=address';
+                $ctx->add_cxflags($asan_flag);
+                $ctx->add_ldflags('-fsanitize=address') unless $abi->is_windows && !$abi->is_mingw;
+            }
+            if ( $ctx->option('lto') || $ctx->policy('build.optimization.lto') ) {
+                $ctx->add_cxflags('-flto') unless $abi->is_windows && !$abi->is_mingw;
+            }
+        }
+        $recipe->prepare_hook->($ctx)                        if defined $recipe->prepare_hook;
+        $recipe->configure_hook->($ctx)                      if defined $recipe->configure_hook;
+        $on_event->( 'log', $node, 'building artifacts...' ) if $on_event;
         if ( defined $recipe->build_hook ) {
             $recipe->build_hook->($ctx);
         }
@@ -727,6 +820,7 @@ class Xeno::Build {
         my @explicit_libs = ( ( $eval->{explicit_libs} // [] )->@*, $ctx->libs );
         my @base_libs     = @explicit_libs ? @explicit_libs : $scanned->{libs}->@*;
         my @sys_libs      = ( ( $eval->{syslinks} // [] )->@*, $ctx->syslinks );
+        my @lg            = map { ref($_) eq 'ARRAY' ? [ $_->@* ] : $_ } ( ( $eval->{link_groups} // [] )->@*, $ctx->link_groups );
         my $draft         = Xeno::Receipt->new(
             name              => $recipe->name,
             version           => $node->{version},
@@ -748,6 +842,7 @@ class Xeno::Build {
             ldflags           => [ Xeno::Util::dedup_first( ( $eval->{ldflags} // [] )->@*, $ctx->ldflags ) ],
             frameworks        => [ Xeno::Util::dedup_first( ( $eval->{frameworks} // [] )->@*, $ctx->frameworks ) ],
             libs              => [ Xeno::Util::dedup_last( @base_libs, @sys_libs ) ],
+            link_groups       => \@lg,
             shared_libs       => [ Xeno::Util::dedup_first( $ctx->shared_libs, $scanned->{shared_libs}->@* ) ],
             static_libs       => [ Xeno::Util::dedup_last( $ctx->static_libs, $scanned->{static_libs}->@* ) ],
             options           => $node->{options} // {},
@@ -788,42 +883,83 @@ class Xeno::Build {
         return $store->promote( $work->{stage}, $draft, force => $opts{force} );
     }
 
+    sub _collect_dep_receipts ( $root_key, $plan, $receipts ) {
+        my ( %seen, @deps, @queue );
+        $seen{$root_key} = true;
+        for my $e ( ( $plan->{nodes}{$root_key}{edges} // [] )->@* ) {
+            next unless $e->{role} eq 'target';
+            push @queue, $e->{key};
+        }
+        while ( my $ek = shift @queue ) {
+            next if $seen{$ek}++;
+            if ( defined( my $r = $receipts->{$ek} ) ) {
+                my $node  = $plan->{nodes}{$ek};
+                my @comps = ( $node->{spec} && $node->{spec}->has_components ) ? $node->{spec}->components : ();
+                if ( !@comps && $r->has_components ) {
+                    @comps = ( $node->{default_components} // [] )->@*;
+                }
+                $r = $r->for_components(@comps) if @comps && $r->has_components;
+                push @deps, $r;
+            }
+            for my $te ( ( $plan->{nodes}{$ek}{edges} // [] )->@* ) {
+                next unless $te->{role} eq 'target' && !$te->{private};
+                push @queue, $te->{key};
+            }
+        }
+        return @deps;
+    }
+
     method build_plan ( $plan, %opts ) {
         die "build_plan() expects a resolver plan hashref\n" unless ref($plan) eq 'HASH' && ref( $plan->{order} ) eq 'ARRAY';
-        my $pin_roots = exists $opts{pin_roots} ? $opts{pin_roots} : true;
-        my $host_abi  = $plan->{host_abi} // Xeno::ABI->host_abi;
-        my $on_event  = $opts{on_event};
+        my $pin_roots         = exists $opts{pin_roots} ? $opts{pin_roots} : true;
+        my $host_abi          = $plan->{host_abi} // Xeno::ABI->host_abi;
+        my $on_event          = $opts{on_event};
+        my $parallel_packages = $opts{parallel_packages} // $ENV{XENO_PARALLEL_PACKAGES} // 1;
         my %receipts;
-        for my $key ( $plan->{order}->@* ) {
+        my $run_one = sub ($key) {
             my $node   = $plan->{nodes}{$key};
             my $action = $node->{action};
             if ( $action eq 'reuse_store' ) {
                 $on_event->( 'pass', $node, 'cached' ) if $on_event;
-                $receipts{$key} = $node->{receipt};
+                return $node->{receipt};
             }
-            elsif ( $action eq 'reuse_system' ) {
+            if ( $action eq 'reuse_system' ) {
                 $on_event->( 'pass', $node, 'system' ) if $on_event;
-                $receipts{$key} = $node->{receipt};
+                return $node->{receipt};
             }
-            elsif ( $action eq 'provider_install' ) {
+            my @dep_receipts  = _collect_dep_receipts( $key, $plan, \%receipts );
+            my @tool_receipts = map { $receipts{ $_->{key} } } grep { $_->{role} eq 'tool' } ( $node->{edges} // [] )->@*;
+            if ( $action eq 'provider_install' ) {
                 $on_event->( 'start', $node, "installing via $node->{provider}" ) if $on_event;
                 die "No provider_installer configured for '$node->{provider}::$node->{name}'\n" unless defined $provider_installer;
-                my @dep_receipts  = map { $receipts{ $_->{key} } } grep { $_->{role} eq 'target' } ( $node->{edges} // [] )->@*;
-                my @tool_receipts = map { $receipts{ $_->{key} } } grep { $_->{role} eq 'tool' }   ( $node->{edges} // [] )->@*;
-                my $r             = eval { $provider_installer->( $node, \@dep_receipts, \@tool_receipts ) };
+                my $r = eval { $provider_installer->( $node, \@dep_receipts, \@tool_receipts ) };
                 if ( my $err = $@ ) {
                     $on_event->( 'fail', $node, 'failed' ) if $on_event;
                     die $err;
                 }
                 $r = $store->register_external($r)   if defined($r) && $r isa Xeno::Receipt && $r->source eq 'sandbox' && !defined( $r->digest );
                 $on_event->( 'pass', $node, 'done' ) if $on_event;
-                $receipts{$key} = $r;
+                return $r;
             }
-            elsif ( $action eq 'build' ) {
+            if ( $action eq 'build' ) {
+                if ( !$opts{force} && defined( $node->{digest} ) && ( $opts{binary_caches} || $store->binary_caches ) ) {
+                    my $cached = eval {
+                        $store->fetch_from_cache(
+                            name    => $node->{name},
+                            version => $node->{version},
+                            abi_key => $node->{abi_key},
+                            digest  => $node->{digest},
+                            caches  => $opts{binary_caches},
+                            pin     => false
+                        );
+                    };
+                    if ( defined $cached ) {
+                        $on_event->( 'pass', $node, 'binary-cache' ) if $on_event;
+                        return $cached;
+                    }
+                }
                 $on_event->( 'start', $node, 'building' ) if $on_event;
-                my @dep_receipts  = map { $receipts{ $_->{key} } } grep { $_->{role} eq 'target' } ( $node->{edges} // [] )->@*;
-                my @tool_receipts = map { $receipts{ $_->{key} } } grep { $_->{role} eq 'tool' }   ( $node->{edges} // [] )->@*;
-                my $r             = eval {
+                my $r = eval {
                     $self->build_node(
                         $node,
                         host_abi      => $host_abi,
@@ -840,11 +976,127 @@ class Xeno::Build {
                     die $err;
                 }
                 $on_event->( 'pass', $node, 'done' ) if $on_event;
-                $receipts{$key} = $r;
+                return $r;
             }
-            else {
-                die "Unsupported plan action '$action' for '$node->{name}'\n";
+            die "Unsupported plan action '$action' for '$node->{name}'\n";
+        };
+        if ( $parallel_packages <= 1 || defined($cmd_runner) || Xeno::Util::is_windows_os($^O) || $plan->{order}->@* <= 1 ) {
+            for my $key ( $plan->{order}->@* ) {
+                $receipts{$key} = $run_one->($key);
             }
+        }
+        else {
+            require POSIX;
+            my @pending;
+            for my $key ( $plan->{order}->@* ) {
+                my $node = $plan->{nodes}{$key};
+                my $act  = $node->{action};
+                if ( $act eq 'reuse_store' || $act eq 'reuse_system' ) {
+                    $receipts{$key} = $run_one->($key);
+                }
+                elsif ( $act eq 'build' && !$opts{force} && defined( $node->{digest} ) && ( $opts{binary_caches} || $store->binary_caches ) ) {
+                    my $cached = eval {
+                        $store->fetch_from_cache(
+                            name    => $node->{name},
+                            version => $node->{version},
+                            abi_key => $node->{abi_key},
+                            digest  => $node->{digest},
+                            caches  => $opts{binary_caches},
+                            pin     => false
+                        );
+                    };
+                    if ( defined $cached ) {
+                        $on_event->( 'pass', $node, 'binary-cache' ) if $on_event;
+                        $receipts{$key} = $cached;
+                    }
+                    else {
+                        push @pending, $key;
+                    }
+                }
+                else {
+                    push @pending, $key;
+                }
+            }
+            my %active;
+            my $first_err;
+            while ( @pending || %active ) {
+                if ( !$first_err ) {
+                    my @still;
+                    for my $key (@pending) {
+                        my @deps  = map   { $_->{key} } ( $plan->{nodes}{$key}{edges} // [] )->@*;
+                        my $ready = !grep { !exists $receipts{$_} } @deps;
+                        if ( $ready && scalar( keys %active ) < $parallel_packages ) {
+                            my $node = $plan->{nodes}{$key};
+                            $on_event->( 'start', $node, ( $node->{action} eq 'build' ? 'building' : "installing via $node->{provider}" ) )
+                                if $on_event;
+                            pipe( my $rh, my $wh ) or die "pipe failed: $!\n";
+                            my $pid = fork();
+                            die "fork failed: $!\n" unless defined $pid;
+                            if ( $pid == 0 ) {
+                                close $rh;
+                                my $res_r = eval {
+                                    my @dep_r  = _collect_dep_receipts( $key, $plan, \%receipts );
+                                    my @tool_r = map { $receipts{ $_->{key} } } grep { $_->{role} eq 'tool' } ( $node->{edges} // [] )->@*;
+                                    if ( $node->{action} eq 'provider_install' ) {
+                                        die "No provider_installer configured for '$node->{provider}::$node->{name}'\n"
+                                            unless defined $provider_installer;
+                                        my $pr = $provider_installer->( $node, \@dep_r, \@tool_r );
+                                        $pr = $store->register_external($pr)
+                                            if defined($pr) && $pr isa Xeno::Receipt && $pr->source eq 'sandbox' && !defined( $pr->digest );
+                                        $pr;
+                                    }
+                                    else {
+                                        $self->build_node(
+                                            $node,
+                                            host_abi      => $host_abi,
+                                            dep_receipts  => \@dep_r,
+                                            tool_receipts => \@tool_r,
+                                            force         => $opts{force},
+                                            skip_test     => $opts{skip_test},
+                                            strict_test   => $opts{strict_test}
+                                        );
+                                    }
+                                };
+                                if ( my $err = $@ ) {
+                                    print {$wh} Xeno::Util::encode_json( { ok => false, error => "$err" }, utf8 => true, pretty => false );
+                                    close $wh;
+                                    POSIX::_exit(1);
+                                }
+                                print {$wh} Xeno::Util::encode_json( { ok => true, receipt => $res_r->to_hash }, utf8 => true, pretty => false );
+                                close $wh;
+                                POSIX::_exit(0);
+                            }
+                            close $wh;
+                            $active{$pid} = { key => $key, rh => $rh };
+                        }
+                        else {
+                            push @still, $key;
+                        }
+                    }
+                    @pending = @still;
+                }
+                last unless %active;
+                my $done_pid = waitpid( -1, 0 );
+                last if $done_pid <= 0;
+                my $status = $?;
+                my $job    = delete $active{$done_pid} or next;
+                local $/;
+                my $payload = readline( $job->{rh} ) // '';
+                close $job->{rh};
+                my $msg  = eval { Xeno::Util::decode_json( $payload, utf8 => true ) };
+                my $node = $plan->{nodes}{ $job->{key} };
+
+                if ( $status == 0 && ref($msg) eq 'HASH' && $msg->{ok} && ref( $msg->{receipt} ) eq 'HASH' ) {
+                    $receipts{ $job->{key} } = Xeno::Receipt->from_hash( $msg->{receipt} );
+                    $on_event->( 'pass', $node, 'done' ) if $on_event;
+                }
+                else {
+                    $on_event->( 'fail', $node, 'failed' ) if $on_event;
+                    $first_err //= ( ref($msg) eq 'HASH' && defined $msg->{error} ) ? $msg->{error} : "Parallel build failed for '$node->{name}'\n";
+                    @pending = ();
+                }
+            }
+            die $first_err if defined $first_err;
         }
         if ($pin_roots) {
             for my $rk ( ( $plan->{roots} // [] )->@* ) {
@@ -855,5 +1107,6 @@ class Xeno::Build {
         }
         return { plan => $plan, receipts => \%receipts, roots => [ map { $receipts{$_} } ( $plan->{roots} // [] )->@* ] };
     }
-}
+};
+#
 1;

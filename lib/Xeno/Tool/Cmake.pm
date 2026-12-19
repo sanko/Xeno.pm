@@ -108,9 +108,27 @@ class Xeno::Tool::Cmake v0.0.1 {
         push @cfg, '-DCMAKE_TOOLCHAIN_FILE=' . $ctx->option('toolchain_file')
             if defined( $ctx->option('toolchain_file') ) && !grep {/\A-DCMAKE_TOOLCHAIN_FILE=/} @extra_args;
         $ctx = $self->_maybe_setup_zig_cc( $ctx, $caps, \@extra_args );
+        if ( defined( my $pic = $ctx->option('pic') ) ) {
+            push @cfg, '-DCMAKE_POSITION_INDEPENDENT_CODE=' . ( $pic ? 'ON' : 'OFF' )
+                unless grep {/\A-DCMAKE_POSITION_INDEPENDENT_CODE=/} @extra_args;
+        }
+        if ( $abi->is_windows && !$abi->is_mingw && defined( my $vsr = $ctx->option('vs_runtime') // $ctx->option('runtimes') ) ) {
+            my %rt_map = ( mt => 'MultiThreaded', mtd => 'MultiThreadedDebug', md => 'MultiThreadedDLL', mdd => 'MultiThreadedDebugDLL' );
+            my $mapped = $rt_map{ lc($vsr) } // $vsr;
+            push @cfg, "-DCMAKE_MSVC_RUNTIME_LIBRARY=$mapped" unless grep {/\A-DCMAKE_MSVC_RUNTIME_LIBRARY=/} @extra_args;
+        }
+        if ( $ctx->option('lto') || $ctx->policy('build.optimization.lto') ) {
+            push @cfg, '-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON' unless grep {/\A-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=/} @extra_args;
+        }
         my @cflags   = ( $ctx->cflags,   norm_opt_list( $opts{cflags} ),   norm_opt_list( $opts{cxflags} ) );
         my @cxxflags = ( $ctx->cxxflags, norm_opt_list( $opts{cxxflags} ), norm_opt_list( $opts{cxflags} ) );
         my @ldflags  = ( $ctx->ldflags,  norm_opt_list( $opts{ldflags} ) );
+        if ( $ctx->option('asan') || $ctx->policy('build.sanitizer.address') ) {
+            my $asan_flag = ( $abi->is_windows && !$abi->is_mingw ) ? '/fsanitize=address' : '-fsanitize=address';
+            push @cflags,   $asan_flag;
+            push @cxxflags, $asan_flag;
+            push @ldflags,  '-fsanitize=address' unless $abi->is_windows && !$abi->is_mingw;
+        }
         push @cfg, '-DCMAKE_C_FLAGS=' . join( ' ', @cflags )              if @cflags   && !grep {/\A-DCMAKE_C_FLAGS=/} @extra_args;
         push @cfg, '-DCMAKE_CXX_FLAGS=' . join( ' ', @cxxflags )          if @cxxflags && !grep {/\A-DCMAKE_CXX_FLAGS=/} @extra_args;
         push @cfg, '-DCMAKE_SHARED_LINKER_FLAGS=' . join( ' ', @ldflags ) if @ldflags  && !grep {/\A-DCMAKE_SHARED_LINKER_FLAGS=/} @extra_args;

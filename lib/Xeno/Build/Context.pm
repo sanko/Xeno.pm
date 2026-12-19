@@ -1,6 +1,6 @@
 use v5.40;
 use experimental qw[class builtin];
-
+#
 class Xeno::Build::Context {
     use Config qw[%Config];
     use Cwd;
@@ -48,6 +48,7 @@ class Xeno::Build::Context {
     field $receipt_env : param = {};
     field $pathenvs    : param = {};
     field $strict_test : param : reader = false;
+    field $link_groups = [];
     #
     ADJUST {
         die "Build::Context 'abi' must be a Xeno::ABI\n"      unless $abi isa Xeno::ABI;
@@ -74,24 +75,25 @@ class Xeno::Build::Context {
     method host_arch () { $host_abi->arch }
     method is_plat (@p) { $abi->is_plat(@p) }
     method is_arch (@a) { $abi->is_arch(@a) }
-    method is_cross ()   { $abi->is_cross($host_abi) }
-    method is_linux ()   { $abi->os eq 'linux' }
-    method is_windows () { $abi->is_windows }
-    method is_apple ()   { $abi->is_apple }
-    method is_darwin ()  { $abi->os eq 'macosx' }
-    method is_bsd ()     { $abi->is_bsd }
-    method is_posix ()   { $abi->is_posix }
-    method is_mingw ()   { $abi->is_mingw }
-    method is_msvc ()    { $abi->os eq 'windows' && $abi->libc eq 'msvc' }
-    method is_android () { $abi->os eq 'android' }
-    method is_wasm ()    { $abi->os eq 'wasm' }
-    method is_sunos ()   { $abi->is_sunos }
-    method is_shared ()  { exists( $options->{shared} ) ? !!$options->{shared} : $abi->is_shared }
-    method is_static ()  { !$self->is_shared }
-    method is_termux ()  { $abi->is_termux }
-    method config ($k)   { $options->{$k} }
-    method policies ()   { +{ $policies->%* } }
-    method policy ($k)   { $policies->{$k} }
+    method is_cross ()    { $abi->is_cross($host_abi) }
+    method is_linux ()    { $abi->os eq 'linux' }
+    method is_windows ()  { $abi->is_windows }
+    method is_apple ()    { $abi->is_apple }
+    method is_darwin ()   { $abi->os eq 'macosx' }
+    method is_bsd ()      { $abi->is_bsd }
+    method is_posix ()    { $abi->is_posix }
+    method is_mingw ()    { $abi->is_mingw }
+    method is_msvc ()     { $abi->os eq 'windows' && $abi->libc eq 'msvc' }
+    method is_android ()  { $abi->os eq 'android' }
+    method is_wasm ()     { $abi->os eq 'wasm' }
+    method is_sunos ()    { $abi->is_sunos }
+    method is_shared ()   { exists( $options->{shared} ) ? !!$options->{shared} : $abi->is_shared }
+    method is_static ()   { !$self->is_shared }
+    method is_termux ()   { $abi->is_termux }
+    method config ($k)    { $options->{$k} }
+    method policies ()    { +{ $policies->%* } }
+    method policy ($k)    { $policies->{$k} }
+    method link_groups () { $link_groups->@* }
 
     method receipt_env () {
         +{  map {
@@ -175,6 +177,7 @@ class Xeno::Build::Context {
     method add_bin_dirs     (@v) { push @$bin_dirs,     @v; }
     method add_shared_libs  (@v) { push @$shared_libs,  @v; }
     method add_static_libs  (@v) { push @$static_libs,  @v; }
+    method add_linkgroups   (@v) { push @$link_groups,  @v; $self }
 
     method add_pathenv ( $k, @dirs ) {
         return $self unless defined $k && $k ne '' && @dirs;
@@ -292,6 +295,7 @@ class Xeno::Build::Context {
         $ctx->add_bin_dirs(@$bin_dirs)         if @$bin_dirs;
         $ctx->add_shared_libs(@$shared_libs)   if @$shared_libs;
         $ctx->add_static_libs(@$static_libs)   if @$static_libs;
+        $ctx->add_linkgroups(@$link_groups)    if @$link_groups;
         return $ctx;
     }
 
@@ -617,5 +621,77 @@ class Xeno::Build::Context {
         }
         return $self->set_receipt_env( $k, $vals[0] );
     }
+
+    method _with_msvc_env ( $caps = undef ) {
+        return $self if defined($cmd_runner) || !$host_abi->is_windows || $abi->is_mingw;
+        return $self if defined( $env->{VSINSTALLDIR} ) || defined( $env->{VCToolsInstallDir} );
+        require Xeno::Capabilities;
+        $caps //= Xeno::Capabilities->new( host_abi => $host_abi, env => $env );
+        my $vc_env = $caps->msvc_env($abi);
+        return %$vc_env ? $self->_with_driver_opts( env => $vc_env ) : $self;
+    }
+
+    method replace_in_file ( $file, $pattern, $replacement, %opts ) {
+        die "replace_in_file requires a file path\n" unless defined $file && $file ne '';
+        my $target = $file;
+        if ( !File::Spec->file_name_is_absolute($target) && !-e $target ) {
+            my $cand = File::Spec->catfile( $src_dir, $target );
+            $target = $cand if -e $cand;
+        }
+        my $content = Xeno::Util::read_bytes($target);
+        my $re      = $opts{plain}         ? qr/\Q$pattern\E/                     : ( ref($pattern) eq 'Regexp' ? $pattern : qr/$pattern/ );
+        my $global  = exists $opts{global} ? $opts{global}                        : true;
+        my $count   = $global              ? ( $content =~ s/$re/$replacement/g ) : ( $content =~ s/$re/$replacement/ );
+        Xeno::Util::write_bytes( $target, $content ) if $count;
+        return $count ? $count : 0;
+    }
+
+    method _has_includes ( $is_cxx, $includes, %opts ) {
+        my @incs = ref($includes) eq 'ARRAY' ? @$includes : ($includes);
+        my $code = join( '', map {"#include <$_>\n"} @incs ) . "int main(void) { return 0; }\n";
+        return eval { $self->_check_snippets( $is_cxx, $code, %opts, compile_only => 1 ); 1 } ? true : false;
+    }
+    method has_cincludes   ( $includes, %opts ) { $self->_has_includes( false, $includes, %opts ) }
+    method has_cxxincludes ( $includes, %opts ) { $self->_has_includes( true,  $includes, %opts ) }
+
+    method _has_funcs ( $is_cxx, $funcs, %opts ) {
+        my @flist = ref($funcs) eq 'ARRAY'            ? @$funcs             : ($funcs);
+        my @incs  = ref( $opts{includes} ) eq 'ARRAY' ? $opts{includes}->@* : ( defined( $opts{includes} ) ? ( $opts{includes} ) : () );
+        my $hdr   = join( '', map {"#include <$_>\n"} @incs );
+        my $body  = '';
+        my $idx   = 0;
+        for my $f (@flist) {
+            ++$idx;
+            if ( $f =~ /\(/ ) {
+                $body .= "    (void)($f);\n";
+            }
+            elsif (@incs) {
+                $body .= "    volatile void *p_$idx = (void*)&$f;\n    (void)p_$idx;\n";
+            }
+            else {
+                $hdr  .= $is_cxx ? "extern \"C\" void $f(void);\n" : "extern void $f(void);\n";
+                $body .= "    volatile void *p_$idx = (void*)&$f;\n    (void)p_$idx;\n";
+            }
+        }
+        my $code = $hdr . "int main(void) {\n${body}    return 0;\n}\n";
+        my %call = %opts;
+        delete $call{includes};
+        return eval { $self->_check_snippets( $is_cxx, $code, %call ); 1 } ? true : false;
+    }
+    method has_cfuncs   ( $funcs, %opts ) { $self->_has_funcs( false, $funcs, %opts ) }
+    method has_cxxfuncs ( $funcs, %opts ) { $self->_has_funcs( true,  $funcs, %opts ) }
+
+    method _has_types ( $is_cxx, $types, %opts ) {
+        my @tlist = ref($types) eq 'ARRAY'            ? @$types             : ($types);
+        my @incs  = ref( $opts{includes} ) eq 'ARRAY' ? $opts{includes}->@* : ( defined( $opts{includes} ) ? ( $opts{includes} ) : () );
+        my $hdr   = join( '', map {"#include <$_>\n"} @incs );
+        my $body  = join( '', map {"    (void)sizeof($_);\n"} @tlist );
+        my $code  = $hdr . "int main(void) {\n${body}    return 0;\n}\n";
+        my %call  = %opts;
+        delete $call{includes};
+        return eval { $self->_check_snippets( $is_cxx, $code, %call, compile_only => 1 ); 1 } ? true : false;
+    }
+    method has_ctypes   ( $types, %opts ) { $self->_has_types( false, $types, %opts ) }
+    method has_cxxtypes ( $types, %opts ) { $self->_has_types( true,  $types, %opts ) }
 }
 1;

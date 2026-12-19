@@ -157,5 +157,22 @@ SKIP: {
         is $got_sha, $tag_sha, 'checkout_git by commit SHA succeeded';
     }
 };
+subtest 'Fetch extract excludes glob filtering' => sub {
+    my $tmp  = tempdir( CLEANUP => 1 );
+    my $tgz  = File::Spec->catfile( $tmp, 'src.tar.gz' );
+    my $dest = File::Spec->catdir( $tmp, 'out' );
+    my $tar  = Archive::Tar->new;
+    $tar->add_data( 'proj-1.0/include/foo.h',   "#pragma once\n" );
+    $tar->add_data( 'proj-1.0/test/huge.c',     "int t;\n" );
+    $tar->add_data( 'proj-1.0/docs/readme.txt', "hi\n" );
+    $tar->add_data( 'proj-1.0/bin/debug.pdb',   "PDB" );
+    $tar->write( $tgz, Archive::Tar::COMPRESS_GZIP() );
+    my $fetch = Xeno::Fetch->new( download_dir => File::Spec->catdir( $tmp, 'dl' ) );
+    $fetch->extract( $tgz, $dest, strip_components => 1, excludes => [ '*/test/*', 'docs', '*.pdb' ] );
+    ok -f File::Spec->catfile( $dest,  'include', 'foo.h' ),      'non-excluded header extracted';
+    ok !-e File::Spec->catfile( $dest, 'test',    'huge.c' ),     '*/test/* excluded';
+    ok !-e File::Spec->catfile( $dest, 'docs',    'readme.txt' ), 'docs directory excluded';
+    ok !-e File::Spec->catfile( $dest, 'bin',     'debug.pdb' ),  '*.pdb excluded';
+};
 #
 done_testing;

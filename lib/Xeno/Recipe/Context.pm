@@ -15,25 +15,30 @@ class Xeno::Recipe::Context v0.0.1 {
     field $recipe           : param : reader = undef;
     field $options          : param = {};
     field $explicit_options : param = {};
-    field $requires      = [];
-    field $requires_tool = [];
-    field $recommends    = [];
-    field $conflicts     = [];
-    field $private_deps  = {};
-    field $cflags        = [];
-    field $cxxflags      = [];
-    field $defines       = [];
-    field $ldflags       = [];
-    field $frameworks    = [];
-    field $libs          = [];
-    field $syslinks      = [];
-    field $include_dirs  = [];
-    field $linkdirs      = [];
-    field $rpathdirs     = [];
-    field $policies      = {};
-    field $changed_opts  = {};
-    field $receipt_env   = {};
-    field $pathenvs      = {};
+    field $requires         = [];
+    field $requires_tool    = [];
+    field $recommends       = [];
+    field $conflicts        = [];
+    field $private_deps     = {};
+    field $cflags           = [];
+    field $cxxflags         = [];
+    field $defines          = [];
+    field $ldflags          = [];
+    field $frameworks       = [];
+    field $libs             = [];
+    field $syslinks         = [];
+    field $include_dirs     = [];
+    field $linkdirs         = [];
+    field $rpathdirs        = [];
+    field $policies         = {};
+    field $changed_opts     = {};
+    field $receipt_env      = {};
+    field $pathenvs         = {};
+    field $link_groups      = [];
+    field $source_urls      = [];
+    field $source_vers      = [];
+    field $source_dir_ov    = undef;
+    field $_source_hook_ran = false;
     #
     ADJUST {
         $host_abi //= Xeno::ABI->host_abi;
@@ -109,6 +114,7 @@ class Xeno::Recipe::Context v0.0.1 {
     method rpathdirs ()           { $rpathdirs->@* }
     method policies ()            { +{ $policies->%* } }
     method policy ($name)         { $policies->{$name} }
+    method link_groups ()         { $link_groups->@* }
 
     method receipt_env () {
         +{  map {
@@ -121,13 +127,14 @@ class Xeno::Recipe::Context v0.0.1 {
 
     method set_policy ( $name, $val = true ) {
         $policies->{$name} = $val;
-        return $self;
+        $self;
     }
 
     method set_source ($s) {
         $source = $s;
-        return $self;
+        $self;
     }
+    method set_sourcedir ($d) { $source_dir_ov = $d; $self }
 
     method set_receipt_env (@args) {
         return $self unless @args;
@@ -142,14 +149,14 @@ class Xeno::Recipe::Context v0.0.1 {
         if ( @args == 1 ) {
             die "set_receipt_env expects key/value pairs\n";
         }
-        return $self;
+        $self;
     }
 
     method mark_as_pathenv (@vars) {
         for my $v (@vars) {
             $pathenvs->{$v} = true if defined $v && $v ne '';
         }
-        return $self;
+        $self;
     }
     my sub parse_dep_args (@args) {
         my @specs;
@@ -192,7 +199,7 @@ class Xeno::Recipe::Context v0.0.1 {
         if ($private) {
             $private_deps->{ $_->name } = true for @$specs;
         }
-        return $self;
+        $self;
     }
     method add_dep (@args) { $self->add_requires(@args) }
 
@@ -228,6 +235,14 @@ class Xeno::Recipe::Context v0.0.1 {
     method add_linkdirs     (@v)       { push @$linkdirs,     @v; $self }
     method add_rpathdirs    (@v)       { push @$rpathdirs,    @v; $self }
     method add_runenvs      ( $k, @v ) { $self->add_pathenv( $k, @v ) }
+
+    method add_linkgroups (@v) {
+        push @$link_groups, map { ref($_) eq 'ARRAY' ? [ $_->@* ] : [$_] } @v;
+        $self;
+    }
+    method add_urls     (@args) { push @$source_urls, \@args; $self }
+    method add_versions (@args) { push @$source_vers, \@args; $self }
+    method add_version  (@args) { push @$source_vers, \@args; $self }
 
     method add_pathenv ( $k, @dirs ) {
         return $self unless defined $k && $k ne '' && @dirs;
@@ -266,6 +281,12 @@ class Xeno::Recipe::Context v0.0.1 {
         return $port if -e $port;
         return $direct;
     }
+    #
+    method _source_urls ()          { $source_urls->@* }
+    method _source_vers ()          { $source_vers->@* }
+    method _source_dir_ov ()        {$source_dir_ov}
+    method _source_hook_ran ()      {$_source_hook_ran}
+    method _mark_source_hook_ran () { $_source_hook_ran = true }
 };
 #
 1;

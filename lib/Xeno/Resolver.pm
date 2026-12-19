@@ -1251,13 +1251,19 @@ class Xeno::Resolver v0.0.1 {
             if ( defined($recipe) && defined( $recipe->check_hook ) ) {
                 eval { $recipe->check_hook->( $eval->{context} ); 1 } or $check_err = $@;
             }
-            if ( keys(%$tool_errs) || !$drv_check->{ok} || defined($check_err) ) {
+            my $policy_err;
+            my $policies = $node->{policies} // $eval->{policies} // {};
+            if ( $policies->{'package.fetch_only'} ) {
+                $policy_err = "Policy 'package.fetch_only' forbids source builds for '$node->{name}'\n";
+            }
+            if ( keys(%$tool_errs) || !$drv_check->{ok} || defined($check_err) || defined($policy_err) ) {
                 if ( my $fb = $self->_fallback_prebuilt_for_node( $node, \@warnings ) ) {
                     $nodes{$k} = $fb;
                     $fallback_used = true;
                     next;
                 }
                 my @reasons;
+                push @reasons, $policy_err        if defined $policy_err;
                 push @reasons, $check_err         if defined $check_err;
                 push @reasons, values %$tool_errs if keys %$tool_errs;
                 if ( !$drv_check->{ok} ) {

@@ -434,17 +434,36 @@ class Xeno::Fetch v0.0.1 {
         File::Path::remove_tree($tmp_dir) if -d $tmp_dir;
     }
 
-    method _extract_external ( $archive, $dest_dir, $format, $strip ) {
+    method _extract_external ( $archive, $dest_dir, $format, $strip, $exclude_res = [] ) {
+        my $has_ex = $exclude_res && @$exclude_res;
         if ( $format eq 'tar.bz2' || $format eq 'tar.xz' || $format eq 'tar.zst' ) {
             if ( my $tar = find_bin( 'tar', $os ) ) {
-                my @cmd = ( $tar, '-xf', $archive, '-C', $dest_dir );
-                push @cmd, "--strip-components=$strip" if $strip > 0;
-                open my $old_err, '>&', \*STDERR;
-                open STDERR,      '>',  File::Spec->devnull;
-                my $rc = system(@cmd);
-                open STDERR, '>&', $old_err if $old_err;
-                close $old_err if $old_err;
-                return ()      if $rc == 0;
+                if ($has_ex) {
+                    my $tmp_dir = "$dest_dir.xeno-tar.$$." . ( ++$TMP_SEQ );
+                    Xeno::Util::ensure_dir($tmp_dir);
+                    my $ok = eval {
+                        open my $old_err, '>&', \*STDERR;
+                        open STDERR,      '>',  File::Spec->devnull;
+                        my $rc = system( $tar, '-xf', $archive, '-C', $tmp_dir );
+                        open STDERR, '>&', $old_err if $old_err;
+                        close $old_err if $old_err;
+                        die unless $rc == 0;
+                        _strip_and_move( $tmp_dir, $dest_dir, $strip, $exclude_res );
+                        1;
+                    };
+                    File::Path::remove_tree($tmp_dir) if -d $tmp_dir;
+                    return ()                         if $ok;
+                }
+                else {
+                    my @cmd = ( $tar, '-xf', $archive, '-C', $dest_dir );
+                    push @cmd, "--strip-components=$strip" if $strip > 0;
+                    open my $old_err, '>&', \*STDERR;
+                    open STDERR,      '>',  File::Spec->devnull;
+                    my $rc = system(@cmd);
+                    open STDERR, '>&', $old_err if $old_err;
+                    close $old_err if $old_err;
+                    return ()      if $rc == 0;
+                }
             }
             my $decomp = $format eq 'tar.xz' ? find_bin( 'xz', $os ) : $format eq 'tar.zst' ? find_bin( 'zstd', $os ) : find_bin( 'bzip2', $os );
             if ( defined $decomp ) {
@@ -457,7 +476,7 @@ class Xeno::Fetch v0.0.1 {
                     while ( read( $in, $buf, 65536 ) ) { print {$out} $buf }
                     close $out;
                     close $in or die "$decomp exited non-zero\n";
-                    $self->_extract_tar( $tmp_tar, $dest_dir, $strip );
+                    $self->_extract_tar( $tmp_tar, $dest_dir, $strip, $exclude_res );
                     1;
                 };
                 unlink $tmp_tar if -f $tmp_tar;
@@ -472,10 +491,10 @@ class Xeno::Fetch v0.0.1 {
                     my @items = grep { $_ ne '.' && $_ ne '..' } readdir $dh;
                     closedir $dh;
                     if ( @items == 1 && $items[0] =~ /\.tar\z/i ) {
-                        $self->_extract_tar( File::Spec->catfile( $tmp_dir, $items[0] ), $dest_dir, $strip );
+                        $self->_extract_tar( File::Spec->catfile( $tmp_dir, $items[0] ), $dest_dir, $strip, $exclude_res );
                     }
                     else {
-                        _strip_and_move( $tmp_dir, $dest_dir, $strip );
+                        _strip_and_move( $tmp_dir, $dest_dir, $strip, $exclude_res );
                     }
                     1;
                 };
@@ -486,12 +505,12 @@ class Xeno::Fetch v0.0.1 {
         }
         if ( $format eq '7z' ) {
             my $sevenz = find_bin( '7z', $os ) // find_bin( '7za', $os ) // die "Cannot extract '$archive': external '7z' not found\n";
-            if ( $strip > 0 ) {
+            if ( $strip > 0 || $has_ex ) {
                 my $tmp_dir = "$dest_dir.xeno-7z.$$." . ( ++$TMP_SEQ );
                 Xeno::Util::ensure_dir($tmp_dir);
                 my $ok = eval {
                     system( $sevenz, 'x', '-y', "-o$tmp_dir", $archive ) == 0 or die "7z failed extracting '$archive'\n";
-                    _strip_and_move( $tmp_dir, $dest_dir, $strip );
+                    _strip_and_move( $tmp_dir, $dest_dir, $strip, $exclude_res );
                     1;
                 };
                 my $err = $@;

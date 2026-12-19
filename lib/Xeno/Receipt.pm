@@ -40,6 +40,7 @@ class Xeno::Receipt v0.0.1 {
     field $env               : param = {};
     field $components        : param = {};
     field $active_components : param = [];
+    field $link_groups       : param = [];
     #
     my sub copy_list ( $ref, $field_name ) {
         die "Receipt field '$field_name' must be an ARRAY ref\n" unless ref($ref) eq 'ARRAY';
@@ -109,6 +110,7 @@ class Xeno::Receipt v0.0.1 {
         $static_libs       = copy_list( $static_libs,       'static_libs' );
         $dependencies      = copy_list( $dependencies,      'dependencies' );
         $active_components = copy_list( $active_components, 'active_components' );
+        $link_groups       = copy_list( $link_groups,       'link_groups' );
         die "Receipt field 'options' must be a HASH ref\n" unless ref($options) eq 'HASH';
         $options    = { $options->%* };
         $components = copy_components($components);
@@ -130,6 +132,7 @@ class Xeno::Receipt v0.0.1 {
     method static_libs ()       { $static_libs->@* }
     method dependencies ()      { $dependencies->@* }
     method authors ()           { $authors->@* }
+    method link_groups ()       { $link_groups->@* }
 
     # Hash accessors
     method options ()  { +{ $options->%* } }
@@ -215,6 +218,24 @@ class Xeno::Receipt v0.0.1 {
             $stem =~ s/\Alib//;
             next if $covered{ lc($stem) };
             push @out, $msvc ? ( $short =~ /\.lib\z/i ? $short : $short . '.lib' ) : '-l' . $short;
+        }
+        if ( $link_groups->@* ) {
+            my $raw_os     = $opts{os} // infer_os_from_abi($abi_key) // $^O;
+            my $use_gnu_lg = !$msvc && !is_apple_os($raw_os);
+            for my $grp ( $link_groups->@* ) {
+                my @gitems = ref($grp) eq 'ARRAY' ? @$grp : ($grp);
+                next unless @gitems;
+                my @gflags = map {
+                    ( my $s = $_ ) =~ s/\A-l//;
+                    $msvc ? ( $s =~ /\.lib\z/i ? $s : "$s.lib" ) : "-l$s";
+                } @gitems;
+                if ($use_gnu_lg) {
+                    push @out, '-Wl,--start-group', @gflags, '-Wl,--end-group';
+                }
+                else {
+                    push @out, @gflags;
+                }
+            }
         }
         return @out;
     }
@@ -364,6 +385,7 @@ class Xeno::Receipt v0.0.1 {
             dependencies      => $dependencies,
             env               => \%merged_env,
             components        => $components,
+            link_groups       => [ map { ref($_) eq 'ARRAY' ? [ $_->@* ] : $_ } map { $_->link_groups } @chain ],
             active_components => $active_components
         );
     }
@@ -402,6 +424,7 @@ class Xeno::Receipt v0.0.1 {
             dependencies      => [ $dependencies->@* ],
             env               => $self->env,
             components        => copy_components($components),
+            link_groups       => [ map { ref($_) eq 'ARRAY' ? [ $_->@* ] : $_ } $link_groups->@* ],
             active_components => [ $active_components->@* ]
         };
     }
@@ -500,4 +523,6 @@ class Xeno::Receipt v0.0.1 {
             active_components => [ sort keys %visited ]
         );
     }
-    }
+};
+#
+1;

@@ -1,5 +1,6 @@
 use v5.40;
 use experimental qw[class builtin];
+#
 class Xeno::CLI v0.0.1 {
     use Encode;
     use Getopt::Long   qw[GetOptionsFromArray :config no_auto_abbrev no_ignore_case pass_through];
@@ -22,6 +23,7 @@ class Xeno::CLI v0.0.1 {
     field $stderr : param : reader = \*STDERR;
     field $xeno   : param : reader //= Xeno->default;
     field $ux     : param : reader //= Xeno::UX->new( out => $stdout, err => $stderr );
+    field $shell_runner : param = undef;
     #
     method _out (@msg) {
         my $s = join( '', @msg ) . "\n";
@@ -261,12 +263,14 @@ class Xeno::CLI v0.0.1 {
             exec          => sub { $self->cmd_exec( $session, @argv ) },
             run           => sub { $self->cmd_exec( $session, @argv ) },
             env           => sub { $self->cmd_env( $session, @argv ) },
+            shell         => sub { $self->cmd_shell( $session, @argv ) },
             lock          => sub { $self->cmd_lock( $session, @argv ) },
             remove        => sub { $self->cmd_remove( $session, @argv ) },
             rm            => sub { $self->cmd_remove( $session, @argv ) },
             gc            => sub { $self->cmd_gc( $session, @argv ) },
             providers     => sub { $self->cmd_providers( $session, @argv ) },
             update        => sub { $self->cmd_update( $session, @argv ) },
+            upgrade       => sub { $self->cmd_upgrade( $session, @argv ) },
             search        => sub { $self->cmd_search( $session, @argv ) },
             scan          => sub { $self->cmd_scan( $session, @argv ) },
             list          => sub { $self->cmd_list( $session, @argv ) },
@@ -274,6 +278,7 @@ class Xeno::CLI v0.0.1 {
             export        => sub { $self->cmd_export( $session, @argv ) },
             import        => sub { $self->cmd_import( $session, @argv ) },
             clean         => sub { $self->cmd_clean( $session, @argv ) },
+            cache         => sub { $self->cmd_cache( $session, @argv ) },
             test          => sub { $self->cmd_test( $session, @argv ) },
             repo          => sub { $self->cmd_repo( $session, @argv ) },
             'add-repo'    => sub { $self->cmd_add_repo( $session, @argv ) },
@@ -383,16 +388,19 @@ class Xeno::CLI v0.0.1 {
     }
 
     method cmd_install ( $session, @args ) {
-        my ( $locked, $lock_file, $strict, $menu, $dry_run ) = ( false, 'xeno.lock', true, false, false );
+        my ( $locked, $lock_file, $strict, $menu, $dry_run, $parallel_packages ) = ( false, 'xeno.lock', true, false, false, undef );
+        my @bin_caches;
         my $pre = make_parser();
         $pre->getoptionsfromarray(
             \@args,
-            'locked'     => \$locked,
-            'lockfile=s' => \$lock_file,
-            'lock=s'     => \$lock_file,
-            'strict!'    => \$strict,
-            'menu!'      => \$menu,
-            'dry-run!'   => \$dry_run
+            'locked'          => \$locked,
+            'lockfile=s'      => \$lock_file,
+            'lock=s'          => \$lock_file,
+            'strict!'         => \$strict,
+            'menu!'           => \$menu,
+            'dry-run!'        => \$dry_run,
+            'parallel|j=i'    => \$parallel_packages,
+            'binary-cache=s@' => \@bin_caches
         );
         my %parsed = parse_spec_opts( \@args );
         my ( $spec_opts, $flags ) = @parsed{qw[spec_opts flags]};
@@ -412,6 +420,10 @@ class Xeno::CLI v0.0.1 {
             }
         }
         die "Usage: xeno install [options] <spec>...\n" unless @raw_specs || @meta_tools || $locked;
+        my %plan_extra = (
+            ( defined($parallel_packages) ? ( parallel_packages => $parallel_packages ) : () ),
+            ( @bin_caches                 ? ( binary_caches     => \@bin_caches )       : () )
+        );
         my @tool_receipts;
         if (@meta_tools) {
             my $tool_ses = $eff_ses->clone_with( target_abi => $eff_ses->host_abi, %meta_ov );
@@ -426,8 +438,9 @@ class Xeno::CLI v0.0.1 {
                 }
             }
             else {
-                my $t_bld   = $tool_ses->_make_builder( %meta_ov, $spec_opts->%* );
-                my $t_built = $t_bld->build_plan( $t_plan, pin_roots => true, force => $flags->{force}, skip_test => $flags->{skip_test} );
+                my $t_bld = $tool_ses->_make_builder( %meta_ov, $spec_opts->%* );
+                my $t_built
+                    = $t_bld->build_plan( $t_plan, pin_roots => true, force => $flags->{force}, skip_test => $flags->{skip_test}, %plan_extra );
                 @tool_receipts = map { $t_built->{receipts}{$_} } ( $t_plan->{roots} // [] )->@*;
             }
         }
@@ -507,7 +520,8 @@ class Xeno::CLI v0.0.1 {
                 pin_roots => true,
                 force     => $flags->{force},
                 skip_test => $flags->{skip_test},
-                on_event  => sub ( $event, $node, $detail = '' ) {
+                %plan_extra,
+                on_event => sub ( $event, $node, $detail = '' ) {
                     if    ( $event eq 'start' ) { $ux->task_update( $node->{name}, 'run', "[$detail]" ); }
                     elsif ( $event eq 'pass' )  { $ux->task_update( $node->{name}, 'pass', $detail ); }
                     elsif ( $event eq 'fail' )  { $ux->task_update( $node->{name}, 'fail', $detail ); }
@@ -518,7 +532,7 @@ class Xeno::CLI v0.0.1 {
             $ux->task_finish();
         }
         else {
-            $built = $builder->build_plan( $plan, pin_roots => true, force => $flags->{force}, skip_test => $flags->{skip_test} );
+            $built = $builder->build_plan( $plan, pin_roots => true, force => $flags->{force}, skip_test => $flags->{skip_test}, %plan_extra );
         }
         my @receipts = map { $built->{receipts}{$_} } ( $plan->{roots} // [] )->@*;
         if ( $flags->{json} ) {
@@ -1457,4 +1471,113 @@ class Xeno::CLI v0.0.1 {
         $self->_out( sprintf( "Created recipe template for '%s' -> %s", $name, $out_file ) );
         return 0;
     }
-} 1;
+
+    method cmd_shell ( $session, @args ) {
+        my ( $shell, $bind_pkg );
+        my $pre = make_parser();
+        $pre->getoptionsfromarray( \@args, 'shell|s=s' => \$shell, 'bind|b=s' => \$bind_pkg ) or die "Invalid options for shell\n";
+        unshift @args, split( /,/, $bind_pkg ) if defined $bind_pkg;
+        my %parsed    = parse_spec_opts( \@args );
+        my $spec_opts = $parsed{spec_opts};
+        my $eff_ses   = $self->_session_for( $session, $spec_opts );
+        if ( !@args ) {
+            if ( my $mpath = Xeno::Meta->find_meta('.') ) {
+                if ( my $meta = Xeno::Meta->from_file($mpath) ) {
+                    my $resolved = $meta->resolve_specs( $eff_ses->target_abi, host_abi => $eff_ses->host_abi );
+                    @args = ( $resolved->{requires}->@*, $resolved->{requires_tool}->@* );
+                }
+            }
+        }
+        die "Usage: xeno shell [--shell sh|pwsh|cmd] [options] <spec>...\n" unless @args;
+        my ( undef, $merged ) = $eff_ses->env_for( \@args, $spec_opts->%* );
+        my $sh_bin = $shell // (
+            Xeno::Util::is_windows_os($^O) ? ( Xeno::Util::find_bin( 'pwsh', $^O ) // $ENV{COMSPEC} // 'cmd.exe' ) : ( $ENV{SHELL} // '/bin/sh' ) );
+        local %ENV = ( $merged->%*, XENO_SHELL_ACTIVE => 1 );
+        return $shell_runner->( $sh_bin, \%ENV ) if ref($shell_runner) eq 'CODE';
+        my $rc = system($sh_bin);
+        if ( $rc == -1 ) {
+            $self->_err("Failed to launch shell '$sh_bin': $!");
+            return 1;
+        }
+        return $rc >> 8;
+    }
+
+    method cmd_upgrade ( $session, @args ) {
+        my ( $dry_run, $no_update, $force, $skip_test, $json ) = ( false, false, false, false, false );
+        my $pre = make_parser();
+        $pre->getoptionsfromarray(
+            \@args,
+            'dry-run|n' => \$dry_run,
+            'no-update' => \$no_update,
+            'force|f'   => \$force,
+            'skip-test' => \$skip_test,
+            'json'      => \$json
+            ) or
+            die "Invalid options for upgrade\n";
+        my %parsed    = parse_spec_opts( \@args );
+        my $spec_opts = $parsed{spec_opts};
+        $dry_run   ||= $parsed{flags}{dry_run}   // false;
+        $force     ||= $parsed{flags}{force}     // false;
+        $skip_test ||= $parsed{flags}{skip_test} // false;
+        $json      ||= $parsed{flags}{json}      // false;
+        my $eff_ses = $self->_session_for( $session, $spec_opts );
+        eval { $eff_ses->repo->update } if !$no_update && !$eff_ses->repo->offline;
+        my @targets = @args;
+
+        if ( !@targets ) {
+            my %seen_spec;
+            for my $rt ( $eff_ses->store->list_roots ) {
+                my $sp = $rt->{spec} // $rt->{name} // next;
+                next if $seen_spec{$sp}++;
+                push @targets, $sp;
+            }
+        }
+        if ( !@targets ) {
+            $self->_out("No pinned packages to upgrade.");
+            return 0;
+        }
+        my @specs    = apply_spec_overrides( \@targets, $spec_opts );
+        my $resolver = $eff_ses->_make_resolver( $spec_opts->%* );
+        my $plan     = $resolver->plan(@specs);
+        my @upgraded;
+        if ($dry_run) {
+            for my $rk ( ( $plan->{roots} // [] )->@* ) {
+                my $n      = $plan->{nodes}{$rk};
+                my $status = ( $n->{action} eq 'build' || $n->{action} eq 'provider_install' ) ? 'upgrade' : 'up-to-date';
+                push @upgraded, { name => $n->{name}, version => $n->{version}, status => $status };
+                $self->_out( sprintf( '  %-12s %-20s %s', $status, $n->{name}, $n->{version} // 'latest' ) ) unless $json;
+            }
+            $self->_out( json_encode( \@upgraded ) ) if $json;
+            return 0;
+        }
+        my $builder  = $eff_ses->_make_builder( $spec_opts->%* );
+        my $built    = $builder->build_plan( $plan, pin_roots => true, force => $force, skip_test => $skip_test );
+        my @receipts = map { $built->{receipts}{$_} } ( $plan->{roots} // [] )->@*;
+        if ($json) {
+            $self->_out( json_encode( [ map { $_->to_hash } @receipts ] ) );
+        }
+        else {
+            for my $r (@receipts) {
+                $self->_out( sprintf( 'Upgraded %s@%s -> %s', $r->name, $r->version // '?', $r->prefix // $r->source ) );
+            }
+        }
+        return 0;
+    }
+
+    method cmd_cache ( $session, @args ) {
+        my $sub = shift @args // die "Usage: xeno cache push <spec> [cache_dir]\n";
+        if ( $sub eq 'push' ) {
+            my %parsed = parse_spec_opts( \@args );
+            my $spec   = shift @args // die "Usage: xeno cache push <spec> [cache_dir]\n";
+            my $dest   = shift @args;
+            my $eff    = $self->_session_for( $session, $parsed{spec_opts} );
+            my $r      = scalar $eff->receipt( $spec, $parsed{spec_opts}->%* );
+            my $saved  = $eff->store->push_cache( $r, $dest );
+            $self->_out("Pushed $spec -> $saved");
+            return 0;
+        }
+        die "Unknown cache action '$sub'\n";
+    }
+};
+#
+1;
