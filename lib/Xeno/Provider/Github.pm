@@ -59,6 +59,15 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
                 return -1;
             }
         }
+        elsif ( $abi->is_bsd ) {
+            return -1 if $name =~ /(?<![A-Za-z0-9])(?:win|windows|darwin|macos|osx|linux|android|ios)(?![A-Za-z0-9])/i;
+            if ( $name =~ /(?<![A-Za-z0-9])(?:bsd|\Q$os\E)(?![A-Za-z0-9])/i ) {
+                $score += 40;
+            }
+            else {
+                return -1;
+            }
+        }
         else {
             return -1 if $name =~ /(?<![A-Za-z0-9])(?:win|windows|darwin|macos|osx|linux)(?![A-Za-z0-9])/i;
         }
