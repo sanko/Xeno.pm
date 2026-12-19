@@ -143,14 +143,12 @@ class Xeno::Tool::Cmake v0.0.1 {
             push @ldflags,  '-fsanitize=address' unless $abi->is_windows && !$abi->is_mingw;
         }
         if ( !$ctx->is_windows ) {
-            my @sys_prefixes;
-            push @sys_prefixes, '/usr/X11R7' if $abi->os eq 'netbsd'  && -d '/usr/X11R7';
-            push @sys_prefixes, '/usr/X11R6' if $abi->os eq 'openbsd' && -d '/usr/X11R6';
-            push @sys_prefixes, '/usr/local' if -d '/usr/local';
-            if (@sys_prefixes) {
+            my @sys_prefixes = qw[/usr/local /usr/X11R7 /usr/X11R6];
+            my @valid_pref   = grep { -d $_ } @sys_prefixes;
+            if (@valid_pref) {
                 my $cur = $ctx->env->{CMAKE_PREFIX_PATH} // '';
                 my $sep = ':';
-                my $add = join( $sep, @sys_prefixes );
+                my $add = join( $sep, @valid_pref );
                 push @cfg, '-DCMAKE_PREFIX_PATH=' . ( $cur ne '' ? "$cur$sep$add" : $add ) unless grep {/\A-DCMAKE_PREFIX_PATH=/} @extra_args;
             }
         }
