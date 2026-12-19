@@ -372,6 +372,15 @@ class Xeno::CLI v0.0.1 {
         $self->_out( join( ' ', grep { defined && $_ ne '' } @parts ) );
         return 0;
     }
+    my sub _meta_overrides ( $session, $meta, $resolved ) {
+        my @dist_dirs  = ( $meta->base_dir, ( $session->dist_dirs ? $session->dist_dirs->@* : () ) );
+        my @dist_rdirs = ( ( defined( $resolved->{recipes_dir} ) && $resolved->{recipes_dir} ne '' ? ( $resolved->{recipes_dir} ) : () ) );
+        my @rdirs      = ( @dist_rdirs, ( defined( $session->recipe_dirs ) ? $session->recipe_dirs->@* : () ) );
+        return (
+            dist_dirs => \@dist_dirs,
+            ( @dist_rdirs ? ( dist_recipe_dirs => \@dist_rdirs ) : () ), ( @rdirs ? ( recipe_dirs => \@rdirs ) : () )
+        );
+    }
 
     method cmd_install ( $session, @args ) {
         my ( $locked, $lock_file, $strict, $menu, $dry_run ) = ( false, 'xeno.lock', true, false, false );
@@ -389,18 +398,65 @@ class Xeno::CLI v0.0.1 {
         my ( $spec_opts, $flags ) = @parsed{qw[spec_opts flags]};
         my $eff_ses   = $self->_session_for( $session, $spec_opts );
         my @raw_specs = @args;
+        my @meta_tools;
+        my %meta_ov;
+
         if ( !@raw_specs && !$locked ) {
             if ( my $mpath = Xeno::Meta->find_meta('.') ) {
                 if ( my $meta = Xeno::Meta->from_file($mpath) ) {
-                    my $resolved = $meta->resolve_specs( $eff_ses->target_abi );
-                    @raw_specs = ( $resolved->{requires}->@*, $resolved->{requires_tool}->@* );
+                    my $resolved = $meta->resolve_specs( $eff_ses->target_abi, host_abi => $eff_ses->host_abi );
+                    @raw_specs  = $resolved->{requires}->@*;
+                    @meta_tools = $resolved->{requires_tool}->@*;
+                    %meta_ov    = _meta_overrides( $eff_ses, $meta, $resolved );
                 }
             }
         }
-        die "Usage: xeno install [options] <spec>...\n" unless @raw_specs || $locked;
+        die "Usage: xeno install [options] <spec>...\n" unless @raw_specs || @meta_tools || $locked;
+        my @tool_receipts;
+        if (@meta_tools) {
+            my $tool_ses = $eff_ses->clone_with( target_abi => $eff_ses->host_abi, %meta_ov );
+            my @tspecs   = apply_spec_overrides( \@meta_tools, $spec_opts );
+            my $t_res    = $tool_ses->_make_resolver( %meta_ov, $spec_opts->%* );
+            my $t_plan   = $t_res->plan(@tspecs);
+            if ($dry_run) {
+                $self->_out( 'Plan for host ABI (tools): ' . $t_plan->{target_abi}->abi_key );
+                for my $k ( $t_plan->{order}->@* ) {
+                    my $n = $t_plan->{nodes}{$k};
+                    $self->_out( sprintf( '  %-14s %-20s %-12s [%s]', $n->{action}, $n->{name}, $n->{version} // 'latest', $n->{abi_key} ) );
+                }
+            }
+            else {
+                my $t_bld   = $tool_ses->_make_builder( %meta_ov, $spec_opts->%* );
+                my $t_built = $t_bld->build_plan( $t_plan, pin_roots => true, force => $flags->{force}, skip_test => $flags->{skip_test} );
+                @tool_receipts = map { $t_built->{receipts}{$_} } ( $t_plan->{roots} // [] )->@*;
+            }
+        }
+        if ( !@raw_specs && !$locked ) {
+            return 0 if $dry_run;
+            if ( $flags->{json} ) {
+                my $payload = @tool_receipts == 1 ? $tool_receipts[0]->to_hash : [ map { $_->to_hash } @tool_receipts ];
+                $self->_out( json_encode($payload) );
+            }
+            else {
+                for my $r (@tool_receipts) {
+                    next if $self->_print_receipt_flags( $r, $flags );
+                    $self->_out( sprintf( '[%s] %s@%s -> %s', $r->provider // 'sandbox', $r->name, $r->version // '?', $r->prefix // $r->source ) );
+                }
+            }
+            return 0;
+        }
+        local $ENV{PATH} = $ENV{PATH};
+        if (@tool_receipts) {
+            my $sep = Xeno::Util::is_windows_os($^O) ? ';' : $Config{path_sep};
+            my @tb  = map { $_->bin_dirs } @tool_receipts;
+            if (@tb) {
+                my @cur = defined( $ENV{PATH} ) && $ENV{PATH} ne '' ? split( /\Q$sep\E/, $ENV{PATH} ) : ();
+                $ENV{PATH} = join( $sep, Xeno::Util::dedup_first( @tb, @cur ) );
+            }
+        }
         my @specs        = apply_spec_overrides( \@raw_specs, $spec_opts );
         my %install_opts = (
-            $spec_opts->%*, ( $locked ? ( locked => true ) : () ), ( defined $lock_file ? ( lockfile => $lock_file ) : () ),
+            %meta_ov, $spec_opts->%*, ( $locked ? ( locked => true ) : () ), ( defined $lock_file ? ( lockfile => $lock_file ) : () ),
             strict    => $strict,
             pin_roots => true
         );
@@ -1065,18 +1121,23 @@ class Xeno::CLI v0.0.1 {
         $parser->getoptionsfromarray( \@args, 'file|f=s' => \$file, 'merge' => \$merge );
         my %parsed  = parse_spec_opts( \@args );
         my $eff_ses = $self->_session_for( $session, $parsed{spec_opts} );
+        my %meta_ov;
         if ( !@args && -f $file ) {
             my $prev = Xeno::Lockfile->read_file($file);
             @args = map { $_->{spec} } $prev->requests;
         }
-        if ( !@args && -f 'META.json' ) {
-            if ( my $meta = Xeno::Meta->from_file('META.json') ) {
-                @args = $meta->all_specs( $eff_ses->target_abi );
+        if ( !@args ) {
+            if ( my $mpath = Xeno::Meta->find_meta('.') ) {
+                if ( my $meta = Xeno::Meta->from_file($mpath) ) {
+                    my $resolved = $meta->resolve_specs( $eff_ses->target_abi, host_abi => $eff_ses->host_abi );
+                    @args    = ( $resolved->{requires}->@*, $resolved->{requires_tool}->@* );
+                    %meta_ov = _meta_overrides( $eff_ses, $meta, $resolved );
+                }
             }
         }
         die "Usage: xeno lock [--file xeno.lock] [--merge] <spec>...\n" unless @args;
         my @specs    = apply_spec_overrides( \@args, $parsed{spec_opts} );
-        my $resolver = $eff_ses->_make_resolver;
+        my $resolver = $eff_ses->_make_resolver(%meta_ov);
         my $plan     = $resolver->plan(@specs);
         my $new_lock = Xeno::Lockfile->from_plan($plan);
         if ( $merge && -f $file ) {
@@ -1334,9 +1395,13 @@ class Xeno::CLI v0.0.1 {
         $driver  //= ( defined $github ? 'cmake' : 'custom' );
         $version //= '1.0.0';
         if ( !defined $out_file ) {
-            my $shard = Xeno::Recipe->shard_for($name);
-            my $base  = -d './recipes' ? File::Spec->catdir( 'recipes', $shard ) : '.';
-            $out_file = File::Spec->catfile( $base, "$name.pl" );
+            if ( -d './recipes' ) {
+                my $shard = Xeno::Recipe->shard_for($name);
+                $out_file = File::Spec->catfile( 'recipes', $shard, $name, 'xenofile.pl' );
+            }
+            else {
+                $out_file = File::Spec->catfile( '.', "$name.pl" );
+            }
         }
         if ( -f $out_file && !$force ) {
             die "Recipe file '$out_file' already exists. Pass --force to overwrite.\n";

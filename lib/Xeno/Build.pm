@@ -84,7 +84,7 @@ class Xeno::Build {
             state $rm_shim_dir;
             unless ( defined $rm_shim_dir && -d $rm_shim_dir ) {
                 require File::Temp;
-                $rm_shim_dir = File::Temp::tempdir( CLEANUP => 0 );
+                $rm_shim_dir = File::Temp::tempdir( CLEANUP => 1 );
                 my $rm_bat = File::Spec->catfile( $rm_shim_dir, 'rm.bat' );
                 open my $fh, '>', $rm_bat or die "Cannot create Windows rm shim: $!\n";
                 print $fh <<~'BAT';

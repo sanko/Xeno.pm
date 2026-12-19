@@ -293,5 +293,67 @@ subtest 'help advertises new commands' => sub {
     is $cli->run('--help'), 0, 'help exit 0';
     like $out, qr[^\s+\Q$_\E\s]m, 'help lists ' . $_ for qw[search scan list download export import clean test repo];
 };
+subtest 'Provider alias store lookup (pip:: vs uv::) and META.json zero-arg install/lock' => sub {
+    my $tmp   = tempdir( CLEANUP => 1 );
+    my $store = Xeno::Store->new( root_dir => File::Spec->catdir( $tmp, 'store' ) );
+    my $abi   = Xeno::ABI->host_abi;
+
+    # Pre-populate uv-installed package in store and query via pip:: alias
+    my $dig = $store->compute_digest( name => 'mytool', version => '1.2.3', kind => 'binary', recipe_hash => 'uv:1.2.3', abi => $abi, options => {} );
+    my $work = $store->prepare_work($dig);
+    ensure_dir( File::Spec->catdir( $work->{stage}, 'bin' ) );
+    $store->promote(
+        $work->{stage},
+        Xeno::Receipt->new(
+            name        => 'mytool',
+            version     => '1.2.3',
+            kind        => 'binary',
+            source      => 'sandbox',
+            provider    => 'uv',
+            abi_key     => $abi->abi_key('binary'),
+            digest      => $dig,
+            prefix      => $work->{stage},
+            recipe_hash => 'uv:1.2.3'
+        )
+    );
+    my $res  = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true );
+    my $plan = $res->plan('pip::mytool');
+    my $node = $plan->{nodes}{ $plan->{roots}[0] };
+    is $node->{action},           'reuse_store', 'pip:: alias hits existing uv store slot';
+    is $node->{receipt}->version, '1.2.3',       'matched stored version via alias';
+
+    # Zero-arg CLI install and lock from META.json with custom recipes_dir + dist:: + requires_tool
+    my $proj = File::Spec->catdir( $tmp,  'proj' );
+    my $rdir = File::Spec->catdir( $proj, 'share', 'recipes', 'd' );
+    ensure_dir( File::Spec->catdir( $rdir, 'demo' ) );
+    ensure_dir( File::Spec->catdir( $rdir, 'demotool' ) );
+    write_text( File::Spec->catfile( $rdir, 'demo',     'xenofile.pl' ), "kind 'header_only';\nadd_version '1.0.0' => {};\n" );
+    write_text( File::Spec->catfile( $rdir, 'demotool', 'xenofile.pl' ), "kind 'binary';\nadd_version '2.0.0' => {};\n" );
+    write_text(
+        File::Spec->catfile( $proj, 'META.json' ),
+        Xeno::Util::encode_json(
+            {   name   => 'My-Dist',
+                x_xeno => { recipes_dir => 'share/recipes', requires => ['dist::demo@^1.0'], requires_tool => ['dist::demotool@^2.0'] }
+            }
+        )
+    );
+    my $x = Xeno->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true, repo_dir => '' );
+    my $c = Xeno::CLI->new( stdout => $out_fh, stderr => $err_fh, xeno => $x );
+    require Cwd;
+    my $orig_cwd = Cwd::getcwd();
+    chdir($proj) or die $!;
+    my $ok = eval {
+        reset_out();
+        is $c->run('install'), 0, 'zero-arg xeno install from META.json succeeds';
+        like $out, qr/\[dist\] demo\@1\.0\.0/, 'dist:: library from META.json installed';
+        reset_out();
+        is $c->run('lock'), 0, 'zero-arg xeno lock from META.json succeeds';
+        ok -f 'xeno.lock', 'xeno.lock written from META.json';
+        1;
+    };
+    my $err_msg = $@;
+    chdir($orig_cwd);
+    die $err_msg unless $ok;
+};
 #
 done_testing;
