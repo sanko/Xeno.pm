@@ -355,5 +355,67 @@ subtest 'Provider alias store lookup (pip:: vs uv::) and META.json zero-arg inst
     chdir($orig_cwd);
     die $err_msg unless $ok;
 };
+subtest 'xeno shell, xeno upgrade, xeno cache push' => sub {
+    my $tmp    = tempdir( CLEANUP => 1 );
+    my $rdir   = File::Spec->catdir( $tmp, 'recipes' );
+    my $sdir   = File::Spec->catdir( $tmp, 'store' );
+    my $bcache = File::Spec->catdir( $tmp, 'bcache' );
+    ensure_dir($rdir);
+    write_text( File::Spec->catfile( $rdir, 'upgpkg.pl' ), <<~'PL' );
+        use File::Spec::Functions ();
+        name 'upgpkg';
+        kind 'header_only';
+        add_version '1.0.0' => {};
+        on_install sub ($ctx) {
+            my $bin = File::Spec::Functions::catdir( $ctx->stage_dir, 'bin' );
+            Xeno::Util::ensure_dir($bin);
+            $ctx->add_env( 'UPG_HOME', '.' );
+            $ctx->mark_as_pathenv('UPG_HOME');
+        };
+        PL
+    my $abi   = Xeno::ABI->host_abi;
+    my $store = Xeno::Store->new( root_dir => $sdir );
+    my $xeno  = Xeno->new( store => $store, target_abi => $abi, host_abi => $abi, recipe_dirs => [$rdir], repo_dir => '', no_system => true );
+    my ( $out, $err ) = ( '', '' );
+    open my $out_fh, '>', \$out;
+    open my $err_fh, '>', \$err;
+    my ( $ran_sh, $ran_env );
+    my $cli = Xeno::CLI->new(
+        stdout       => $out_fh,
+        stderr       => $err_fh,
+        xeno         => $xeno,
+        shell_runner => sub ( $sh, $env ) { $ran_sh = $sh; $ran_env = { $env->%* }; return 0; }
+    );
+    is $cli->run( 'install', 'upgpkg' ), 0, 'initial install succeeds';
+
+    # xeno shell
+    is $cli->run( 'shell', '--shell', '/bin/sh', 'upgpkg' ), 0,         'xeno shell exited 0';
+    is $ran_sh,                                              '/bin/sh', 'xeno shell invoked requested shell';
+    is $ran_env->{XENO_SHELL_ACTIVE},                        1,         'XENO_SHELL_ACTIVE set in shell env';
+    ok defined( $ran_env->{UPG_HOME} ) && -d $ran_env->{UPG_HOME}, 'package env active inside shell';
+
+    # xeno cache push
+    is $cli->run( 'cache', 'push', 'upgpkg', $bcache ), 0, 'xeno cache push exited 0';
+    like $out, qr/Pushed upgpkg/, 'cache push printed confirmation';
+
+    # Add version 2.0.0 to recipe -> xeno upgrade upgrades pinned root
+    write_text( File::Spec->catfile( $rdir, 'upgpkg.pl' ), <<~'PL' );
+        use File::Spec::Functions ();
+        name 'upgpkg';
+        kind 'header_only';
+        add_version '2.0.0' => {};
+        add_version '1.0.0' => {};
+        on_install sub ($ctx) {
+            my $bin = File::Spec::Functions::catdir( $ctx->stage_dir, 'bin' );
+            Xeno::Util::ensure_dir($bin);
+        };
+        PL
+    reset_out();
+    is $cli->run( 'upgrade', '--no-update', '--dry-run' ), 0, 'xeno upgrade --dry-run exited 0';
+    like $out, qr/upgrade\s+upgpkg\s+2\.0\.0/, 'dry-run detects available upgrade to 2.0.0';
+    reset_out();
+    is $cli->run( 'upgrade', '--no-update' ), 0, 'xeno upgrade exited 0';
+    like $out, qr/Upgraded upgpkg\@2\.0\.0/, 'upgraded pinned root to 2.0.0';
+};
 #
 done_testing;

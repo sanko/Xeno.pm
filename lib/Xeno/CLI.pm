@@ -305,6 +305,7 @@ class Xeno::CLI v0.0.1 {
         Usage: xeno [action] [options] [packages...]
 
         Actions:
+            cache          Push installed packages to a binary cache directory.
             clean          Clear all package caches and remove unreferenced packages.
             download       Only download the given package source archive files.
             env            Set environment and execute command, or print environment.
@@ -322,8 +323,10 @@ class Xeno::CLI v0.0.1 {
             repo           Manage remote recipe repositories.
             scan           Scan the given or all installed packages.
             search         Search the given packages.
+            shell          Spawn an interactive shell with package environment active.
             test           Test verification for given packages.
             update         Update the local repositories from remote.
+            upgrade        Upgrade pinned root packages to latest matching versions.
             add-repo       Add the given remote repository url.
             list-repo      List all remote repositories.
             rm-repo        Remove the given remote repository.
@@ -332,18 +335,20 @@ class Xeno::CLI v0.0.1 {
             new            Scaffold a new recipe file template.
 
         Common options:
-            -p, --plat=PLAT      Set the given platform (linux, windows, macosx, mingw, android).
-            -a, --arch=ARCH      Set the given architecture (x64, arm64, x86).
-            -m, --mode=MODE      Set the build mode (release, debug).
-            -k, --kind=KIND      Enable static/shared library (static, shared).
-            -f, --configs=CFGS   Set extra package configs (e.g. -f "shared=true").
-            -t, --target=TRIPLE  Set target triple (e.g. linux-a64, windows-x64).
-            -v, --version=EXPR   Set version constraint expression.
-            -o, --opt=TOKEN      Set option token (+feat, -feat, key=val).
-                --force          Force to reinstall/rebuild packages.
-                --skip-test      Skip running package verification tests.
-                --json           Output as json format.
-            -h, --help           Print this help message and exit.
+            -p, --plat=PLAT         Set the given platform (linux, windows, macosx, mingw, android).
+            -a, --arch=ARCH         Set the given architecture (x64, arm64, x86).
+            -m, --mode=MODE         Set the build mode (release, debug).
+            -k, --kind=KIND         Enable static/shared library (static, shared).
+            -f, --configs=CFGS      Set extra package configs (e.g. -f "shared=true").
+            -t, --target=TRIPLE     Set target triple (e.g. linux-a64, windows-x64).
+            -v, --version=EXPR      Set version constraint expression.
+            -o, --opt=TOKEN         Set option token (+feat, -feat, key=val).
+            -j, --parallel=N        Build independent dependency branches concurrently (POSIX).
+                --binary-cache=DIR  Check a local directory or URL binary cache before building.
+                --force             Force to reinstall/rebuild packages.
+                --skip-test         Skip running package verification tests.
+                --json              Output as json format.
+            -h, --help              Print this help message and exit.
         END_HELP
     }
 
