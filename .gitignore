@@ -41,3 +41,4 @@ eg/lib/*.pm
 
 TODO.md
 CMakeFiles/
+t/CMakeFiles/

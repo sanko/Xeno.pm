@@ -4,10 +4,11 @@ use File::Spec ();
 use File::Temp qw[tempdir];
 use Test2::V1 -ipP;
 use blib;
+use Xeno;
 use Xeno::ABI;
 use Xeno::Receipt;
 use Xeno::Store;
-use Xeno::Util qw[ensure_dir write_bytes read_bytes];
+use Xeno::Util qw[ensure_dir write_bytes read_bytes write_text];
 #
 subtest 'Defaults, layout, and compute_digest determinism' => sub {
     my $tmp = tempdir( CLEANUP => 1 );
@@ -140,6 +141,80 @@ subtest 'Pinning, remove, and mark-and-sweep gc()' => sub {
     is $store->has_slot( $app->prefix ),  F(), 'app removed';
     is $store->has_slot( $mid->prefix ),  F(), 'mid removed';
     is $store->has_slot( $leaf->prefix ), F(), 'leaf removed';
+};
+subtest 'Binary bottle cache: push_cache, digest verification, local & file:// fetch_from_cache, and build_plan bypass' => sub {
+    my $tmp    = tempdir( CLEANUP => 1 );
+    my $rdir   = File::Spec->catdir( $tmp, 'recipes' );
+    my $sdir1  = File::Spec->catdir( $tmp, 'store1' );
+    my $sdir2  = File::Spec->catdir( $tmp, 'store2' );
+    my $bcache = File::Spec->catdir( $tmp, 'bincache' );
+    ensure_dir($rdir);
+    my $builds = 0;
+    write_text( File::Spec->catfile( $rdir, 'bottle.pl' ), <<~'PL' );
+        use File::Spec::Functions ();
+        name 'bottle';
+        kind 'header_only';
+        add_version '1.0.0' => {};
+        on_install sub ($ctx) {
+            my $inc = File::Spec::Functions::catdir( $ctx->stage_dir, 'include' );
+            Xeno::Util::ensure_dir($inc);
+            Xeno::Util::write_text( File::Spec::Functions::catfile( $inc, 'bottle.h' ), "#define BOTTLE 1\n" );
+        };
+        PL
+    my $abi    = Xeno::ABI->host_abi;
+    my $store1 = Xeno::Store->new( root_dir => $sdir1 );
+    my $x1     = Xeno->new( store => $store1, target_abi => $abi, host_abi => $abi, recipe_dirs => [$rdir], repo_dir => '', no_system => true );
+    my $r1     = $x1->install('bottle');
+    my $pushed = $store1->push_cache( $r1, $bcache );
+    ok -f $pushed,          'push_cache created binary bottle tarball';
+    ok -f "$pushed.sha256", 'push_cache wrote .sha256 sidecar';
+
+    # Store 2 has binary_caches configured, and recipe build hook fails if executed!
+    write_text( File::Spec->catfile( $rdir, 'bottle.pl' ), <<~'PL' );
+        name 'bottle';
+        kind 'header_only';
+        add_version '1.0.0' => {};
+        on_install sub ($ctx) { die "MUST_NOT_REBUILD_FROM_SOURCE\n"; };
+        PL
+
+    # Keep original digest so bottle matches: compute using original recipe_hash by testing build_plan with original recipe
+    # Instead, let's make bottle2 whose on_install checks an env var or counter:
+    write_text( File::Spec->catfile( $rdir, 'bottle2.pl' ), <<~'PL' );
+        use File::Spec::Functions ();
+        name 'bottle2';
+        kind 'header_only';
+        add_version '1.0.0' => {};
+        on_install sub ($ctx) {
+            die "BLOCKED" if $ENV{XENO_BLOCK_SOURCE_BUILD};
+            my $inc = File::Spec::Functions::catdir( $ctx->stage_dir, 'include' );
+            Xeno::Util::ensure_dir($inc);
+            Xeno::Util::write_text( File::Spec::Functions::catfile( $inc, 'bottle2.h' ), "#define BOTTLE2 1\n" );
+        };
+        PL
+    my $r2 = $x1->install('bottle2');
+    $store1->push_cache( $r2, $bcache );
+    my $store2 = Xeno::Store->new( root_dir => $sdir2, binary_caches => [$bcache] );
+    my $res2
+        = Xeno::Resolver->new( store => $store2, target_abi => $abi, host_abi => $abi, recipe_dirs => [$rdir], repo_dir => '', no_system => true );
+    my $bld2 = Xeno::Build->new( store => $store2 );
+    my @events;
+    {
+        local $ENV{XENO_BLOCK_SOURCE_BUILD} = 1;
+        my $built2 = $bld2->build_plan( $res2->plan('bottle2'), on_event => sub ( $ev, $n, $det ) { push @events, "$ev:$det" } );
+        my $got    = $built2->{roots}[0];
+        is $got->digest, $r2->digest, 'store2 imported matching digest from binary cache without rebuilding';
+        ok -f File::Spec->catfile( $got->prefix, 'include', 'bottle2.h' ), 'imported bottle header relocated cleanly';
+        ok( ( grep { $_ eq 'pass:binary-cache' } @events ), 'build_plan emitted pass:binary-cache event' );
+    }
+
+    # file:// URL binary cache lookup + tampered digest rejection
+    ( my $cache_uri = File::Spec->rel2abs($bcache) ) =~ s{\\}{/}g;
+    $cache_uri = $cache_uri =~ m{\A/} ? "file://$cache_uri" : "file:///$cache_uri";
+    my $store3 = Xeno::Store->new( root_dir => File::Spec->catdir( $tmp, 'store3' ), binary_caches => [$cache_uri] );
+    my $got3   = $store3->fetch_from_cache( name => 'bottle2', version => '1.0.0', abi_key => $r2->abi_key, digest => $r2->digest, pin => true );
+    is $got3->digest, $r2->digest, 'file:// URL binary cache fetched and verified .sha256';
+    is $store3->fetch_from_cache( name => 'bottle2', version => '1.0.0', abi_key => $r2->abi_key, digest => ( 'f' x 64 ) ), undef,
+        'mismatched digest rejected safely';
 };
 #
 done_testing;

@@ -9,23 +9,23 @@ kind 'library';
 description 'A robust, commercial-grade, and full-featured toolkit for TLS and SSL';
 homepage 'https://www.openssl.org/';
 license 'Apache-2.0';
-extsources 'pacman::openssl', when => sub ($ctx) { $ctx->is_mingw };
-extsources 'apt::libssl-dev', 'pacman::openssl', when => sub ($ctx) { $ctx->is_linux };
-extsources 'brew::openssl@3', when => sub ($ctx) { $ctx->is_darwin };
-option 'shared'          => ( type => 'bool', default => true,  desc => 'Build shared library' );
-option 'md2'             => ( type => 'bool', default => false, desc => 'Enable MD2 support' );
-option 'multi-threading' => ( type => 'bool', default => true,  desc => 'Enable multi-threading support' );
-option 'fips'            => ( type => 'bool', default => true,  desc => 'Build the FIPS provider' );
-option 'jom'             => ( type => 'bool', default => true,  desc => 'Try using jom to compile in parallel on MSVC' );
-urls(
+add_extsources 'pacman::openssl', when => sub ($ctx) { $ctx->is_mingw };
+add_extsources 'apt::libssl-dev', 'pacman::openssl', when => sub ($ctx) { $ctx->is_linux };
+add_extsources 'brew::openssl@3', when => sub ($ctx) { $ctx->is_darwin };
+add_configs 'shared'          => ( type => 'bool', default => true,  desc => 'Build shared library' );
+add_configs 'md2'             => ( type => 'bool', default => false, desc => 'Enable MD2 support' );
+add_configs 'multi-threading' => ( type => 'bool', default => true,  desc => 'Enable multi-threading support' );
+add_configs 'fips'            => ( type => 'bool', default => true,  desc => 'Build the FIPS provider' );
+add_configs 'jom'             => ( type => 'bool', default => true,  desc => 'Try using jom to compile in parallel on MSVC' );
+add_urls(
     archive => [
         'https://github.com/openssl/openssl/releases/download/openssl-$(version)/openssl-$(version).tar.gz',
         'https://www.openssl.org/source/openssl-$(version).tar.gz'
     ],
     github => 'https://github.com/openssl/openssl.git'
 );
-version 'archive:3.4.0' => 'e15dda82fe2fe8139dc2ac21a36d4ca01d5313c75f99f46c4e8a27709b7294bf';
-version 'github:3.4.0'  => 'openssl-3.4.0';
+add_version 'archive:3.4.0' => 'e15dda82fe2fe8139dc2ac21a36d4ca01d5313c75f99f46c4e8a27709b7294bf';
+add_version 'github:3.4.0'  => 'openssl-3.4.0';
 on_load sub ($ctx) {
     if ( $ctx->is_plat('windows') ) {
         if ( $ctx->is_msvc ) {
@@ -41,7 +41,7 @@ on_load sub ($ctx) {
         $ctx->add_syslinks('rt') if $ctx->is_plat('linux');
     }
 };
-build sub ($ctx) {
+on_install sub ($ctx) {
     my $target_os = $ctx->os;
     my $arch      = $ctx->arch;
     my @configs;
@@ -119,7 +119,7 @@ BAT
         $ctx->run_in( $ctx->src_dir, $make, 'install_sw' );
     }
 };
-test sub ($ctx) {
+on_test sub ($ctx) {
     my $hdr = File::Spec->catfile( $ctx->stage_dir, 'include', 'openssl', 'ssl.h' );
     die "Missing openssl/ssl.h at '$hdr'\n" unless -f $hdr;
     $ctx->check_csnippets(

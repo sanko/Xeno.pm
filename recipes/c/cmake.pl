@@ -10,7 +10,7 @@ homepage 'https://cmake.org';
 license 'BSD-3-Clause';
 driver 'archive';
 #
-version '4.5.1' => [
+add_version '4.5.1' => [
     sub ($ctx) {
         my $ver  = $ctx->version;
         my $os   = $ctx->os;
@@ -84,11 +84,11 @@ version '4.5.1' => [
     }
 ];
 #
-requires_tool 'make', when => sub ($ctx) {
+add_tool_deps 'make', when => sub ($ctx) {
     ( $ctx->source->{driver} // 'archive' ) eq 'custom';
 };
 #
-build sub ($ctx) {
+on_install sub ($ctx) {
     if ( ( $ctx->driver // 'archive' ) eq 'custom' ) {
         my $make = $ctx->find_tool('make') // $ctx->find_tool('gmake') // 'make';
         $ctx->run_in( $ctx->src_dir, 'sh',  'bootstrap', '--prefix=' . $ctx->stage_dir, '--parallel=' . $ctx->jobs );
@@ -99,7 +99,7 @@ build sub ($ctx) {
     $ctx->run_driver('archive');
 };
 #
-test sub ($ctx) {
+on_test sub ($ctx) {
     my $exe = File::Spec->catfile( $ctx->stage_dir, 'bin', ( $ctx->is_windows ? 'cmake.exe' : 'cmake' ) );
     die "Expected cmake binary at '$exe'\n" unless -f $exe;
     $ctx->run( $exe, '--version' )          unless $ctx->is_cross;

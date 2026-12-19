@@ -2,9 +2,9 @@ use v5.40;
 use experimental qw[builtin];
 use Test2::V0;
 use File::Path qw[make_path remove_tree];
-use File::Spec ();
+use File::Spec;
 use File::Temp qw[tempdir];
-use lib 'lib';
+use blib;
 use Xeno::ABI;
 use Xeno::Lockfile;
 use Xeno::Patch;
@@ -12,7 +12,8 @@ use Xeno::Receipt;
 use Xeno::Recipe;
 use Xeno::Resolver;
 use Xeno::Store;
-use Xeno::Util ();
+use Xeno::Util;
+#
 my $tmp = tempdir( CLEANUP => 1 );
 subtest 'Xeno::Patch forward, reverse, fuzzy, and traversal guards' => sub {
     my $dir = File::Spec->catdir( $tmp, 'patch_work' );
@@ -92,7 +93,7 @@ subtest 'Xeno::Lockfile round-trip and strict verify' => sub {
     my $sdir = File::Spec->catdir( $tmp, 'lock_store' );
     make_path($rdir);
     Xeno::Util::write_text( File::Spec->catfile( $rdir, 'leaf.pl' ),
-        q[use v5.40; use Xeno::Recipe; name 'leaf'; kind 'header_only'; version '1.2.0' => {};] );
+        q[use v5.40; use Xeno::Recipe; name 'leaf'; kind 'header_only'; add_version '1.2.0' => {};] );
     my $store = Xeno::Store->new( root_dir => $sdir );
     my $abi   = Xeno::ABI->parse('linux-x64');
     my $res = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, recipe_dirs => [$rdir], repo_dir => '', no_system => true );
@@ -104,9 +105,14 @@ subtest 'Xeno::Lockfile round-trip and strict verify' => sub {
     my $to_plan  = $reloaded->to_plan( $res, strict => true, target_abi => $abi );
     is $to_plan->{nodes}{ $to_plan->{roots}[0] }{version}, '1.2.0', 'Lockfile to_plan preserved version';
 
+    # Pass via local environment for the system call
+    my $blib_lib  = File::Spec->rel2abs( File::Spec->catdir( -f '../blib' ? '../blib' : 'blib', 'lib' ) );
+    my $blib_arch = File::Spec->rel2abs( File::Spec->catdir( -f '../blib' ? '../blib' : 'blib', 'arch' ) );
+    local $ENV{PERL5LIB} = join( $Config::Config{path_sep} || ':', $blib_arch, $blib_lib, $ENV{PERL5LIB} || '' );
+
     # Tampering recipe invalidates strict verify
     Xeno::Util::write_text( File::Spec->catfile( $rdir, 'leaf.pl' ),
-        q[use v5.40; use Xeno::Recipe; name 'leaf'; kind 'header_only'; version '1.2.1' => {};] );
+        q[use v5.40; use Xeno::Recipe; name 'leaf'; kind 'header_only'; add_version '1.2.1' => {};] );
     like dies { $reloaded->to_plan( $res, strict => true, target_abi => $abi ) }, qr[recipe_hash mismatch], 'strict verify catches recipe edit';
 };
 #

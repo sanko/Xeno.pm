@@ -1,0 +1,13 @@
+use v5.40;
+use Xeno::Recipe;
+name 'libxrender';
+homepage 'https://www.x.org/';
+description 'X.Org: Library for the Render Extension to the X11 protocol';
+license 'X11';
+driver 'autotools';
+add_urls 'https://xorg.freedesktop.org/archive/individual/lib/libXrender-$(version).tar.gz';
+add_version '0.9.13' => 'bf264b683d1e49ff9a6bc03af13baa430a556d943731a2b1ac2439dae4fea205';
+add_extsources 'pkgconfig::xrender', 'apt::libxrender-dev', 'pacman::libxrender', when => { plat => 'linux' };
+add_extsources 'brew::libxrender', when => { plat => 'macosx' };
+add_tool_deps 'pkg-config';
+add_deps 'libx11';

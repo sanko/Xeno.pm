@@ -18,13 +18,13 @@ subtest 'from_plan, write_file / read_file, and all_digests' => sub {
     write_text( File::Spec->catfile( $recipe_dir, 'hdr.pl' ), <<~'END' );
         name 'hdr';
         kind 'header_only';
-        version '1.0.0' => {};
+        add_version '1.0.0' => {};
         END
     write_text( File::Spec->catfile( $recipe_dir, 'app.pl' ), <<~'END' );
         name 'app';
-        version '2.0.0' => {};
-        requires 'hdr@^1.0';
-        build sub ($ctx) {
+        add_version '2.0.0' => {};
+        add_deps 'hdr@^1.0';
+        on_install sub ($ctx) {
             Xeno::Util::write_bytes( File::Spec->catfile( $ctx->stage_dir, 'app.bin' ), 'BIN' );
         };
         END
@@ -52,8 +52,8 @@ subtest 'merge() multi-target lockfiles & conflict handling' => sub {
     my $tmp        = tempdir( CLEANUP => 1 );
     my $recipe_dir = File::Spec->catdir( $tmp, 'recipes' );
     ensure_dir $recipe_dir;
-    write_text File::Spec->catfile( $recipe_dir, 'hdr.pl' ), "name 'hdr'; kind 'header_only'; version '1.0.0' => {};\n";
-    write_text File::Spec->catfile( $recipe_dir, 'lib.pl' ), "name 'lib'; version '1.5.0' => {}; requires 'hdr';\n";
+    write_text File::Spec->catfile( $recipe_dir, 'hdr.pl' ), "name 'hdr'; kind 'header_only'; add_version '1.0.0' => {};\n";
+    write_text File::Spec->catfile( $recipe_dir, 'lib.pl' ), "name 'lib'; add_version '1.5.0' => {}; add_deps 'hdr';\n";
     my $store   = Xeno::Store->new( root_dir => File::Spec->catdir( $tmp, 'store' ) );
     my $x64_abi = Xeno::ABI->parse('linux-x64-gnu');
     my $a64_abi = Xeno::ABI->parse('linux-a64-gnu');
@@ -81,7 +81,7 @@ subtest 'merge() multi-target lockfiles & conflict handling' => sub {
     is scalar( $merged->all_digests($a64_abi) ), 2, 'all_digests($a64_abi) returns a64 + noarch digests';
 
     # Conflicting update for same key dies unless overwrite => true
-    write_text( File::Spec->catfile( $recipe_dir, 'lib.pl' ), "name 'lib'; version '1.6.0' => {}; requires 'hdr';\n" );
+    write_text( File::Spec->catfile( $recipe_dir, 'lib.pl' ), "name 'lib'; add_version '1.6.0' => {}; add_deps 'hdr';\n" );
     my $lock_a64_v2 = Xeno::Lockfile->from_plan( $res_a64->plan('lib') );
     like dies { $merged->merge($lock_a64_v2) }, qr[merge conflict], 'merge conflict dies by default';
     my $overwritten = $merged->merge( $lock_a64_v2, overwrite => true );
@@ -96,8 +96,8 @@ subtest 'verify() recipe_hash tampering detection & to_plan() locked build' => s
     my $rfile       = File::Spec->catfile( $recipe_dir, 'pkg.pl' );
     my $orig_recipe = <<~'END';
         name 'pkg';
-        version '1.0.0' => {};
-        build sub ($ctx) {
+        add_version '1.0.0' => {};
+        on_install sub ($ctx) {
             Xeno::Util::write_bytes( File::Spec::Functions::catfile( $ctx->stage_dir, 'ok.txt' ), "locked\n" );
         };
         END

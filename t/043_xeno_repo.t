@@ -17,10 +17,10 @@ subtest 'Local recipe discovery, list, search, and details' => sub {
     my $rd  = File::Spec->catdir( $tmp, 'recipes' );
     write_recipe( $rd, 'z', 'zlib',
         qq{name 'zlib';\ndescription 'zlib compression library';\nhomepage 'https://zlib.net';\n} .
-            qq{version '1.2.13' => { url => 'https://e/z-1.2.13.tgz' };\n} .
-            qq{version '1.3.1'  => { url => 'https://e/z-1.3.1.tgz' };\n} );
-    write_recipe( $rd, 'f', 'fmt',     qq{name 'fmt';\ndescription 'formatting library';\nversion '10.2.1' => {};\n} );
-    write_recipe( $rd, '',  'flatpkg', qq{name 'flatpkg';\nversion '0.1' => {};\n} );
+            qq{add_version '1.2.13' => { url => 'https://e/z-1.2.13.tgz' };\n} .
+            qq{add_version '1.3.1'  => { url => 'https://e/z-1.3.1.tgz' };\n} );
+    write_recipe( $rd, 'f', 'fmt',     qq{name 'fmt';\ndescription 'formatting library';\nadd_version '10.2.1' => {};\n} );
+    write_recipe( $rd, '',  'flatpkg', qq{name 'flatpkg';\nadd_version '0.1' => {};\n} );
     my $repo = Xeno::Repo->new( cache_dir => $tmp, local_dirs => [$rd], repos => [], offline => 1 );
     like $repo->find_recipe_file('zlib'), qr/\Q@{[ File::Spec->catfile( $rd, 'z' ) ]}\E/, 'sharded recipe found';
     my $flat = $repo->find_recipe_file('flatpkg');
@@ -59,12 +59,13 @@ subtest 'Repository registry save/load and removal' => sub {
 };
 subtest 'Raw HTTPS fallback uses configured raw_url and caches downloaded recipe' => sub {
     my $tmp       = tempdir( CLEANUP => 1 );
-    my $body      = "name 'remote';\nversion '1.0' => {};\n";
+    my $body      = "name 'remote';\nadd_version '1.0' => {};\n";
     my $fake_http = bless { seen => [], body => $body }, 'FakeHTTP';
     {
         no warnings 'once';
         *FakeHTTP::get = sub ( $self, $url ) {
             push $self->{seen}->@*, $url;
+            return { success => 0, status => 404, content => '' } if $self->{only} && $url ne $self->{only};
             return { success => 1, status => 200, content => $self->{body} };
         };
     }
@@ -77,9 +78,17 @@ subtest 'Raw HTTPS fallback uses configured raw_url and caches downloaded recipe
         allow_raw_fallback => 1
     );
     my $path = $repo->find_recipe_file('remote');
-    is $path,                 File::Spec->catfile( $tmp, 'raw', 'r', 'r', 'remote.pl' ), 'raw recipe cached under shard';
-    is $fake_http->{seen}[0], 'https://example.invalid/recipes/r/remote.pl',             'raw URL built from raw_url and shard';
+    is $path,                 File::Spec->catfile( $tmp, 'raw', 'r', 'r', 'remote', 'xenofile.pl' ), 'raw recipe cached under shard/pkg/xenofile.pl';
+    is $fake_http->{seen}[0], 'https://example.invalid/recipes/r/remote/xenofile.pl',                'raw URL built from raw_url and shard';
     ok -f $path, 'raw recipe written to disk';
+
+    # Flat .pl fallback when xenofile.pl is absent (404)
+    $fake_http->{seen} = [];
+    $fake_http->{only} = 'https://example.invalid/recipes/l/legacy.pl';
+    $fake_http->{body} = "name 'legacy';\nadd_version '1.0' => {};\n";
+    my $legacy_path = $repo->find_recipe_file('legacy');
+    is $legacy_path, File::Spec->catfile( $tmp, 'raw', 'r', 'l', 'legacy.pl' ), 'flat .pl fallback cached under shard';
+    ok -f $legacy_path, 'flat .pl fallback written to disk';
 };
 #
 done_testing;

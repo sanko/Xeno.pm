@@ -11,7 +11,7 @@ homepage 'https://ninja-build.org';
 license 'Apache-2.0';
 driver 'archive';
 #
-version '1.12.1' => [
+add_version '1.12.1' => [
     sub ($ctx) {
         if ( $ctx->is_windows ) {
             return {
@@ -50,7 +50,7 @@ version '1.12.1' => [
     }
 ];
 #
-requires_tool 'cmake@>=3.15', when => sub ($ctx) {
+add_tool_deps 'cmake@>=3.15', when => sub ($ctx) {
     ( $ctx->source->{driver} // 'archive' ) eq 'cmake';
 };
 #

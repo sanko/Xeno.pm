@@ -15,6 +15,7 @@ class Xeno::Store v0.0.1 {
     use Xeno::Version;
     #
     field $root_dir : param : reader = undef;
+    field $binary_caches : param = undef;
     #
     my sub default_root_dir () {
         return File::Spec->catdir( $ENV{XENO_DATA_HOME}, 'store' ) if defined $ENV{XENO_DATA_HOME} && $ENV{XENO_DATA_HOME} ne '';
@@ -70,16 +71,109 @@ class Xeno::Store v0.0.1 {
     }
     ADJUST {
         $root_dir = File::Spec->canonpath( $root_dir // default_root_dir() );
+        if ( !defined $binary_caches ) {
+            my $raw = $ENV{XENO_BINARY_CACHE} // '';
+            $binary_caches = [ grep { defined && $_ ne '' } map { trim($_) } split /[,;]/, $raw ];
+        }
+        else {
+            $binary_caches = [ grep { defined && $_ ne '' } $binary_caches->@* ];
+        }
     }
-    method locks_dir () { File::Spec->catdir( $root_dir, '.locks' ) }
-    method roots_dir () { File::Spec->catdir( $root_dir, '.roots' ) }
-    method work_root () { File::Spec->catdir( $root_dir, '.work' ) }
+    method locks_dir ()     { File::Spec->catdir( $root_dir, '.locks' ) }
+    method roots_dir ()     { File::Spec->catdir( $root_dir, '.roots' ) }
+    method work_root ()     { File::Spec->catdir( $root_dir, '.work' ) }
+    method binary_caches () { $binary_caches->@* }
 
     method short_digest ($digest) {
         return '' unless defined $digest && $digest ne '';
         return substr( $digest, 0, 8 );
     }
     method cache_dir () { Xeno::Util::default_cache_dir() }
+
+    method cache_rel_path (%args) {
+        my $name    = sanitize_segment( $args{name},    'name' );
+        my $version = sanitize_segment( $args{version}, 'version' );
+        my $abi_key = sanitize_segment( $args{abi_key}, 'abi_key' );
+        my $digest  = sanitize_segment( $args{digest},  'digest' );
+        my $short   = substr( $digest, 0, 8 );
+        return "$name/$version/$abi_key-$short.tar.gz";
+    }
+
+    method push_cache ( $target, $cache_dest = undef ) {
+        my $dest_root = $cache_dest // $binary_caches->[0] // die "No binary cache directory specified\n";
+        die "push_cache() only supports local directory destinations (got '$dest_root')\n" if $dest_root =~ m{\A(?:https?|file)://}i;
+        my $receipt = $self->_resolve_target($target) // die "Cannot push cache: '$target' not found in store\n";
+        die "Cannot push cache: receipt for '$target' has no digest\n" unless defined $receipt->digest && $receipt->digest ne '';
+        my $rel = $self->cache_rel_path(
+            name    => $receipt->name,
+            version => $receipt->version // '0.0.0',
+            abi_key => $receipt->abi_key // 'noarch',
+            digest  => $receipt->digest
+        );
+        my $dest_file = File::Spec->catfile( $dest_root, split m{/}, $rel );
+        $self->export_slot( $receipt, $dest_file );
+        require Xeno::Fetch;
+        my $sha = Xeno::Fetch->new->sha256_file($dest_file);
+        Xeno::Util::write_text( "$dest_file.sha256", "$sha\n" );
+        return $dest_file;
+    }
+
+    method fetch_from_cache (%args) {
+        my $digest = $args{digest} // return undef;
+        my $caches = $args{caches} // $binary_caches;
+        return undef unless ref($caches) eq 'ARRAY' && @$caches;
+        my $rel = $self->cache_rel_path(
+            name    => $args{name},
+            version => $args{version} // '0.0.0',
+            abi_key => $args{abi_key} // 'noarch',
+            digest  => $digest
+        );
+        my $pin = exists $args{pin} ? $args{pin} : false;
+        for my $cache (@$caches) {
+            next unless defined $cache && $cache ne '';
+            if ( $cache =~ m{\A(?:https?|file)://}i ) {
+                ( my $base = $cache ) =~ s{/+\z}{};
+                require Xeno::Fetch;
+                my $fetch   = Xeno::Fetch->new( ( defined( $args{http_client} ) ? ( http_client => $args{http_client} ) : () ) );
+                my $tmp_tgz = File::Spec->catfile( $self->work_root, "bcache-$$-" . time() . '-' . int( rand(1_000_000) ) . '.tar.gz' );
+                Xeno::Util::ensure_parent_dir($tmp_tgz);
+                my $ok = eval {
+                    my $sha_res = eval { $fetch->get( "$base/$rel.sha256", soft_offline => true ) };
+                    my $want_sha;
+                    if ( ref($sha_res) eq 'HASH' &&
+                        $sha_res->{success} &&
+                        defined $sha_res->{content} &&
+                        $sha_res->{content} =~ /\A\s*([0-9a-fA-F]{64})\b/ ) {
+                        $want_sha = lc($1);
+                    }
+                    $fetch->download( "$base/$rel", $tmp_tgz, ( defined($want_sha) ? ( sha256 => $want_sha ) : () ) );
+                    1;
+                };
+                if ($ok) {
+                    my $imported = eval { $self->import_slot( $tmp_tgz, pin => $pin, expected_digest => $digest ) };
+                    unlink $tmp_tgz  if -f $tmp_tgz;
+                    return $imported if defined $imported;
+                }
+                unlink $tmp_tgz if -f $tmp_tgz;
+            }
+            else {
+                my @cands = ( File::Spec->catfile( $cache, split m{/}, $rel ), File::Spec->catfile( $cache, "$digest.tar.gz" ) );
+                for my $file (@cands) {
+                    next unless -f $file;
+                    if ( -f "$file.sha256" ) {
+                        require Xeno::Fetch;
+                        my $txt = Xeno::Util::read_text("$file.sha256");
+                        if ( $txt =~ /\A\s*([0-9a-fA-F]{64})\b/ ) {
+                            next unless eval { Xeno::Fetch->new->verify_sha256( $file, $1 ); 1 };
+                        }
+                    }
+                    my $imported = eval { $self->import_slot( $file, pin => $pin, expected_digest => $digest ) };
+                    return $imported if defined $imported;
+                }
+            }
+        }
+        return undef;
+    }
 
     method ensure_layout () {
         Xeno::Util::ensure_dir($root_dir);
@@ -556,14 +650,17 @@ class Xeno::Store v0.0.1 {
             }
             my $rfile = $self->receipt_path($stage_dir);
             die "Import bundle '$canon_src' does not contain .xeno/receipt.json\n" unless -f $rfile;
-            my $raw        = Xeno::Util::read_json($rfile);
-            my $name       = $raw->{name}    // die "Imported receipt is missing 'name'\n";
-            my $version    = $raw->{version} // die "Imported receipt is missing 'version'\n";
-            my $kind       = $raw->{kind}    // 'library';
-            my $abi_key    = $raw->{abi_key} // die "Imported receipt is missing 'abi_key'\n";
-            my $digest     = $raw->{digest}  // die "Imported receipt is missing 'digest'\n";
-            my $final_slot = $self->slot_dir( name => $name, version => $version, abi_key => $abi_key, digest => $digest );
+            my $raw     = Xeno::Util::read_json($rfile);
+            my $name    = $raw->{name}    // die "Imported receipt is missing 'name'\n";
+            my $version = $raw->{version} // die "Imported receipt is missing 'version'\n";
+            my $kind    = $raw->{kind}    // 'library';
+            my $abi_key = $raw->{abi_key} // die "Imported receipt is missing 'abi_key'\n";
+            my $digest  = $raw->{digest}  // die "Imported receipt is missing 'digest'\n";
 
+            if ( defined( $opts{expected_digest} ) && lc($digest) ne lc( $opts{expected_digest} ) ) {
+                die "Imported bundle digest mismatch: expected '$opts{expected_digest}', got '$digest'\n";
+            }
+            my $final_slot = $self->slot_dir( name => $name, version => $version, abi_key => $abi_key, digest => $digest );
             if ( -d $final_slot && !$force ) {
                 remove_tree($stage_dir);
                 my $existing = $self->load_receipt($final_slot);

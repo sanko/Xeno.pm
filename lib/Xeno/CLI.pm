@@ -1,7 +1,9 @@
 use v5.40;
 use experimental qw[class builtin];
+#
 class Xeno::CLI v0.0.1 {
-    use Getopt::Long qw[GetOptionsFromArray :config no_auto_abbrev no_ignore_case pass_through];
+    use Encode;
+    use Getopt::Long   qw[GetOptionsFromArray :config no_auto_abbrev no_ignore_case pass_through];
     use File::Basename qw[basename];
     use File::Spec;
     use Config qw[%Config];
@@ -21,9 +23,19 @@ class Xeno::CLI v0.0.1 {
     field $stderr : param : reader = \*STDERR;
     field $xeno   : param : reader //= Xeno->default;
     field $ux     : param : reader //= Xeno::UX->new( out => $stdout, err => $stderr );
+    field $shell_runner : param = undef;
     #
-    method _out (@msg) { print {$stdout} @msg, "\n"; }
-    method _err (@msg) { print {$stderr} @msg, "\n"; }
+    method _out (@msg) {
+        my $s = join( '', @msg ) . "\n";
+        $s = Encode::encode( 'UTF-8', $s ) if utf8::is_utf8($s) && !grep {/utf-?8/i} eval { PerlIO::get_layers($stdout) };
+        print {$stdout} $s;
+    }
+
+    method _err (@msg) {
+        my $s = join( '', @msg ) . "\n";
+        $s = Encode::encode( 'UTF-8', $s ) if utf8::is_utf8($s) && !grep {/utf-?8/i} eval { PerlIO::get_layers($stderr) };
+        print {$stderr} $s;
+    }
     my sub make_parser () {
         return Getopt::Long::Parser->new( config => [qw[no_auto_abbrev no_ignore_case pass_through]] );
     }
@@ -221,8 +233,7 @@ class Xeno::CLI v0.0.1 {
         my $cmd = trim( shift @argv // 'help' );
         my $lc  = lc $cmd;
         if ( $lc eq 'help' || $lc eq '--help' || $lc eq '-h' ) {
-            $self->cmd_help(@argv);
-            return 0;
+            return $self->cmd_help(@argv);
         }
         if ( $lc eq 'version' || $lc eq '--version' || $cmd eq '-V' ) {
             $self->cmd_version();
@@ -251,12 +262,14 @@ class Xeno::CLI v0.0.1 {
             exec          => sub { $self->cmd_exec( $session, @argv ) },
             run           => sub { $self->cmd_exec( $session, @argv ) },
             env           => sub { $self->cmd_env( $session, @argv ) },
+            shell         => sub { $self->cmd_shell( $session, @argv ) },
             lock          => sub { $self->cmd_lock( $session, @argv ) },
             remove        => sub { $self->cmd_remove( $session, @argv ) },
             rm            => sub { $self->cmd_remove( $session, @argv ) },
             gc            => sub { $self->cmd_gc( $session, @argv ) },
             providers     => sub { $self->cmd_providers( $session, @argv ) },
             update        => sub { $self->cmd_update( $session, @argv ) },
+            upgrade       => sub { $self->cmd_upgrade( $session, @argv ) },
             search        => sub { $self->cmd_search( $session, @argv ) },
             scan          => sub { $self->cmd_scan( $session, @argv ) },
             list          => sub { $self->cmd_list( $session, @argv ) },
@@ -264,15 +277,22 @@ class Xeno::CLI v0.0.1 {
             export        => sub { $self->cmd_export( $session, @argv ) },
             import        => sub { $self->cmd_import( $session, @argv ) },
             clean         => sub { $self->cmd_clean( $session, @argv ) },
+            cache         => sub { $self->cmd_cache( $session, @argv ) },
             test          => sub { $self->cmd_test( $session, @argv ) },
             repo          => sub { $self->cmd_repo( $session, @argv ) },
             'add-repo'    => sub { $self->cmd_add_repo( $session, @argv ) },
             'list-repo'   => sub { $self->cmd_list_repo( $session, @argv ) },
             'rm-repo'     => sub { $self->cmd_rm_repo( $session, @argv ) },
             'update-repo' => sub { $self->cmd_update_repo( $session, @argv ) },
-            help          => sub { $self->cmd_help(@argv); 0 },
-            version       => sub { $self->cmd_version();   0 }
+            help          => sub { $self->cmd_help(@argv) },
+            version       => sub { $self->cmd_version(); 0 }
         );
+        if ( exists $dispatch{$cmd} ) {
+            for my $a (@argv) {
+                last                         if $a eq '--';
+                return $self->cmd_help($cmd) if $a eq '--help' || $a eq '-h';
+            }
+        }
         my $handler = $dispatch{$cmd} // sub {
             $self->_err("Unknown command '$cmd'. Run 'xeno --help' for usage.");
             return 2;
@@ -285,51 +305,448 @@ class Xeno::CLI v0.0.1 {
         };
     }
 
-    method cmd_help (@) {
-        $self->_out(<<~'END_HELP');
-        Usage: xeno [action] [options] [packages...]
+    method cmd_help (@args) {
+        my $ver     = Xeno->VERSION // 'v0.0.1';
+        my $banner  = "Xeno $ver - Cross-ecosystem C/C++ package resolver, sandboxed builder, and FFI/XS metadata engine.\n";
+        my $topic   = lc( trim( shift @args // '' ) );
+        my %ALIASES = (
+            rm            => 'remove',
+            run           => 'exec',
+            'add-repo'    => 'repo',
+            'list-repo'   => 'repo',
+            'rm-repo'     => 'repo',
+            'update-repo' => 'repo',
+            update        => 'repo'
+        );
+        $topic = $ALIASES{$topic} // $topic if $topic ne '';
+        my $COMMON_GLOBAL = <<~'END_GLOBAL';
+            Common options:
+                --abi=ABI               Override full target ABI key (e.g. linux-a64-gnu).
+                -p, --plat=PLAT         Target platform (linux, windows, macosx, mingw, android, freebsd).
+                -a, --arch=ARCH         Target architecture (x64, arm64, x86, riscv64).
+                --linkage=TYPE          Target linkage (shared, static).
+                --no-system             Never probe or reuse host OS packages.
+                --color / --no-color    Force enable or disable colored output.
+                -V, --version           Print the version number and exit.
+                -h, --help              Print this help message and exit.
+            END_GLOBAL
+        my $SPEC_OPTS = <<~'END_SPEC';
+            Spec & target options:
+                -t, --target=TRIPLE     Set target triple (e.g. linux-a64, windows-x64).
+                -m, --mode=MODE         Set build mode (release, debug).
+                -k, --kind=KIND         Set linkage (static, shared).
+                -f, --configs=CFGS      Set extra package configs (e.g. -f "shared=true").
+                -v, --version=EXPR      Set version constraint expression (e.g. "^1.3", ">=3.0").
+                -o, --opt=TOKEN         Set option token (+feat, -feat, key=val).
+                --with=FEAT             Enable boolean feature option(s).
+                --without=FEAT          Disable boolean feature option(s).
+                --sysroot=DIR           Scope system probes and cross builds to sysroot.
+            END_SPEC
+        my %TOPICS = (
+            install => {
+                usage   => 'xeno install [options] [specs...]',
+                summary => 'Resolve and install packages (or read x_xeno from META.json when no specs are given).',
+                spec    => 1,
+                body    => <<~'END'
+                    Command options (install):
+                        --locked                Install strictly from lockfile (xeno.lock).
+                        --lock, --lockfile=FILE Path to lockfile (default: xeno.lock).
+                        --strict / --no-strict  Verify recipe_hash matches lockfile (default: --strict).
+                        --menu / --no-menu      Interactive feature toggle menu when TTY is attached.
+                        --dry-run               Print resolution plan without building or installing.
+                        -j, --parallel=N        Build independent dependency branches concurrently (POSIX).
+                        --binary-cache=DIR|URL  Check local dir or HTTP/file binary cache before building.
+                        --force                 Force reinstall/rebuild even when cached in store.
+                        --skip-test             Skip running recipe on_test verification hooks.
+                        --cflags/--ldflags/--libs/--ffi/--bin
+                                                Print projected flags or paths for installed roots.
+                        --json                  Output receipt(s) as JSON.
 
-        Actions:
-            clean          Clear all package caches and remove unreferenced packages.
-            download       Only download the given package source archive files.
-            env            Set environment and execute command, or print environment.
-            exec           Execute command with package environment.
-            export         Export the given packages to an archive or directory.
-            fetch          Fetch library information of the given installed packages.
-            gc             Mark-and-sweep prune unreferenced store slots and workdirs.
-            import         Import the given packages from an archive or directory.
-            info           Show information of the given packages.
-            install        Install the given packages.
-            list           List packages installed in the store.
-            lock           Generate or update xeno.lock.
-            providers      List available package providers.
-            remove, rm     Remove the given packages.
-            repo           Manage remote recipe repositories.
-            scan           Scan the given or all installed packages.
-            search         Search the given packages.
-            test           Test verification for given packages.
-            update         Update the local repositories from remote.
-            add-repo       Add the given remote repository url.
-            list-repo      List all remote repositories.
-            rm-repo        Remove the given remote repository.
-            update-repo    Update the local repositories from remote.
-            doctor         Check environment, compiler, tools, and store integrity.
-            new            Scaffold a new recipe file template.
+                    Examples:
+                        xeno install libsdl3@^3.4[+wayland,-x11]
+                        xeno install xrepo::fmt nuget::zlib
+                        xeno install --dry-run -t linux-a64 zlib
+                        xeno install -j4 --binary-cache ./cache zlib fmt
+                        xeno install --locked --lock xeno.lock
+                    END
+            },
+            info => {
+                usage   => 'xeno info [options] <spec>...',
+                summary => 'Read-only inspection of package metadata, options, dependency graph, or installed flags.',
+                spec    => 1,
+                body    => <<~'END'
+                    Command options (info):
+                        --depgraph              Print dependency graph instead of metadata.
+                        --deps                  Include transitive dependencies in output.
+                        --format=FMT            Depgraph output format: plain, dot, or json.
+                        --prefix                Print store prefix path of an installed package.
+                        --cflags/--ldflags/--libs/--ffi/--bin
+                                                Print flags/paths of an already-installed package.
+                        --json                  Output metadata as JSON.
 
-        Common options:
-            -p, --plat=PLAT      Set the given platform (linux, windows, macosx, mingw, android).
-            -a, --arch=ARCH      Set the given architecture (x64, arm64, x86).
-            -m, --mode=MODE      Set the build mode (release, debug).
-            -k, --kind=KIND      Enable static/shared library (static, shared).
-            -f, --configs=CFGS   Set extra package configs (e.g. -f "shared=true").
-            -t, --target=TRIPLE  Set target triple (e.g. linux-a64, windows-x64).
-            -v, --version=EXPR   Set version constraint expression.
-            -o, --opt=TOKEN      Set option token (+feat, -feat, key=val).
-                --force          Force to reinstall/rebuild packages.
-                --skip-test      Skip running package verification tests.
-                --json           Output as json format.
-            -h, --help           Print this help message and exit.
-        END_HELP
+                    Examples:
+                        xeno info curl
+                        xeno info --depgraph --format dot libsdl3
+                        xeno info --cflags --libs zlib
+                    END
+            },
+            fetch => {
+                usage   => 'xeno fetch [options] <spec>',
+                summary => 'Ensure a package is resolved and print compiler/linker flags or JSON info.',
+                spec    => 1,
+                body    => <<~'END'
+                    Command options (fetch):
+                        -e, --external          Emit -isystem / /external:I instead of -I.
+                        --cflags                Print compiler flags.
+                        --ldflags               Print linker search/rpath flags.
+                        --libs                  Print linker library flags.
+                        --json                  Output { includedirs, linkdirs, links, defines } JSON.
+
+                    Examples:
+                        xeno fetch --cflags --libs fmt
+                        xeno fetch --json zlib@^1.3
+                    END
+            },
+            env => {
+                usage   => 'xeno env [options] <spec>... [-- <command> [args...]]',
+                summary => 'Print shell environment exports for packages, or execute a command inside that environment.',
+                spec    => 1,
+                body    => <<~'END'
+                    Command options (env):
+                        -s, --shell=SHELL       Target shell syntax: sh, bash, zsh, fish, pwsh, cmd.
+                        -a, --all               Print full merged environment instead of delta only.
+                        -b, --bind=SPECS        Comma-separated package specs to bind.
+                        --json                  Output environment delta/map as JSON.
+
+                    Examples:
+                        xeno env --shell sh libsdl3
+                        xeno env --shell pwsh cmake ninja
+                        xeno env cmake -- cmake --version
+                    END
+            },
+            exec => {
+                usage   => 'xeno exec [options] <spec>... -- <command> [args...]',
+                summary => 'Execute a command with the combined package runtime environment active (alias: run).',
+                spec    => 1,
+                body    => <<~'END'
+                    Examples:
+                        xeno exec ninja -- --version
+                        xeno exec cmake ninja -- cmake -S . -B build
+                    END
+            },
+            shell => {
+                usage   => 'xeno shell [options] [specs...]',
+                summary => 'Spawn an interactive shell with package environment variables active (reads META.json if omitted).',
+                spec    => 1,
+                body    => <<~'END'
+                    Command options (shell):
+                        -s, --shell=PATH        Explicit shell executable to spawn.
+                        -b, --bind=SPECS        Comma-separated package specs to bind.
+
+                    Examples:
+                        xeno shell emscripten
+                        xeno shell --shell pwsh cmake ninja
+                    END
+            },
+            remove => {
+                usage   => 'xeno remove [options] <name|pattern|digest>...',
+                summary => 'Unpin root packages and sweep unreferenced store slots (alias: rm).',
+                body    => <<~'END'
+                    Command options (remove):
+                        --all                   Remove all installed packages (or match glob patterns).
+                        -f, --force             Force removal.
+                        -y, --yes               Confirm prompts automatically.
+                        --gc / --no-gc          Run garbage collection after unpinning (default: --gc).
+
+                    Examples:
+                        xeno remove -y zlib
+                        xeno rm --no-gc 'fmt*'
+                        xeno remove --all -y
+                    END
+            },
+            clean => {
+                usage   => 'xeno clean [options]',
+                summary => 'Clear download/repo caches or prune unreferenced store slots and work directories.',
+                body    => <<~'END'
+                    Command options (clean):
+                        --cache                 Purge download, raw-recipe, and repo caches instead of store gc.
+                        -n, --dry-run           Show what would be removed without deleting files.
+                        --work                  Prune only stale .work/* staging directories.
+                        --keep-latest           Keep the newest version of every installed package/ABI.
+                        --keep-roots            Keep existing .roots/* alongside --lock files.
+                        --lock=FILE             Protect digests referenced by lockfile(s).
+                        --json                  Output summary as JSON.
+
+                    Examples:
+                        xeno clean --dry-run
+                        xeno clean --cache
+                        xeno clean --lock xeno.lock
+                    END
+            },
+            gc => {
+                usage   => 'xeno gc [options]',
+                summary => 'Mark-and-sweep prune unreferenced store slots and stale .work directories.',
+                body    => <<~'END'
+                    Command options (gc):
+                        -n, --dry-run           Show what would be removed without deleting files.
+                        --work                  Prune only stale .work/* staging directories.
+                        --keep-latest           Keep the newest version of every installed package/ABI.
+                        --keep-roots            Keep existing .roots/* alongside --lock files.
+                        --lock=FILE             Protect digests referenced by lockfile(s).
+                        --json                  Output summary as JSON.
+
+                    Examples:
+                        xeno gc --dry-run
+                        xeno gc --work
+                        xeno gc --lock xeno.lock --keep-latest
+                    END
+            },
+            lock => {
+                usage   => 'xeno lock [options] [specs...]',
+                summary => 'Generate or update a deterministic lockfile (reads existing lockfile or META.json if omitted).',
+                spec    => 1,
+                body    => <<~'END'
+                    Command options (lock):
+                        -f, --file=FILE         Output lockfile path (default: xeno.lock).
+                        --merge                 Merge new target/specs into an existing lockfile.
+                        --json                  Print lockfile JSON to stdout.
+
+                    Examples:
+                        xeno lock zlib fmt
+                        xeno lock -t linux-a64 --merge -f xeno.lock zlib
+                    END
+            },
+            search => {
+                usage   => 'xeno search [options] [patterns...]',
+                summary => 'Search recipes and external providers (supports wildcards and provider::query).',
+                body    => <<~'END'
+                    Command options (search):
+                        -a, --all               Also query fallback providers even when recipes match.
+                        --json                  Output search results as JSON.
+
+                    Examples:
+                        xeno search 'sdl*'
+                        xeno search xrepo::ffmpeg
+                        xeno search --all zlib
+                    END
+            },
+            list => {
+                usage   => 'xeno list [options] [name]',
+                summary => 'List packages installed in the Xeno store.',
+                body    => <<~'END'
+                    Command options (list):
+                        -v, --verbose           Show resolved build options for each slot.
+                        --json                  Output installed receipts as JSON.
+
+                    Examples:
+                        xeno list
+                        xeno list -v zlib
+                    END
+            },
+            scan => {
+                usage   => 'xeno scan [options] [patterns...]',
+                summary => 'Scan installed store slots and verify on-disk receipt and directory integrity.',
+                body    => <<~'END'
+                    Command options (scan):
+                        --json                  Output scan status as JSON.
+
+                    Examples:
+                        xeno scan
+                        xeno scan 'lib*'
+                    END
+            },
+            download => {
+                usage   => 'xeno download [options] <spec>...',
+                summary => 'Download declared source archives or clone repositories without building.',
+                spec    => 1,
+                body    => <<~'END'
+                    Command options (download):
+                        -o, --output, --outputdir=DIR
+                                                Destination directory (default: packages).
+
+                    Examples:
+                        xeno download -o ./src zlib@^1.3
+                    END
+            },
+            export => {
+                usage   => 'xeno export [options] <spec>',
+                summary => 'Export an installed store slot into a relocatable .tar.gz bundle or directory.',
+                spec    => 1,
+                body    => <<~'END'
+                    Command options (export):
+                        -o, --output, --outputdir=DEST
+                                                Output .tar.gz path or directory.
+
+                    Examples:
+                        xeno export -o fmt-11.0.2.tar.gz fmt
+                    END
+            },
+            import => {
+                usage   => 'xeno import [options] [-i <bundle.tar.gz>]',
+                summary => 'Import an exported store bundle (.tar.gz/.zip/directory) into the local store.',
+                body    => <<~'END'
+                    Command options (import):
+                        -i, --input, --inputdir=SRC
+                                                Bundle archive or directory path.
+                        --force / --no-force    Overwrite existing store slot with the same digest.
+                        --pin / --no-pin        Pin imported slot in .roots/ (default: --pin).
+
+                    Examples:
+                        xeno import -i fmt-11.0.2.tar.gz
+                    END
+            },
+            cache => {
+                usage   => 'xeno cache push <spec> [cache_dir]',
+                summary => 'Push an installed store slot and .sha256 sidecar into a binary cache directory.',
+                spec    => 1,
+                body    => <<~'END'
+                    Examples:
+                        xeno cache push zlib ./bincache
+                        XENO_BINARY_CACHE=./bincache xeno cache push fmt
+                    END
+            },
+            test => {
+                usage   => 'xeno test [options] <spec>',
+                summary => 'Force a rebuild of a recipe-backed package and strictly execute its on_test hook.',
+                spec    => 1,
+                body    => <<~'END'
+                    Command options (test):
+                        --skip-test             Force rebuild without running on_test.
+
+                    Examples:
+                        xeno test zlib
+                    END
+            },
+            upgrade => {
+                usage   => 'xeno upgrade [options] [specs...]',
+                summary => 'Update repositories and upgrade pinned root packages to latest matching versions.',
+                spec    => 1,
+                body    => <<~'END'
+                    Command options (upgrade):
+                        -n, --dry-run           Show available upgrades without building.
+                        --no-update             Skip syncing remote recipe repositories first.
+                        -f, --force             Force rebuild even if version is already installed.
+                        --skip-test             Skip running on_test verification hooks.
+                        --json                  Output upgrade results as JSON.
+
+                    Examples:
+                        xeno upgrade --dry-run
+                        xeno upgrade zlib fmt
+                    END
+            },
+            providers => {
+                usage   => 'xeno providers [options]',
+                summary => 'List registered package providers, host availability, sandboxing, and cross support.',
+                body    => <<~'END'
+                    Command options (providers):
+                        -a, --all               Include providers not supported on the target OS.
+                        -t, --target=TRIPLE     Filter for target triple/ABI.
+                        --json                  Output provider matrix as JSON.
+
+                    Examples:
+                        xeno providers --all
+                    END
+            },
+            repo => {
+                usage   => 'xeno repo <list|add|remove|sync> [args...]',
+                summary => 'Manage remote recipe repositories (aliases: add-repo, list-repo, rm-repo, update-repo, update).',
+                body    => <<~'END'
+                    Subcommands & aliases:
+                        xeno repo list [--json]            (alias: list-repo)
+                        xeno repo add <name> <url> [br]    (alias: add-repo)
+                        xeno repo remove [--all] <name>    (alias: rm-repo)
+                        xeno repo sync [name]              (aliases: update-repo, update)
+
+                    Examples:
+                        xeno repo add custom https://example.org/xeno-recipes.git main
+                        xeno update
+                    END
+            },
+            doctor => {
+                usage   => 'xeno doctor [--json]',
+                summary => 'Diagnose Perl, host/Perl ABIs, C/C++ compilers, tools, terminal FFI, and store integrity.',
+                body    => <<~'END'
+                    Command options (doctor):
+                        --json                  Emit diagnostic report as JSON.
+
+                    Examples:
+                        xeno doctor
+                    END
+            },
+            new => {
+                usage   => 'xeno new <pkg-name> [options]',
+                summary => 'Scaffold a new recipe template (xenofile.pl).',
+                body    => <<~'END'
+                    Command options (new):
+                        --github=OWNER/REPO     Pre-populate GitHub archive/git URLs.
+                        --kind=KIND             Package kind (library, header_only, binary, toolchain, meta).
+                        --driver=DRIVER         Build driver (cmake, meson, autotools, make, xmake, custom).
+                        --version=VER           Initial version string (default: 1.0.0).
+                        --url=URL               Direct archive URL instead of GitHub templates.
+                        --sha256=HEX            Expected archive SHA-256 digest.
+                        --desc=TEXT             Short package description.
+                        --license=LIC           SPDX license identifier.
+                        --out=PATH              Explicit output file path.
+                        --force                 Overwrite existing recipe file.
+
+                    Examples:
+                        xeno new mylib --github owner/mylib --version 1.2.0 --license MIT
+                    END
+            }
+        );
+        if ( $topic ne '' ) {
+            my $info = $TOPICS{$topic};
+            if ( !defined $info ) {
+                $self->_err("Unknown help topic '$topic'. Run 'xeno --help' for usage.");
+                return 2;
+            }
+            my $text = "$banner\nUsage: $info->{usage}\n\n$info->{summary}\n\n$COMMON_GLOBAL\n";
+            $text .= "$SPEC_OPTS\n" if $info->{spec};
+            $text .= $info->{body};
+            chomp $text;
+            $self->_out($text);
+            return 0;
+        }
+        my $text = $banner . "\n" . <<~'END_MAIN';
+            Usage: xeno [action] [options] [packages...]
+
+            Actions:
+                cache          Push installed packages to a binary cache directory.
+                clean          Clear all package caches and remove unreferenced packages.
+                download       Only download the given package source archive files.
+                env            Set environment and execute command, or print environment.
+                exec           Execute command with package environment.
+                export         Export the given packages to an archive or directory.
+                fetch          Fetch library information of the given installed packages.
+                gc             Mark-and-sweep prune unreferenced store slots and workdirs.
+                import         Import the given packages from an archive or directory.
+                info           Show information of the given packages.
+                install        Install the given packages.
+                list           List packages installed in the store.
+                lock           Generate or update xeno.lock.
+                providers      List available package providers.
+                remove, rm     Remove the given packages.
+                repo           Manage remote recipe repositories.
+                scan           Scan the given or all installed packages.
+                search         Search the given packages.
+                shell          Spawn an interactive shell with package environment active.
+                test           Test verification for given packages.
+                update         Update the local repositories from remote.
+                upgrade        Upgrade pinned root packages to latest matching versions.
+                add-repo       Add the given remote repository url.
+                list-repo      List all remote repositories.
+                rm-repo        Remove the given remote repository.
+                update-repo    Update the local repositories from remote.
+                doctor         Check environment, compiler, tools, and store integrity.
+                new            Scaffold a new recipe file template.
+
+            END_MAIN
+        $text
+            .= $COMMON_GLOBAL . "\n" .
+            $SPEC_OPTS . "\n" .
+            "Run 'xeno help <action>' or 'xeno <action> --help' for command-specific options and examples.";
+        $self->_out($text);
+        return 0;
     }
 
     method cmd_version () {
@@ -362,35 +779,99 @@ class Xeno::CLI v0.0.1 {
         $self->_out( join( ' ', grep { defined && $_ ne '' } @parts ) );
         return 0;
     }
+    my sub _meta_overrides ( $session, $meta, $resolved ) {
+        my @dist_dirs  = ( $meta->base_dir, ( $session->dist_dirs ? $session->dist_dirs->@* : () ) );
+        my @dist_rdirs = ( ( defined( $resolved->{recipes_dir} ) && $resolved->{recipes_dir} ne '' ? ( $resolved->{recipes_dir} ) : () ) );
+        my @rdirs      = ( @dist_rdirs, ( defined( $session->recipe_dirs ) ? $session->recipe_dirs->@* : () ) );
+        return (
+            dist_dirs => \@dist_dirs,
+            ( @dist_rdirs ? ( dist_recipe_dirs => \@dist_rdirs ) : () ), ( @rdirs ? ( recipe_dirs => \@rdirs ) : () )
+        );
+    }
 
     method cmd_install ( $session, @args ) {
-        my ( $locked, $lock_file, $strict, $menu, $dry_run ) = ( false, 'xeno.lock', true, false, false );
+        my ( $locked, $lock_file, $strict, $menu, $dry_run, $parallel_packages ) = ( false, 'xeno.lock', true, false, false, undef );
+        my @bin_caches;
         my $pre = make_parser();
         $pre->getoptionsfromarray(
             \@args,
-            'locked'     => \$locked,
-            'lockfile=s' => \$lock_file,
-            'lock=s'     => \$lock_file,
-            'strict!'    => \$strict,
-            'menu!'      => \$menu,
-            'dry-run!'   => \$dry_run
+            'locked'          => \$locked,
+            'lockfile=s'      => \$lock_file,
+            'lock=s'          => \$lock_file,
+            'strict!'         => \$strict,
+            'menu!'           => \$menu,
+            'dry-run!'        => \$dry_run,
+            'parallel|j=i'    => \$parallel_packages,
+            'binary-cache=s@' => \@bin_caches
         );
         my %parsed = parse_spec_opts( \@args );
         my ( $spec_opts, $flags ) = @parsed{qw[spec_opts flags]};
         my $eff_ses   = $self->_session_for( $session, $spec_opts );
         my @raw_specs = @args;
+        my @meta_tools;
+        my %meta_ov;
+
         if ( !@raw_specs && !$locked ) {
             if ( my $mpath = Xeno::Meta->find_meta('.') ) {
                 if ( my $meta = Xeno::Meta->from_file($mpath) ) {
-                    my $resolved = $meta->resolve_specs( $eff_ses->target_abi );
-                    @raw_specs = ( $resolved->{requires}->@*, $resolved->{requires_tool}->@* );
+                    my $resolved = $meta->resolve_specs( $eff_ses->target_abi, host_abi => $eff_ses->host_abi );
+                    @raw_specs  = $resolved->{requires}->@*;
+                    @meta_tools = $resolved->{requires_tool}->@*;
+                    %meta_ov    = _meta_overrides( $eff_ses, $meta, $resolved );
                 }
             }
         }
-        die "Usage: xeno install [options] <spec>...\n" unless @raw_specs || $locked;
+        die "Usage: xeno install [options] <spec>...\n" unless @raw_specs || @meta_tools || $locked;
+        my %plan_extra = (
+            ( defined($parallel_packages) ? ( parallel_packages => $parallel_packages ) : () ),
+            ( @bin_caches                 ? ( binary_caches     => \@bin_caches )       : () )
+        );
+        my @tool_receipts;
+        if (@meta_tools) {
+            my $tool_ses = $eff_ses->clone_with( target_abi => $eff_ses->host_abi, %meta_ov );
+            my @tspecs   = apply_spec_overrides( \@meta_tools, $spec_opts );
+            my $t_res    = $tool_ses->_make_resolver( %meta_ov, $spec_opts->%* );
+            my $t_plan   = $t_res->plan(@tspecs);
+            if ($dry_run) {
+                $self->_out( 'Plan for host ABI (tools): ' . $t_plan->{target_abi}->abi_key );
+                for my $k ( $t_plan->{order}->@* ) {
+                    my $n = $t_plan->{nodes}{$k};
+                    $self->_out( sprintf( '  %-14s %-20s %-12s [%s]', $n->{action}, $n->{name}, $n->{version} // 'latest', $n->{abi_key} ) );
+                }
+            }
+            else {
+                my $t_bld = $tool_ses->_make_builder( %meta_ov, $spec_opts->%* );
+                my $t_built
+                    = $t_bld->build_plan( $t_plan, pin_roots => true, force => $flags->{force}, skip_test => $flags->{skip_test}, %plan_extra );
+                @tool_receipts = map { $t_built->{receipts}{$_} } ( $t_plan->{roots} // [] )->@*;
+            }
+        }
+        if ( !@raw_specs && !$locked ) {
+            return 0 if $dry_run;
+            if ( $flags->{json} ) {
+                my $payload = @tool_receipts == 1 ? $tool_receipts[0]->to_hash : [ map { $_->to_hash } @tool_receipts ];
+                $self->_out( json_encode($payload) );
+            }
+            else {
+                for my $r (@tool_receipts) {
+                    next if $self->_print_receipt_flags( $r, $flags );
+                    $self->_out( sprintf( '[%s] %s@%s -> %s', $r->provider // 'sandbox', $r->name, $r->version // '?', $r->prefix // $r->source ) );
+                }
+            }
+            return 0;
+        }
+        local $ENV{PATH} = $ENV{PATH};
+        if (@tool_receipts) {
+            my $sep = Xeno::Util::is_windows_os($^O) ? ';' : $Config{path_sep};
+            my @tb  = map { $_->bin_dirs } @tool_receipts;
+            if (@tb) {
+                my @cur = defined( $ENV{PATH} ) && $ENV{PATH} ne '' ? split( /\Q$sep\E/, $ENV{PATH} ) : ();
+                $ENV{PATH} = join( $sep, Xeno::Util::dedup_first( @tb, @cur ) );
+            }
+        }
         my @specs        = apply_spec_overrides( \@raw_specs, $spec_opts );
         my %install_opts = (
-            $spec_opts->%*, ( $locked ? ( locked => true ) : () ), ( defined $lock_file ? ( lockfile => $lock_file ) : () ),
+            %meta_ov, $spec_opts->%*, ( $locked ? ( locked => true ) : () ), ( defined $lock_file ? ( lockfile => $lock_file ) : () ),
             strict    => $strict,
             pin_roots => true
         );
@@ -441,7 +922,8 @@ class Xeno::CLI v0.0.1 {
                 pin_roots => true,
                 force     => $flags->{force},
                 skip_test => $flags->{skip_test},
-                on_event  => sub ( $event, $node, $detail = '' ) {
+                %plan_extra,
+                on_event => sub ( $event, $node, $detail = '' ) {
                     if    ( $event eq 'start' ) { $ux->task_update( $node->{name}, 'run', "[$detail]" ); }
                     elsif ( $event eq 'pass' )  { $ux->task_update( $node->{name}, 'pass', $detail ); }
                     elsif ( $event eq 'fail' )  { $ux->task_update( $node->{name}, 'fail', $detail ); }
@@ -452,7 +934,7 @@ class Xeno::CLI v0.0.1 {
             $ux->task_finish();
         }
         else {
-            $built = $builder->build_plan( $plan, pin_roots => true, force => $flags->{force}, skip_test => $flags->{skip_test} );
+            $built = $builder->build_plan( $plan, pin_roots => true, force => $flags->{force}, skip_test => $flags->{skip_test}, %plan_extra );
         }
         my @receipts = map { $built->{receipts}{$_} } ( $plan->{roots} // [] )->@*;
         if ( $flags->{json} ) {
@@ -1055,18 +1537,23 @@ class Xeno::CLI v0.0.1 {
         $parser->getoptionsfromarray( \@args, 'file|f=s' => \$file, 'merge' => \$merge );
         my %parsed  = parse_spec_opts( \@args );
         my $eff_ses = $self->_session_for( $session, $parsed{spec_opts} );
+        my %meta_ov;
         if ( !@args && -f $file ) {
             my $prev = Xeno::Lockfile->read_file($file);
             @args = map { $_->{spec} } $prev->requests;
         }
-        if ( !@args && -f 'META.json' ) {
-            if ( my $meta = Xeno::Meta->from_file('META.json') ) {
-                @args = $meta->all_specs( $eff_ses->target_abi );
+        if ( !@args ) {
+            if ( my $mpath = Xeno::Meta->find_meta('.') ) {
+                if ( my $meta = Xeno::Meta->from_file($mpath) ) {
+                    my $resolved = $meta->resolve_specs( $eff_ses->target_abi, host_abi => $eff_ses->host_abi );
+                    @args    = ( $resolved->{requires}->@*, $resolved->{requires_tool}->@* );
+                    %meta_ov = _meta_overrides( $eff_ses, $meta, $resolved );
+                }
             }
         }
         die "Usage: xeno lock [--file xeno.lock] [--merge] <spec>...\n" unless @args;
         my @specs    = apply_spec_overrides( \@args, $parsed{spec_opts} );
-        my $resolver = $eff_ses->_make_resolver;
+        my $resolver = $eff_ses->_make_resolver(%meta_ov);
         my $plan     = $resolver->plan(@specs);
         my $new_lock = Xeno::Lockfile->from_plan($plan);
         if ( $merge && -f $file ) {
@@ -1324,9 +1811,13 @@ class Xeno::CLI v0.0.1 {
         $driver  //= ( defined $github ? 'cmake' : 'custom' );
         $version //= '1.0.0';
         if ( !defined $out_file ) {
-            my $shard = Xeno::Recipe->shard_for($name);
-            my $base  = -d './recipes' ? File::Spec->catdir( 'recipes', $shard ) : '.';
-            $out_file = File::Spec->catfile( $base, "$name.pl" );
+            if ( -d './recipes' ) {
+                my $shard = Xeno::Recipe->shard_for($name);
+                $out_file = File::Spec->catfile( 'recipes', $shard, $name, 'xenofile.pl' );
+            }
+            else {
+                $out_file = File::Spec->catfile( '.', "$name.pl" );
+            }
         }
         if ( -f $out_file && !$force ) {
             die "Recipe file '$out_file' already exists. Pass --force to overwrite.\n";
@@ -1342,37 +1833,37 @@ class Xeno::CLI v0.0.1 {
 
         if ( defined $url ) {
             my $sha_val = $sha256 // '0000000000000000000000000000000000000000000000000000000000000000';
-            $code .= "version '$version' => {\n";
+            $code .= "add_version '$version' => {\n";
             $code .= "    url              => '$url',\n";
             $code .= "    sha256           => '$sha_val',\n";
             $code .= "    strip_components => 1,\n";
             $code .= "};\n\n";
         }
         elsif ( defined $github ) {
-            $code .= "urls(\n";
+            $code .= "add_urls(\n";
             $code .= "    archive => 'https://github.com/$github/archive/refs/tags/v\$(version).tar.gz',\n";
             $code .= "    github  => 'https://github.com/$github.git',\n";
             $code .= ");\n\n";
-            $code .= "version 'archive:$version' => '0000000000000000000000000000000000000000000000000000000000000000';\n";
-            $code .= "version 'github:$version'  => 'v$version';\n\n";
+            $code .= "add_version 'archive:$version' => '0000000000000000000000000000000000000000000000000000000000000000';\n";
+            $code .= "add_version 'github:$version'  => 'v$version';\n\n";
         }
         else {
-            $code .= "version '$version' => {};\n\n";
+            $code .= "add_version '$version' => {};\n\n";
         }
         if ( $driver eq 'cmake' ) {
-            $code .= "requires_tool 'cmake\@>=3.16';\n\n";
-            $code .= "build sub (\$ctx) {\n";
+            $code .= "add_tool_deps 'cmake\@>=3.16';\n\n";
+            $code .= "on_install sub (\$ctx) {\n";
             $code .= "    my \@configs = ( '-DBUILD_SHARED_LIBS=' . ( \$ctx->is_shared ? 'ON' : 'OFF' ) );\n";
             $code .= "    \$ctx->cmake_install( \\\@configs );\n";
             $code .= "};\n\n";
         }
         elsif ( $driver eq 'custom' ) {
-            $code .= "build sub (\$ctx) {\n";
+            $code .= "on_install sub (\$ctx) {\n";
             $code .= "    # Build commands here, e.g.:\n";
             $code .= "    # \$ctx->run('make', '-j' . \$ctx->jobs);\n";
             $code .= "};\n\n";
         }
-        $code .= "test sub (\$ctx) {\n";
+        $code .= "on_test sub (\$ctx) {\n";
         $code .= "    # Verification tests here, e.g.:\n";
         $code .= "    # my \$hdr = File::Spec->catfile( \$ctx->stage_dir, 'include', '$name.h' );\n";
         $code .= "    # die \"Missing $name.h\\n\" unless -f \$hdr;\n";
@@ -1382,4 +1873,113 @@ class Xeno::CLI v0.0.1 {
         $self->_out( sprintf( "Created recipe template for '%s' -> %s", $name, $out_file ) );
         return 0;
     }
-} 1;
+
+    method cmd_shell ( $session, @args ) {
+        my ( $shell, $bind_pkg );
+        my $pre = make_parser();
+        $pre->getoptionsfromarray( \@args, 'shell|s=s' => \$shell, 'bind|b=s' => \$bind_pkg ) or die "Invalid options for shell\n";
+        unshift @args, split( /,/, $bind_pkg ) if defined $bind_pkg;
+        my %parsed    = parse_spec_opts( \@args );
+        my $spec_opts = $parsed{spec_opts};
+        my $eff_ses   = $self->_session_for( $session, $spec_opts );
+        if ( !@args ) {
+            if ( my $mpath = Xeno::Meta->find_meta('.') ) {
+                if ( my $meta = Xeno::Meta->from_file($mpath) ) {
+                    my $resolved = $meta->resolve_specs( $eff_ses->target_abi, host_abi => $eff_ses->host_abi );
+                    @args = ( $resolved->{requires}->@*, $resolved->{requires_tool}->@* );
+                }
+            }
+        }
+        die "Usage: xeno shell [--shell sh|pwsh|cmd] [options] <spec>...\n" unless @args;
+        my ( undef, $merged ) = $eff_ses->env_for( \@args, $spec_opts->%* );
+        my $sh_bin = $shell // (
+            Xeno::Util::is_windows_os($^O) ? ( Xeno::Util::find_bin( 'pwsh', $^O ) // $ENV{COMSPEC} // 'cmd.exe' ) : ( $ENV{SHELL} // '/bin/sh' ) );
+        local %ENV = ( $merged->%*, XENO_SHELL_ACTIVE => 1 );
+        return $shell_runner->( $sh_bin, \%ENV ) if ref($shell_runner) eq 'CODE';
+        my $rc = system($sh_bin);
+        if ( $rc == -1 ) {
+            $self->_err("Failed to launch shell '$sh_bin': $!");
+            return 1;
+        }
+        return $rc >> 8;
+    }
+
+    method cmd_upgrade ( $session, @args ) {
+        my ( $dry_run, $no_update, $force, $skip_test, $json ) = ( false, false, false, false, false );
+        my $pre = make_parser();
+        $pre->getoptionsfromarray(
+            \@args,
+            'dry-run|n' => \$dry_run,
+            'no-update' => \$no_update,
+            'force|f'   => \$force,
+            'skip-test' => \$skip_test,
+            'json'      => \$json
+            ) or
+            die "Invalid options for upgrade\n";
+        my %parsed    = parse_spec_opts( \@args );
+        my $spec_opts = $parsed{spec_opts};
+        $dry_run   ||= $parsed{flags}{dry_run}   // false;
+        $force     ||= $parsed{flags}{force}     // false;
+        $skip_test ||= $parsed{flags}{skip_test} // false;
+        $json      ||= $parsed{flags}{json}      // false;
+        my $eff_ses = $self->_session_for( $session, $spec_opts );
+        eval { $eff_ses->repo->update } if !$no_update && !$eff_ses->repo->offline;
+        my @targets = @args;
+
+        if ( !@targets ) {
+            my %seen_spec;
+            for my $rt ( $eff_ses->store->list_roots ) {
+                my $sp = $rt->{spec} // $rt->{name} // next;
+                next if $seen_spec{$sp}++;
+                push @targets, $sp;
+            }
+        }
+        if ( !@targets ) {
+            $self->_out("No pinned packages to upgrade.");
+            return 0;
+        }
+        my @specs    = apply_spec_overrides( \@targets, $spec_opts );
+        my $resolver = $eff_ses->_make_resolver( $spec_opts->%* );
+        my $plan     = $resolver->plan(@specs);
+        my @upgraded;
+        if ($dry_run) {
+            for my $rk ( ( $plan->{roots} // [] )->@* ) {
+                my $n      = $plan->{nodes}{$rk};
+                my $status = ( $n->{action} eq 'build' || $n->{action} eq 'provider_install' ) ? 'upgrade' : 'up-to-date';
+                push @upgraded, { name => $n->{name}, version => $n->{version}, status => $status };
+                $self->_out( sprintf( '  %-12s %-20s %s', $status, $n->{name}, $n->{version} // 'latest' ) ) unless $json;
+            }
+            $self->_out( json_encode( \@upgraded ) ) if $json;
+            return 0;
+        }
+        my $builder  = $eff_ses->_make_builder( $spec_opts->%* );
+        my $built    = $builder->build_plan( $plan, pin_roots => true, force => $force, skip_test => $skip_test );
+        my @receipts = map { $built->{receipts}{$_} } ( $plan->{roots} // [] )->@*;
+        if ($json) {
+            $self->_out( json_encode( [ map { $_->to_hash } @receipts ] ) );
+        }
+        else {
+            for my $r (@receipts) {
+                $self->_out( sprintf( 'Upgraded %s@%s -> %s', $r->name, $r->version // '?', $r->prefix // $r->source ) );
+            }
+        }
+        return 0;
+    }
+
+    method cmd_cache ( $session, @args ) {
+        my $sub = shift @args // die "Usage: xeno cache push <spec> [cache_dir]\n";
+        if ( $sub eq 'push' ) {
+            my %parsed = parse_spec_opts( \@args );
+            my $spec   = shift @args // die "Usage: xeno cache push <spec> [cache_dir]\n";
+            my $dest   = shift @args;
+            my $eff    = $self->_session_for( $session, $parsed{spec_opts} );
+            my $r      = scalar $eff->receipt( $spec, $parsed{spec_opts}->%* );
+            my $saved  = $eff->store->push_cache( $r, $dest );
+            $self->_out("Pushed $spec -> $saved");
+            return 0;
+        }
+        die "Unknown cache action '$sub'\n";
+    }
+};
+#
+1;

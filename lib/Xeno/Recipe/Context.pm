@@ -2,6 +2,8 @@ use v5.40;
 use experimental qw[class builtin];
 #
 class Xeno::Recipe::Context v0.0.1 {
+    use File::Basename;
+    use File::Spec;
     use Xeno::ABI;
     use Xeno::Spec;
     use Xeno::Util;
@@ -13,20 +15,30 @@ class Xeno::Recipe::Context v0.0.1 {
     field $recipe           : param : reader = undef;
     field $options          : param = {};
     field $explicit_options : param = {};
-    field $requires      = [];
-    field $requires_tool = [];
-    field $recommends    = [];
-    field $conflicts     = [];
-    field $private_deps  = {};
-    field $cflags        = [];
-    field $cxxflags      = [];
-    field $defines       = [];
-    field $ldflags       = [];
-    field $frameworks    = [];
-    field $libs          = [];
-    field $syslinks      = [];
-    field $policies      = {};
-    field $changed_opts  = {};
+    field $requires         = [];
+    field $requires_tool    = [];
+    field $recommends       = [];
+    field $conflicts        = [];
+    field $private_deps     = {};
+    field $cflags           = [];
+    field $cxxflags         = [];
+    field $defines          = [];
+    field $ldflags          = [];
+    field $frameworks       = [];
+    field $libs             = [];
+    field $syslinks         = [];
+    field $include_dirs     = [];
+    field $linkdirs         = [];
+    field $rpathdirs        = [];
+    field $policies         = {};
+    field $changed_opts     = {};
+    field $receipt_env      = {};
+    field $pathenvs         = {};
+    field $link_groups      = [];
+    field $source_urls      = [];
+    field $source_vers      = [];
+    field $source_dir_ov    = undef;
+    field $_source_hook_ran = false;
     #
     ADJUST {
         $host_abi //= Xeno::ABI->host_abi;
@@ -97,17 +109,54 @@ class Xeno::Recipe::Context v0.0.1 {
     method frameworks ()          { $frameworks->@* }
     method libs ()                { $libs->@* }
     method syslinks ()            { $syslinks->@* }
+    method include_dirs ()        { $include_dirs->@* }
+    method linkdirs ()            { $linkdirs->@* }
+    method rpathdirs ()           { $rpathdirs->@* }
     method policies ()            { +{ $policies->%* } }
     method policy ($name)         { $policies->{$name} }
+    method link_groups ()         { $link_groups->@* }
+
+    method receipt_env () {
+        +{  map {
+                my $v = $receipt_env->{$_};
+                $_ => ( ref($v) eq 'ARRAY' ? [ $v->@* ] : $v );
+            } keys $receipt_env->%*
+        };
+    }
+    method pathenvs () { +{ $pathenvs->%* } }
 
     method set_policy ( $name, $val = true ) {
         $policies->{$name} = $val;
-        return $self;
+        $self;
     }
 
     method set_source ($s) {
         $source = $s;
-        return $self;
+        $self;
+    }
+    method set_sourcedir ($d) { $source_dir_ov = $d; $self }
+
+    method set_receipt_env (@args) {
+        return $self unless @args;
+        if ( @args == 1 && ref( $args[0] ) eq 'HASH' ) {
+            @args = $args[0]->%*;
+        }
+        while ( @args >= 2 ) {
+            my ( $k, $v ) = ( shift @args, shift @args );
+            next unless defined $k && $k ne '';
+            $receipt_env->{$k} = ref($v) eq 'ARRAY' ? [ $v->@* ] : $v;
+        }
+        if ( @args == 1 ) {
+            die "set_receipt_env expects key/value pairs\n";
+        }
+        $self;
+    }
+
+    method mark_as_pathenv (@vars) {
+        for my $v (@vars) {
+            $pathenvs->{$v} = true if defined $v && $v ne '';
+        }
+        $self;
     }
     my sub parse_dep_args (@args) {
         my @specs;
@@ -150,9 +199,13 @@ class Xeno::Recipe::Context v0.0.1 {
         if ($private) {
             $private_deps->{ $_->name } = true for @$specs;
         }
-        return $self;
+        $self;
     }
     method add_dep (@args) { $self->add_requires(@args) }
+
+    # TODO: dep() is available during build/install in xmake; during on_load evaluation
+    # dependency receipts are not resolved yet, so return undef.
+    method dep ( $name = undef ) { return undef }
 
     method add_requires_tool (@args) {
         my ($specs) = parse_dep_args(@args);
@@ -168,15 +221,72 @@ class Xeno::Recipe::Context v0.0.1 {
     method add_conflicts (@specs) {
         push @$conflicts, map { $_ isa Xeno::Spec ? $_ : Xeno::Spec->parse($_) } @specs;
     }
-    method add_cflags     (@v) { push @$cflags,     @v; $self }
-    method add_cxxflags   (@v) { push @$cxxflags,   @v; $self }
-    method add_cxflags    (@v) { push @$cflags,     @v; push @$cxxflags, @v; $self }
-    method add_defines    (@v) { push @$defines,    @v; $self }
-    method add_ldflags    (@v) { push @$ldflags,    @v; $self }
-    method add_frameworks (@v) { push @$frameworks, @v; $self }
-    method add_libs       (@v) { push @$libs,       @v; $self }
-    method add_links      (@v) { push @$libs,       @v; $self }
-    method add_syslinks   (@v) { push @$syslinks,   @v; $self }
+    method add_cflags       (@v)       { push @$cflags,       @v; $self }
+    method add_cxxflags     (@v)       { push @$cxxflags,     @v; $self }
+    method add_cxflags      (@v)       { push @$cflags,       @v; push @$cxxflags, @v; $self }
+    method add_defines      (@v)       { push @$defines,      @v; $self }
+    method add_ldflags      (@v)       { push @$ldflags,      @v; $self }
+    method add_frameworks   (@v)       { push @$frameworks,   @v; $self }
+    method add_libs         (@v)       { push @$libs,         @v; $self }
+    method add_links        (@v)       { push @$libs,         @v; $self }
+    method add_syslinks     (@v)       { push @$syslinks,     @v; $self }
+    method add_includedirs  (@v)       { push @$include_dirs, @v; $self }
+    method add_include_dirs (@v)       { push @$include_dirs, @v; $self }
+    method add_linkdirs     (@v)       { push @$linkdirs,     @v; $self }
+    method add_rpathdirs    (@v)       { push @$rpathdirs,    @v; $self }
+    method add_runenvs      ( $k, @v ) { $self->add_pathenv( $k, @v ) }
+
+    method add_linkgroups (@v) {
+        push @$link_groups, map { ref($_) eq 'ARRAY' ? [ $_->@* ] : [$_] } @v;
+        $self;
+    }
+    method add_urls     (@args) { push @$source_urls, \@args; $self }
+    method add_versions (@args) { push @$source_vers, \@args; $self }
+    method add_version  (@args) { push @$source_vers, \@args; $self }
+
+    method add_pathenv ( $k, @dirs ) {
+        return $self unless defined $k && $k ne '' && @dirs;
+        my @cur = ref( $receipt_env->{$k} ) eq 'ARRAY' ? $receipt_env->{$k}->@* : ();
+        $receipt_env->{$k} = [ Xeno::Util::dedup_first( @cur, grep { defined && $_ ne '' } @dirs ) ];
+        return $self;
+    }
+
+    method add_env ( $k, @vals ) {
+        state $LIST_PATHENVS //= {
+            map { $_ => true }
+                qw[
+                PATH LD_LIBRARY_PATH DYLD_LIBRARY_PATH PKG_CONFIG_PATH CMAKE_PREFIX_PATH
+                PERL5LIB PYTHONPATH CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH
+                ]
+        };
+        return $self unless defined $k && $k ne '' && @vals;
+        if ( @vals > 1 || ref( $receipt_env->{$k} ) eq 'ARRAY' || ref( $vals[0] ) eq 'ARRAY' || $LIST_PATHENVS->{$k} ) {
+            my @flat = map { ref($_) eq 'ARRAY' ? @$_ : $_ } @vals;
+            return $self->add_pathenv( $k, @flat );
+        }
+        return $self->set_receipt_env( $k, $vals[0] );
+    }
+
+    method recipe_dir () {
+        return defined($recipe) && defined( $recipe->file_path ) ? File::Basename::dirname( $recipe->file_path ) : undef;
+    }
+    method scriptdir () { $self->recipe_dir }
+
+    method asset_path ($rel) {
+        my $rdir = $self->recipe_dir // return $rel;
+        return $rel if File::Spec->file_name_is_absolute($rel);
+        my $direct = File::Spec->catfile( $rdir, $rel );
+        return $direct if -e $direct;
+        my $port = File::Spec->catfile( $rdir, 'port', $rel );
+        return $port if -e $port;
+        return $direct;
+    }
+    #
+    method _source_urls ()          { $source_urls->@* }
+    method _source_vers ()          { $source_vers->@* }
+    method _source_dir_ov ()        {$source_dir_ov}
+    method _source_hook_ran ()      {$_source_hook_ran}
+    method _mark_source_hook_ran () { $_source_hook_ran = true }
 };
 #
 1;

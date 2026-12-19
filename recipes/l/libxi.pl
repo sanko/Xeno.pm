@@ -1,0 +1,13 @@
+use v5.40;
+use Xeno::Recipe;
+name 'libxi';
+homepage 'https://www.x.org/';
+description 'X.Org: Library for the X Input Extension';
+license 'MIT';
+driver 'autotools';
+add_urls 'https://xorg.freedesktop.org/archive/individual/lib/libXi-$(version).tar.xz';
+add_version '1.8.4' => 'ddd6057b89a91903bc2f884d55c8467440906945e482c36547260dff28661afc';
+add_extsources 'pkgconfig::xi', 'apt::libxi-dev', 'pacman::libxi', when => { plat => 'linux' };
+add_extsources 'brew::libxi', when => { plat => 'macosx' };
+add_tool_deps 'pkg-config';
+add_deps qw[libx11 libxext libxfixes];

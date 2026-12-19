@@ -4,9 +4,7 @@ class Xeno::Tool::Make v0.0.1 {
     use File::Spec ();
 
     method make_bin ($ctx) {
-        if ( $ctx->is_windows && $ctx->is_msvc ) {
-            return $ctx->tool_bin('nmake') // $ctx->tool_bin('make') // 'nmake';
-        }
+        return $ctx->tool_bin('nmake') // $ctx->tool_bin('make') // 'nmake' if $ctx->is_windows && $ctx->is_msvc;
         if ( my $found = $ctx->tool_bin('make') // $ctx->tool_bin('gmake') // ( $ctx->is_windows ? $ctx->tool_bin('mingw32-make') : undef ) ) {
             return $found;
         }
@@ -20,6 +18,7 @@ class Xeno::Tool::Make v0.0.1 {
         my $make    = $self->make_bin($ctx);
         my $src_dir = $opts{dir} // ( defined $opts{subdir} ? File::Spec->catdir( $ctx->src_dir, $opts{subdir} ) : $ctx->src_dir );
         my @cmd     = ($make);
+        push @cmd, ( $make =~ /nmake/i ? ( '/F', $opts{makefile} ) : ( '-f', $opts{makefile} ) ) if defined $opts{makefile} && $opts{makefile} ne '';
         push @cmd, 'VERBOSE=1', 'V=1' if $opts{verbose};
         push @cmd, @$argv;
         return $ctx->run_in( $src_dir, @cmd );
@@ -42,7 +41,8 @@ class Xeno::Tool::Make v0.0.1 {
     }
 
     method install ( $ctx, $configs = [], %opts ) {
-        my @argv = ( 'install', 'PREFIX=' . $ctx->stage_dir );
+        my @argv = ('install');
+        push @argv, 'PREFIX=' . $ctx->stage_dir unless $opts{no_prefix};
         if ( ref($configs) eq 'HASH' ) {
             for my $k ( sort keys %$configs ) {
                 my $v = $configs->{$k};

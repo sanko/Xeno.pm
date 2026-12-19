@@ -8,21 +8,21 @@ description 'Small, fast, self-contained, high-reliability, full-featured SQL da
 homepage 'https://www.sqlite.org/';
 license 'blessing';
 #
-extsources 'pacman::sqlite3',     when => sub ($ctx) { $ctx->is_mingw };
-extsources 'apt::libsqlite3-dev', 'pacman::sqlite', when => sub ($ctx) { $ctx->is_linux };
-extsources 'brew::sqlite',        when => sub ($ctx) { $ctx->is_darwin };
+add_extsources 'pacman::sqlite3',     when => sub ($ctx) { $ctx->is_mingw };
+add_extsources 'apt::libsqlite3-dev', 'pacman::sqlite', when => sub ($ctx) { $ctx->is_linux };
+add_extsources 'brew::sqlite',        when => sub ($ctx) { $ctx->is_darwin };
 #
-option 'shared' => ( type => 'bool', default => true, desc => 'Build shared library' );
+add_configs 'shared' => ( type => 'bool', default => true, desc => 'Build shared library' );
 #
-urls('https://www.sqlite.org/2024/sqlite-autoconf-3470200.tar.gz');
+add_urls('https://www.sqlite.org/2024/sqlite-autoconf-3470200.tar.gz');
 #
-version '3.47.2' => {
+add_version '3.47.2' => {
     url              => 'https://www.sqlite.org/2024/sqlite-autoconf-3470200.tar.gz',
     sha256           => 'f1b2ee412c28d7472bc95ba996368d6f0cdcf00362affdadb27ed286c179540b',
     strip_components => 1
 };
 #
-requires_tool 'cmake@>=3.16';
+add_tool_deps 'cmake@>=3.16';
 #
 on_load sub ($ctx) {
     if ( $ctx->is_plat('windows') ) {

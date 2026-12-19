@@ -26,7 +26,7 @@ Xeno::Recipe - Isolated declarative recipe DSL, option coercion, repository look
 C<Xeno::Recipe> loads C<.pl> recipe files into isolated disposable packages (C<Xeno::Recipe::_Eval::*>), tracks a
 SHA-256 C<recipe_hash>, validates and coerces declared options (C<bool>, C<tristate>, C<enum>, C<path>, C<string>),
 expands GitHub source shorthand, and evaluates C<when> / C<on_load> hooks lazily against an explicit
-L<Xeno::Recipe::Context> target without executing C<build> or C<test> hooks.
+L<Xeno::Recipe::Context> target without executing C<on_install> or C<on_test> hooks.
 
 =head1 CLASS METHODS
 
@@ -130,7 +130,7 @@ Returns the 64-character lowercase SHA-256 hex digest of the C<.pl> recipe file 
 
 =head2 C<build_hook( )>
 
-Returns the declared C<build> / C<on_install> coderef, or C<undef>.
+Returns the declared C<on_install> coderef, or C<undef>.
 
 =head2 C<test_hook( )>
 
@@ -182,7 +182,7 @@ source callbacks for concrete version C<$ver>.
     );
 
 Evaluates options, C<when> prerequisites, C<on_load> hooks, and source candidates into a L<Xeno::Recipe::Context> and
-returns the resolved evaluation hashref without executing C<build> or C<test>.
+returns the resolved evaluation hashref without executing C<on_install> or C<on_test>.
 
 =head1 SEE ALSO
 

@@ -8,10 +8,10 @@ description 'A modern formatting library';
 homepage 'https://fmt.dev';
 license 'MIT';
 #
-option 'header_only' => ( type => 'bool', default => false, desc => 'Install headers only without compiling' );
-option 'shared'      => ( type => 'bool', default => true,  desc => 'Build shared library' );
+add_configs 'header_only' => ( type => 'bool', default => false, desc => 'Install headers only without compiling' );
+add_configs 'shared'      => ( type => 'bool', default => true,  desc => 'Build shared library' );
 #
-version '11.0.2' => sub ($ctx) {
+add_version '11.0.2' => sub ($ctx) {
     return {
         url              => 'https://github.com/fmtlib/fmt/releases/download/11.0.2/fmt-11.0.2.zip',
         sha256           => '40fc58bebcf38c759e11a7bd8fdc163507d2423ef5058bba7f26280c5b9c5465',
@@ -21,7 +21,7 @@ version '11.0.2' => sub ($ctx) {
     };
 };
 #
-requires_tool 'cmake@>=3.15', when => '-header_only';
+add_tool_deps 'cmake@>=3.15', when => '-header_only';
 #
 on_test sub ($ctx) {
     my $hdr = File::Spec->catfile( $ctx->stage_dir, 'include', 'fmt', 'core.h' );
