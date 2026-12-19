@@ -397,7 +397,8 @@ class Xeno::Repo v0.0.1 {
         };
         $scan_dir->($_) for $self->local_dirs;
         $scan_dir->($_) for $self->_repo_recipe_roots(%opts);
-        return sort keys %seen;
+        my @names = sort keys %seen;
+        return @names;
     }
     my sub compile_search_re ($pattern) {
         return $pattern if ref($pattern) eq 'Regexp';

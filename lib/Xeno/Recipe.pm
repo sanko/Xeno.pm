@@ -916,18 +916,20 @@ class Xeno::Recipe v0.0.1 {
             my $any     = Xeno::Version::Constraint->parse('*');
             my @matched = map {"$_"} grep { $any->satisfies($_) } @avail;
             @matched = @avail unless @matched;
-            return sort {
+            my @sorted = sort {
                 ( eval { Xeno::Version::compare( $b, $a ) } // 0 )
             } @matched;
+            return @sorted;
         }
         my $c = $constraint isa Xeno::Version::Constraint ? $constraint : Xeno::Version::Constraint->parse($constraint);
-        return ( '#' . $c->git_ref ) if $c->is_ref;
+        return '#' . $c->git_ref if $c->is_ref;
         my @matched = map {"$_"} grep {
             eval { $c->satisfies($_) }
         } @avail;
-        return sort {
+        my @sorted = sort {
             ( eval { Xeno::Version::compare( $b, $a ) } // 0 )
         } @matched;
+        return @sorted;
     }
 
     method select_version ( $constraint = undef, $ctx = undef, $state = undef ) {
