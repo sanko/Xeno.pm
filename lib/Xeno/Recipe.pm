@@ -567,8 +567,13 @@ class Xeno::Recipe v0.0.1 {
             };
             *{"${pkg}::add_version"}      = $add_version;
             *{"${pkg}::add_versions"}     = $add_version;
-            *{"${pkg}::add_versionfiles"} = sub (@files) {
-                for my $vf (@files) {
+            *{"${pkg}::add_versionfiles"} = sub (@args) {
+                my $vf_when;
+                if ( @args >= 2 && !ref( $args[-2] ) && defined( $args[-2] ) && $args[-2] eq 'when' ) {
+                    $vf_when = pop @args;
+                    pop @args;
+                }
+                for my $vf (@args) {
                     my $vpath = File::Spec->file_name_is_absolute($vf) ? $vf : File::Spec->catfile( $recipe_base_dir, $vf );
                     die "Version file '$vpath' does not exist (recipe '" . ( $CURRENT_DEF->{name} // '?' ) . "')\n" unless -f $vpath;
                     my $txt = Xeno::Util::read_text($vpath);
@@ -578,7 +583,7 @@ class Xeno::Recipe v0.0.1 {
                         next if $line eq '';
                         my ( $ver, $hash ) = split /\s+/, $line, 2;
                         next unless defined $ver && defined $hash && $hash ne '';
-                        $add_version->( $ver, $hash );
+                        $add_version->( ( defined $vf_when ? ( { when => $vf_when } ) : () ), $ver, $hash );
                     }
                 }
             };
