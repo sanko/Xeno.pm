@@ -42,6 +42,43 @@ class Xeno::Fetch v0.0.1 {
         splice @parts, 0, $strip if $strip > 0;
         return File::Spec->catfile(@parts);
     }
+    my sub _compile_exclude_re ($pat) {
+        return $pat if ref($pat) eq 'Regexp';
+        ( my $s = $pat // '' ) =~ s{\\}{/}g;
+        $s =~ s{\A/+}{};
+        my $re  = '';
+        my $len = length($s);
+        for ( my $i = 0; $i < $len; $i++ ) {
+            my $ch = substr( $s, $i, 1 );
+            if ( $ch eq '*' && substr( $s, $i, 2 ) eq '**' ) {
+                $re .= '.*';
+                $i++;
+            }
+            elsif ( $ch eq '*' ) {
+                $re .= '[^/]*';
+            }
+            elsif ( $ch eq '?' ) {
+                $re .= '[^/]';
+            }
+            else {
+                $re .= quotemeta($ch);
+            }
+        }
+        return qr{\A(?:.*/)?$re(?:/.*)?\z}i;
+    }
+    my sub _is_excluded ( $raw_path, $rel_path, $exclude_res ) {
+        return false unless $exclude_res && @$exclude_res;
+        for my $p ( grep { defined && $_ ne '' } ( $raw_path, $rel_path ) ) {
+            ( my $norm = $p ) =~ s{\\}{/}g;
+            $norm             =~ s{\A\./}{};
+            $norm             =~ s{\A/+}{};
+            $norm             =~ s{/+\z}{};
+            for my $re (@$exclude_res) {
+                return true if $norm =~ $re;
+            }
+        }
+        return false;
+    }
     my sub detect_format ($archive) {
         my $lc = lc($archive);
         return 'tar.gz'  if $lc =~ /\.(?:tar\.gz|tgz)\z/;
@@ -259,13 +296,15 @@ class Xeno::Fetch v0.0.1 {
         return $self->git_head_commit($dest_dir);
     }
 
-    method _extract_tar ( $archive, $dest_dir, $strip ) {
+    method _extract_tar ( $archive, $dest_dir, $strip, $exclude_res = [] ) {
         my $tar = Archive::Tar->new;
         $tar->read($archive) or die "Failed to read tar archive '$archive': " . ( $tar->error // 'unknown error' ) . "\n";
         my @extracted;
         for my $entry ( $tar->get_files ) {
+            next if _is_excluded( $entry->full_path, undef, $exclude_res );
             my $rel = sanitize_archive_entry( $entry->full_path, $strip );
             next unless defined $rel;
+            next if _is_excluded( $entry->full_path, $rel, $exclude_res );
             my $out = File::Spec->catfile( $dest_dir, $rel );
             if ( $entry->is_dir ) {
                 Xeno::Util::ensure_dir($out);
@@ -324,7 +363,7 @@ class Xeno::Fetch v0.0.1 {
         return \%modes;
     }
 
-    method _extract_zip ( $archive, $dest_dir, $strip ) {
+    method _extract_zip ( $archive, $dest_dir, $strip, $exclude_res = [] ) {
         my $u     = IO::Uncompress::Unzip->new($archive) or die "Failed to open zip archive '$archive': $UnzipError\n";
         my $modes = Xeno::Util::is_windows_os($os) ? {} : read_zip_unix_modes($archive);
         my @extracted;
@@ -333,27 +372,29 @@ class Xeno::Fetch v0.0.1 {
             my $hdr      = $u->getHeaderInfo() // last;
             my $raw_name = $hdr->{Name};
             my $is_dir   = defined($raw_name) && $raw_name =~ m{[\\/]\z};
-            my $rel      = sanitize_archive_entry( $raw_name, $strip );
-            if ( defined $rel ) {
-                my $out = File::Spec->catfile( $dest_dir, $rel );
-                if ($is_dir) {
-                    Xeno::Util::ensure_dir($out);
-                }
-                else {
-                    Xeno::Util::ensure_parent_dir($out);
-                    open my $fh, '>:raw', $out or die "Cannot write '$out': $!\n";
-                    my $buf;
-                    while (1) {
-                        my $n = $u->read( $buf, 65536 );
-                        die "Zip read error in '$archive': $UnzipError\n" if !defined($n) || $n < 0;
-                        last                                              if $n == 0;
-                        print {$fh} $buf;
+            if ( !_is_excluded( $raw_name, undef, $exclude_res ) ) {
+                my $rel = sanitize_archive_entry( $raw_name, $strip );
+                if ( defined $rel && !_is_excluded( $raw_name, $rel, $exclude_res ) ) {
+                    my $out = File::Spec->catfile( $dest_dir, $rel );
+                    if ($is_dir) {
+                        Xeno::Util::ensure_dir($out);
                     }
-                    close $fh or die "Failed to close '$out': $!\n";
-                    if ( !Xeno::Util::is_windows_os($os) && defined( my $m = $modes->{$raw_name} ) ) {
-                        chmod( $m, $out );
+                    else {
+                        Xeno::Util::ensure_parent_dir($out);
+                        open my $fh, '>:raw', $out or die "Cannot write '$out': $!\n";
+                        my $buf;
+                        while (1) {
+                            my $n = $u->read( $buf, 65536 );
+                            die "Zip read error in '$archive': $UnzipError\n" if !defined($n) || $n < 0;
+                            last                                              if $n == 0;
+                            print {$fh} $buf;
+                        }
+                        close $fh or die "Failed to close '$out': $!\n";
+                        if ( !Xeno::Util::is_windows_os($os) && defined( my $m = $modes->{$raw_name} ) ) {
+                            chmod( $m, $out );
+                        }
+                        push @extracted, $rel;
                     }
-                    push @extracted, $rel;
                 }
             }
             $status = $u->nextStream();
@@ -361,7 +402,25 @@ class Xeno::Fetch v0.0.1 {
         }
         return @extracted;
     }
-    my sub _strip_and_move ( $tmp_dir, $dest_dir, $strip ) {
+    my sub _prune_excluded_tree ( $root, $exclude_res, $rel_prefix = '' ) {
+        return unless $exclude_res && @$exclude_res && -d $root;
+        opendir my $dh, $root or return;
+        my @entries = grep { $_ ne '.' && $_ ne '..' } readdir $dh;
+        closedir $dh;
+        for my $e (@entries) {
+            my $abs = File::Spec->catfile( $root, $e );
+            my $rel = $rel_prefix eq '' ? $e : "$rel_prefix/$e";
+            if ( _is_excluded( $rel, undef, $exclude_res ) ) {
+                if   ( -d $abs && !-l $abs ) { File::Path::remove_tree($abs) }
+                else                         { unlink $abs }
+            }
+            elsif ( -d $abs && !-l $abs ) {
+                __SUB__->( $abs, $exclude_res, $rel );
+            }
+        }
+    }
+    my sub _strip_and_move ( $tmp_dir, $dest_dir, $strip, $exclude_res = [] ) {
+        _prune_excluded_tree( $tmp_dir, $exclude_res ) if $exclude_res && @$exclude_res;
         my $cur = $tmp_dir;
         for ( 1 .. $strip ) {
             opendir my $dh, $cur or last;
@@ -370,6 +429,7 @@ class Xeno::Fetch v0.0.1 {
             last unless @kids == 1 && -d File::Spec->catdir( $cur, $kids[0] );
             $cur = File::Spec->catdir( $cur, $kids[0] );
         }
+        _prune_excluded_tree( $cur, $exclude_res ) if $exclude_res && @$exclude_res;
         Xeno::Util::merge_move_tree( $cur, $dest_dir );
         File::Path::remove_tree($tmp_dir) if -d $tmp_dir;
     }
@@ -448,27 +508,32 @@ class Xeno::Fetch v0.0.1 {
     method extract ( $archive, $dest_dir, %opts ) {
         die "Archive '$archive' does not exist\n"       unless defined $archive  && -f $archive;
         die "Destination directory must be non-empty\n" unless defined $dest_dir && $dest_dir =~ /\S/;
-        my $strip  = $opts{strip_components} // 0;
-        my $format = $opts{format}           // detect_format($archive);
+        my $strip       = $opts{strip_components} // 0;
+        my $format      = $opts{format}           // detect_format($archive);
+        my $raw_ex      = $opts{excludes};
+        my @ex_list     = ref($raw_ex) eq 'ARRAY' ? @$raw_ex : defined($raw_ex) ? ($raw_ex) : ();
+        my @exclude_res = map { _compile_exclude_re($_) } grep { defined && $_ ne '' } @ex_list;
         Xeno::Util::ensure_dir($dest_dir);
-        if ( $format eq 'tar' || $format eq 'tar.gz' ) {
-            return $self->_extract_tar( $archive, $dest_dir, $strip );
-        }
+        return $self->_extract_tar( $archive, $dest_dir, $strip, \@exclude_res ) if $format eq 'tar' || $format eq 'tar.gz';
+        return $self->_extract_zip( $archive, $dest_dir, $strip, \@exclude_res ) if $format eq 'zip';
+
         if ( $format eq 'tar.bz2' ) {
             my @res;
-            my $ok = eval { @res = $self->_extract_tar( $archive, $dest_dir, $strip ); 1 };
+            my $ok = eval { @res = $self->_extract_tar( $archive, $dest_dir, $strip, \@exclude_res ); 1 };
             return @res if $ok;
-            return $self->_extract_external( $archive, $dest_dir, $format, $strip );
+            return $self->_extract_external( $archive, $dest_dir, $format, $strip, \@exclude_res );
         }
-        if ( $format eq 'zip' ) {
-            return $self->_extract_zip( $archive, $dest_dir, $strip );
-        }
-        return $self->_extract_external( $archive, $dest_dir, $format, $strip );
+        return $self->_extract_external( $archive, $dest_dir, $format, $strip, \@exclude_res );
     }
 
     method fetch_and_extract ( $url, $dest_dir, %opts ) {
         my $archive = $self->fetch( $url, sha256 => $opts{sha256}, filename => $opts{filename} );
-        return $self->extract( $archive, $dest_dir, strip_components => $opts{strip_components} // 0, format => $opts{format} );
+        return $self->extract(
+            $archive, $dest_dir,
+            strip_components => $opts{strip_components} // 0,
+            format           => $opts{format},
+            excludes         => $opts{excludes}
+        );
     }
 
     method _get_via_os_tool ($url) {
