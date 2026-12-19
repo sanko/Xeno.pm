@@ -18,6 +18,15 @@ class Xeno::Tool::Cmake v0.0.1 {
         return ()             if ref($args_spec) eq 'HASH';
         return ($args_spec);
     }
+    my sub to_cmake_path ( $path, $cmake_bin ) {
+        return $path unless defined $path && $path ne '';
+        if ( $^O eq 'cygwin' && ( $cmake_bin =~ m{\A/cygdrive/}i || $cmake_bin =~ m{\.exe\z}i ) ) {
+            my $win = eval { Cygwin::posix_to_win_path($path) } // $path;
+            $win =~ s{\\}{/}g;
+            return $win;
+        }
+        return $path;
+    }
 
     method cmake_bin ($ctx) {
         return $ctx->tool_bin('cmake') // 'cmake';
@@ -49,12 +58,16 @@ class Xeno::Tool::Cmake v0.0.1 {
                 die "Required build tool 'cmake' is not installed or not on PATH$hint\n";
             }
         }
-        my $cmake = $self->cmake_bin($ctx);
-        my @cfg   = ( $cmake, '-S', $src_root, '-B', $ctx->build_dir );
-        push @cfg, "-DCMAKE_BUILD_TYPE=$build_type"            unless grep {/\A-DCMAKE_BUILD_TYPE=/} @extra_args;
-        push @cfg, '-DCMAKE_INSTALL_PREFIX=' . $ctx->stage_dir unless grep {/\A-DCMAKE_INSTALL_PREFIX=/} @extra_args;
-        push @cfg, '-DCMAKE_INSTALL_LIBDIR=lib'                unless grep {/\A-DCMAKE_INSTALL_LIBDIR=/} @extra_args;
+        my $cmake  = $self->cmake_bin($ctx);
+        my $s_path = to_cmake_path( $src_root,       $cmake );
+        my $b_path = to_cmake_path( $ctx->build_dir, $cmake );
+        my $p_path = to_cmake_path( $ctx->stage_dir, $cmake );
+        my @cfg    = ( $cmake, '-S', $s_path, '-B', $b_path );
+        push @cfg, "-DCMAKE_BUILD_TYPE=$build_type"                            unless grep {/\A-DCMAKE_BUILD_TYPE=/} @extra_args;
+        push @cfg, "-DCMAKE_INSTALL_PREFIX=$p_path"                            unless grep {/\A-DCMAKE_INSTALL_PREFIX=/} @extra_args;
+        push @cfg, '-DCMAKE_INSTALL_LIBDIR=lib'                                unless grep {/\A-DCMAKE_INSTALL_LIBDIR=/} @extra_args;
         push @cfg, '-DBUILD_SHARED_LIBS=' . ( $ctx->is_shared ? 'ON' : 'OFF' ) unless grep {/\A-DBUILD_SHARED_LIBS=/} @extra_args;
+
         if ( my $prefix_path = $ctx->env->{CMAKE_PREFIX_PATH} ) {
             push @cfg, "-DCMAKE_PREFIX_PATH=$prefix_path" unless grep {/\A-DCMAKE_PREFIX_PATH=/} @extra_args;
         }
@@ -140,13 +153,15 @@ class Xeno::Tool::Cmake v0.0.1 {
     method build ( $ctx, %opts ) {
         my $build_type = $opts{build_type} // ( $ctx->is_debug ? 'Debug' : 'Release' );
         my $cmake      = $self->cmake_bin($ctx);
-        return $ctx->run( $cmake, '--build', $ctx->build_dir, '--config', $build_type, '--parallel', $ctx->jobs );
+        my $b_path     = to_cmake_path( $ctx->build_dir, $cmake );
+        return $ctx->run( $cmake, '--build', $b_path, '--config', $build_type, '--parallel', $ctx->jobs );
     }
 
     method install ( $ctx, %opts ) {
         my $build_type = $opts{build_type} // ( $ctx->is_debug ? 'Debug' : 'Release' );
         my $cmake      = $self->cmake_bin($ctx);
-        return $ctx->run( $cmake, '--install', $ctx->build_dir, '--config', $build_type );
+        my $b_path     = to_cmake_path( $ctx->build_dir, $cmake );
+        return $ctx->run( $cmake, '--install', $b_path, '--config', $build_type );
     }
 
     method run_all ( $ctx, $driver_args = undef, %opts ) {
