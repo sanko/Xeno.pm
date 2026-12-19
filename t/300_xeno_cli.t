@@ -446,9 +446,12 @@ subtest 'per-command --help, -h, help <cmd>, and exec -- --help passthrough' => 
         repo_dir    => '',
         no_system   => true
     );
-    my $ec = Xeno::CLI->new( stdout => $out_fh, stderr => $err_fh, xeno => $x );
+    my $ec     = Xeno::CLI->new( stdout => $out_fh, stderr => $err_fh, xeno => $x );
+    my $script = File::Spec->catfile( $tmp, 'check_help.pl' );
+    write_text( $script, "exit( (\$ARGV[0] // '') eq '--help' ? 42 : 1 );\n" );
     reset_out();
-    is $ec->run( 'exec', 'dummy', '--', $^X, '-e', 'die "saw:$ARGV[0]\n"', '--help' ), 255, 'exec forwards --help after -- to child command';
+    reset_err();
+    is $ec->run( 'exec', 'dummy', '--', $^X, $script, '--help' ), 42, 'exec forwards --help after -- to child command';
     unlike $out, qr[Usage: xeno exec], 'xeno exec did not intercept child --help';
 };
 #
