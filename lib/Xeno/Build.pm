@@ -345,7 +345,22 @@ class Xeno::Build {
                 $stage_sh  =~ s{\\}{/}g;
                 $libdir_sh =~ s{\\}{/}g;
             }
-            my $sh   = $ctx->find_tool('sh') // ( defined($caps) ? $caps->sh_bin : undef ) // ( $ctx->is_windows ? 'sh' : '/bin/sh' );
+            my $sh = $ctx->find_tool('sh') // ( defined($caps) ? $caps->sh_bin : undef ) // ( $ctx->is_windows ? 'sh' : '/bin/sh' );
+            if ( $ctx->host_abi->is_windows && defined($sh) && $sh =~ m{[/\\]} ) {
+                my $sh_dir  = dirname($sh);
+                my $usr_bin = File::Spec->catdir( dirname($sh_dir), 'usr', 'bin' );
+                my @sh_dirs = grep { -d $_ } Xeno::Util::dedup_first( $sh_dir, $usr_bin );
+                if (@sh_dirs) {
+                    my $has_real_rm = grep { -f File::Spec->catfile( $_, 'rm.exe' ) } @sh_dirs;
+                    my @cur         = defined( $ctx->env->{PATH} ) && $ctx->env->{PATH} ne '' ? split( /;/, $ctx->env->{PATH} ) : ();
+                    if ($has_real_rm) {
+                        @cur = grep { !-f File::Spec->catfile( $_, 'rm.bat' ) } @cur;
+                    }
+
+                    # Append after compiler/toolchain dirs so coreutils link.exe doesn't shadow MSVC/MinGW tools
+                    $ctx->set_env( 'PATH', join( ';', Xeno::Util::dedup_first( @cur, @sh_dirs ) ) );
+                }
+            }
             my $make = Xeno::Tool::Make->new->make_bin($ctx);
             my @cfg  = (
                 $sh,
