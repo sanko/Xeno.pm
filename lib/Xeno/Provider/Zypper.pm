@@ -2,9 +2,9 @@ use v5.40;
 use experimental qw[class builtin];
 #
 class Xeno::Provider::Zypper v0.0.1 : isa(Xeno::Provider::System) {
-    use Xeno::Provider ();
-    use Xeno::Provider::System ();
-    use Xeno::Spec             ();
+    use Xeno::Provider;
+    use Xeno::Provider::System;
+    use Xeno::Spec;
     #
     method id ()             {'zypper'}
     method supported_oses () {qw[linux]}
@@ -32,25 +32,3 @@ class Xeno::Provider::Zypper v0.0.1 : isa(Xeno::Provider::System) {
 };
 #
 1;
-
-=pod
-
-=encoding utf-8
-
-=head1 NAME
-
-Xeno::Provider::Zypper - openSUSE Zypper package provider
-
-=head1 SYNOPSIS
-
-    xeno install zypper::libpng16-devel
-
-=head1 DESCRIPTION
-
-Adapter for C<zypper> (C<zypper::>) on C<linux>. Queries C<zypper info> and installs via C<zypper install -y>.
-
-=head1 SEE ALSO
-
-L<Xeno::Provider::System>, L<Xeno::Provider>
-
-=cut

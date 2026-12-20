@@ -1,224 +1,574 @@
+=pod
+
 =encoding utf-8
 
 =head1 NAME
 
-Xeno::Alien - Use Xeno as a drop-in Alien::Base-compatible dependency provider
+Xeno::Alien - Drop-in Alien::Base compatibility shim backed by Xeno
 
 =head1 SYNOPSIS
 
-    # Declarative one-liner for a classic Alien::* module
-    package Alien::SDL3;
+    # One-line Alien::* module powered by Xeno
+    package Alien::Zlib;
     use v5.40;
-    use Xeno::Alien 'libsdl3@^3.4';
+    use Xeno::Alien 'zlib@^1.3', inline_auto_include => ['zlib.h'];
     1;
 
-    # Or subclass with Perl v5.40 class syntax (classic `use parent` also works if you still use bless)
+    # Or subclass it when you want full control
+    package Alien::MyLib;
     use v5.40;
-    use experimental qw[class];
-    class Alien::SDL3 : isa(Xeno::Alien) {
-        sub xeno_spec ($class) { 'libsdl3@^3.4' }
-    }
+    use parent 'Xeno::Alien';
+    sub xeno_spec     ($class) { 'mylib@^2.0[+tls]' }
+    sub xeno_instance ($class) { Xeno->new( recipe_dirs => ['./recipes'] ) }
+    1;
 
-    # Or build an ad-hoc Alien object at runtime:
+    # Or use an instance on the fly without defining a package
     use Xeno::Alien;
-    my $alien = Xeno::Alien->for('zlib@^1.3');
+    my $alien = Xeno::Alien->for('fmt@^11.0');
+    say $alien->cflags;
+    say $alien->libs;
 
-    # Consume from ExtUtils::MakeMaker (Makefile.PL):
-    WriteMakefile(
-        NAME => 'My::XS',
-        Alien::SDL3->mm_args    # or ->xs_args
-    );
-
-    # Consume from Module::Build (Build.PL):
-    Module::Build->new(
-        module_name => 'My::MB',
-        Alien::SDL3->mb_args,
-    )->create_build_script;
-
-    # Consume from Inline::C, Affix, FFI::Platypus, or Test::Alien:
-    use Inline C => Config => with => 'Alien::SDL3';
-    Alien::SDL3->activate_env;
-    my @dlls = Alien::SDL3->dynamic_libs;
-
-    # Component projection (Alien::Base alt interface):
-    my $net = Alien::Boost->alt('filesystem');
-    my $libs = $net->libs;
+    # Or wire it right into an alienfile
+    use alienfile;
+    use Xeno::Alien;
+    Xeno::Alien->for('zlib@^1.3')->bind_alienfile;
 
 =head1 DESCRIPTION
 
-C<Xeno::Alien> implements the standard L<Alien::Base> class and instance interface backed by L<Xeno>. It lets existing
-CPAN consumers (L<ExtUtils::MakeMaker>, L<Module::Build>, L<Inline::C>, L<FFI::Platypus>, L<Affix>, L<Test::Alien>,
-L<Alien::Base::Wrapper>, and L<Xeno::Probe>) consume Xeno-managed native libraries without rewriting consumer build
-tooling.
+C<Xeno::Alien> lets you keep the familiar L<Alien::Base> API (C<cflags>, C<libs>, C<dynamic_libs>, C<bin_dir>,
+C<install_type>, C<version>, C<atleast_version>, C<alt>, C<Inline>, and friends) while letting Xeno handle finding,
+building, caching, and cross-compiling the underlying native package.
 
-Both classic C<package> subclasses (via C<use Xeno::Alien 'spec'> or C<use parent 'Xeno::Alien'>) and Perl C<v5.40>
-C<class> subclasses (via C<:isa(Xeno::Alien)>) are supported seamlessly.
+Nearly every method works both as a class method (C<< Alien::Zlib->cflags >>, lazily building and caching a singleton
+wrapper per subclass) and as an instance method (C<< $alien->cflags >>). By default it resolves against C<<
+Xeno->default >> using Perl's own ABI (C<< $xeno->perl_abi >>), and the underlying lookup is done lazily the first time
+you ask for metadata.
 
-By default, resolutions target L<Xeno::ABI/perl_abi( [...] )> so compiled XS extensions match Perl's own compiler and C
-runtime.
+=head1 METHODS
 
-=head1 IMPORT SUGAR
+=head2 C<new( %params )>
 
-=head2 C<use Xeno::Alien $spec, %opts>
+    my $alien = Xeno::Alien->new(
+        spec    => 'zlib@^1.3',
+        xeno    => $xeno,
+        abi     => $abi,
+        receipt => $existing_receipt,
+    );
 
-    package Alien::MyLib;
-    use v5.40;
-    use Xeno::Alien 'dist::mylib@^1.2',
-        dist_dirs           => ['.'],
-        inline_auto_include => ['mylib.h'];
-    1;
+Creates a new C<Xeno::Alien> wrapper instance. Dies if C<spec> is missing or empty.
 
-When invoked on C<Xeno::Alien> with arguments, C<import> pushes C<Xeno::Alien> onto the caller's C<@ISA> (if not
-already a subclass) and installs C<xeno_spec>. Calling C<import> with arguments on a subclass is a safe no-op so
-downstream C<use Alien::MyLib ...> statements cannot overwrite C<xeno_spec>.
-
-Supported C<%opts>:
+Expected parameters:
 
 =over
 
-=item * C<xeno> - A L<Xeno> instance or coderef returning one.
+=item C<spec> - Required package spec string (or L<Xeno::Spec>) to resolve.
 
-=item * C<store>, C<target_abi>, C<host_abi>, C<no_system>, C<dist_dirs>, C<recipe_dirs>, C<repo_dir>, C<repo>,
-C<probe_opts> - Forwarded to C<< Xeno->new(...) >> to construct a memoized per-class L<Xeno> instance when C<xeno> is
-not given.
+=item C<xeno> - Optional L<Xeno> session used to resolve the spec. Defaults to C<< Xeno->default >>.
 
-=item * C<abi> - A L<Xeno::ABI> instance, ABI string, or coderef returning one (used by C<xeno_abi>).
+=item C<abi> - Optional L<Xeno::ABI> target to resolve for. Defaults to C<< $xeno->perl_abi >>.
 
-=item * C<inline_auto_include> - Header filename or arrayref of headers emitted as C<AUTO_INCLUDE> by C<Inline()>.
+=item C<receipt> - Optionally supply an already-resolved L<Xeno::Receipt> to skip resolving on first access.
 
 =back
 
-Calling C<use Xeno::Alien;> with no arguments loads the module without modifying the caller's namespace or C<@ISA>.
+=head2 C<import( @args )>
 
-=head1 CONSTRUCTOR AND SUBCLASS HOOKS
+    use Xeno::Alien 'zlib@^1.3';
+    use Xeno::Alien 'sdl3@^3.4',
+        recipe_dirs         => ['./recipes'],
+        no_system           => true,
+        abi                 => 'linux-x64-gnu',
+        inline_auto_include => ['SDL3/SDL.h'];
 
-=head2 C<new( spec =E<gt> $spec, [...] )> / C<for( $spec, [...] )>
+When called directly as C<use Xeno::Alien 'E<lt>specE<gt>', %opts> (or with a single hashref of options), this turns
+the calling package into a C<Xeno::Alien> subclass by pushing C<Xeno::Alien> onto C<@ISA> and installing C<xeno_spec()>
+(plus C<xeno_instance()>, C<xeno_abi()>, and C<inline_auto_include()> as needed).
 
-    my $alien = Xeno::Alien->for( 'zlib@^1.3', xeno => $xeno, abi => $abi );
-    my $wrap  = Xeno::Alien->new( spec => $r->name, receipt => $r );
-
-Constructs an ad-hoc C<Xeno::Alien> instance for C<$spec>. Defaults C<xeno> to C<< Xeno->default >> and C<abi> to C<<
-$xeno->perl_abi >>. Passing C<receipt> wraps a pre-resolved L<Xeno::Receipt> without triggering resolution.
-
-=head2 C<xeno_spec( )> / C<xeno_instance( )> / C<xeno_abi( )>
-
-Class hooks for subclasses. Subclasses must override C<xeno_spec> (or configure it via C<use Xeno::Alien $spec>) to
-return the target package spec string or L<Xeno::Spec>. Override C<xeno_instance> or C<xeno_abi> to customize the
-store, recipe paths, or target ABI.
-
-=head2 C<inline_auto_include( )> / C<alien_helper( )>
-
-Optional subclass hooks returning an arrayref of headers for L<Inline::C> (default C<[]>) and a hashref of helper
-coderefs (default C<{}>).
-
-=head1 ALIEN-COMPATIBLE METHODS
-
-All methods below can be invoked either as class methods on a subclass (C<< Alien::Foo->cflags >>) or as instance
-methods on an object returned by C<< Xeno::Alien->for(...) >> or C<< Alien::Foo->alt(...) >>.
-
-=head2 C<receipt( )>
-
-Resolves (once, memoized per class/instance) and returns the underlying L<Xeno::Receipt>.
-
-=head2 C<version( )> / C<dist_dir( )>
-
-Returns the resolved version string and store prefix (C<dist_dir>).
-
-=head2 C<install_type( [$type] )> / C<is_system( )> / C<is_share( )> / C<is_system_install( )> / C<is_share_install( )>
-
-Returns C<'share'> or C<'system'> provenance. When C<$type> is supplied to C<install_type($type)>, returns a boolean
-indicating whether the install type matches C<$type>. C<is_system_install> and C<is_share_install> are aliases for
-C<is_system> and C<is_share>.
-
-=head2 C<atleast_version( $want )> / C<exact_version( $want )> / C<max_version( $want )> / C<version_cmp( $a, $b )>
-
-Semantic version comparison helpers backed by L<Xeno::Version> (with distro normalization and string fallback). The
-predicate methods return C<false> if the resolved receipt has no version.
-
-=head2 C<cflags( )> / C<cflags_static( )> / C<libs( )> / C<libs_static( )>
-
-Returns compiler and linker flag strings tailored to the target ABI (with MSVC vs. GCC/Clang flag formatting). The
-C<*_static> variants pass C<< static => true >> to the underlying L<Xeno::Receipt> projections.
-
-=head2 C<dynamic_libs( )> / C<dynamic_dir( )> / C<bin_dir( )> / C<rpath( )>
+Expected parameters:
 
 =over
 
-=item * C<dynamic_libs> - List of shared library file paths (for FFI).
+=item C<$spec> - Required non-empty spec string when passing import arguments (plain C<use Xeno::Alien;> with no args
+just loads the module).
 
-=item * C<dynamic_dir> - Deduplicated directories containing C<dynamic_libs> (handles Windows DLLs living in C<bin/>),
-falling back to C<lib_dirs> when C<dynamic_libs> is empty.
+=item C<xeno> - Optional L<Xeno> instance or coderef returning one (called with the class name).
 
-=item * C<bin_dir> - List of executable directories.
+=item C<store>, C<target_abi>, C<host_abi>, C<no_system>, C<dist_dirs>, C<recipe_dirs>, C<repo_dir>, C<repo>,
+C<probe_opts> - Optional L<Xeno> constructor options. If you didn't pass C<xeno>, any of these will spin up a lazy
+per-class C<< Xeno->new(...) >> singleton.
 
-=item * C<rpath> - List of C<lib_dirs> for POSIX sandboxed installs (empty on Windows or system installs).
+=item C<abi> - Optional L<Xeno::ABI>, ABI string (parsed with C<< Xeno::ABI->parse >>), or coderef returning one.
+
+=item C<inline_auto_include> - Optional header filename string or arrayref of headers used by C<Inline()>.
 
 =back
 
-=head2 C<alt( $component )> / C<alt_names( )> / C<alt_exists( $component )>
+=head2 C<for( $spec, %opts )>
 
-Projects L<Xeno::Receipt> components through L<Alien::Base>'s C<alt> interface. C<alt($component)> returns a new
-C<Xeno::Alien> instance scoped to C<< $receipt->for_components($component) >>.
+    my $alien = Xeno::Alien->for('fmt@^11.0');
+    my $alien = My::Alien->for( 'fmt@^11.0', abi => $cross_abi );
 
-=head2 C<runtime_prop( )> / C<config( $key )>
+Friendly shortcut for C<< $class->new(spec => $spec, %opts) >>.
 
-C<runtime_prop> returns a hashref of resolved metadata (C<version>, C<prefix>, C<install_type>, C<cflags>,
-C<cflags_static>, C<libs>, C<libs_static>, C<dynamic_libs>, C<bin_dir>, C<rpath>, C<inline_auto_include>, C<alt>,
-C<provider>, C<abi_key>, and C<options>). C<config($key)> looks up C<$key> in C<runtime_prop> and then in the receipt's
-resolved C<options>, returning C<undef> if absent.
+Expected parameters:
 
-=head2 C<xs_args( [...] )> / C<mm_args( [...] )> / C<mb_args( [...] )> / C<Inline( [$lang] )>
+=over
 
-Returns L<ExtUtils::MakeMaker> (C<INC>, C<LIBS>), L<Module::Build> (C<include_dirs>, C<extra_compiler_flags>,
-C<extra_linker_flags>), or L<Inline::C> (C<INC>, C<LIBS>, and optional C<AUTO_INCLUDE>) configuration arguments.
-C<mm_args> is an alias for C<xs_args>.
+=item C<$spec> - Required package spec string (or L<Xeno::Spec>).
 
-=head2 C<activate_env( )>
+=item C<%opts> - Optional constructor parameters forwarded to C<new()> (C<xeno>, C<abi>, C<receipt>).
 
-Applies the receipt's runtime environment (C<PATH>, C<LD_LIBRARY_PATH>, etc.) onto C<%ENV> in place.
+=back
 
-=head1 Using Xeno From an alienfile
+=head2 C<spec()>
 
-For brand-new C<Alien::*> distributions, C<use Xeno::Alien 'spec';> requires no C<alienfile> or L<Alien::Build>
-dependency. If you already use L<Alien::Build> (e.g., with L<Alien::Build::MM>, L<Alien::Build::MB>, or
-L<Dist::Zilla::Plugin::AlienBuild>), C<bind_alienfile> wires C<probe>, C<share>, C<download>, C<extract>, C<build>,
-C<gather>, and C<sys> in one call:
+    my $spec = $alien->spec;
 
-    use v5.40;
+Read-only accessor returning the package spec passed to C<new()>. Takes no parameters.
+
+=head2 C<xeno()>
+
+    my $xeno = $alien->xeno;
+
+Read-only accessor returning the L<Xeno> session backing this wrapper. Takes no parameters.
+
+=head2 C<abi()>
+
+    my $abi = $alien->abi;
+
+Read-only accessor returning the target L<Xeno::ABI> used when resolving. Takes no parameters.
+
+=head2 C<xeno_spec()>
+
+    sub xeno_spec ($class) { 'zlib@^1.3' }
+
+Subclass hook that returns the package spec string. The base implementation dies to remind you to override it (unless
+you used the C<use Xeno::Alien 'spec'> import shorthand). Takes no parameters beyond the class.
+
+=head2 C<xeno_instance()>
+
+    sub xeno_instance ($class) { Xeno->default }
+
+Subclass hook returning the L<Xeno> session to use. Override it if your subclass wants a custom store, recipe
+directory, or C<no_system>. Takes no parameters beyond the class.
+
+=head2 C<xeno_abi()>
+
+    sub xeno_abi ($class) { $class->xeno_instance->perl_abi }
+
+Subclass hook returning the target L<Xeno::ABI>. Defaults to the session's C<perl_abi()>. Takes no parameters beyond
+the class.
+
+=head2 C<receipt()>
+
+    my $r = $alien->receipt;
+    my $r = Alien::Zlib->receipt;
+
+Resolves the spec if needed (caching the result) and returns the underlying L<Xeno::Receipt>. Takes no parameters.
+
+=head2 C<version()>
+
+    my $ver = $alien->version;
+
+Returns the resolved package's version string (or C<undef>). Takes no parameters.
+
+=head2 C<dist_dir()>
+
+    my $dir = $alien->dist_dir;
+
+Returns the receipt's install C<prefix> directory (or C<undef> for system probes without one). Takes no parameters.
+
+=head2 C<install_type( $type )>
+
+    my $it = $alien->install_type;           # 'share' or 'system'
+    say 'bundled!' if $alien->install_type('share');
+
+Maps Xeno's receipt source to L<Alien::Base> terminology: C<'sandbox'> becomes C<'share'>, and C<'system'> stays
+C<'system'>.
+
+Expected parameters:
+
+=over
+
+=item C<$type> - Optionally pass C<'share'> or C<'system'> to get back a boolean telling you whether the install type
+matches.
+
+=back
+
+=head2 C<is_system()>
+
+    if ( $alien->is_system ) { ... }
+
+Returns true when the resolved package came from the host system. Takes no parameters.
+
+=head2 C<is_share()>
+
+    if ( $alien->is_share ) { ... }
+
+Returns true when the resolved package was built or staged into Xeno's sandbox store. Takes no parameters.
+
+=head2 C<is_system_install()>
+
+    if ( $alien->is_system_install ) { ... }
+
+Alias for C<is_system()>. Takes no parameters.
+
+=head2 C<is_share_install()>
+
+    if ( $alien->is_share_install ) { ... }
+
+Alias for C<is_share()>. Takes no parameters.
+
+=head2 C<version_cmp( $a, $b )>
+
+    my $cmp = $alien->version_cmp( '1.3.1', '1.2.13' );    # 1
+
+Compares two version strings using L<Xeno::Version> (with distro suffix normalization), falling back to a plain string
+C<cmp> if either string can't be parsed as a version.
+
+Expected parameters:
+
+=over
+
+=item C<$a> - Required first version string.
+
+=item C<$b> - Required second version string.
+
+=back
+
+=head2 C<atleast_version( $want )>
+
+    if ( $alien->atleast_version('1.2.11') ) { ... }
+
+Returns true if the resolved version is greater than or equal to C<$want> (false if no version is recorded).
+
+Expected parameters:
+
+=over
+
+=item C<$want> - Required minimum version string to compare against.
+
+=back
+
+=head2 C<exact_version( $want )>
+
+    if ( $alien->exact_version('1.3.1') ) { ... }
+
+Returns true if the resolved version matches C<$want> exactly according to C<version_cmp()>.
+
+Expected parameters:
+
+=over
+
+=item C<$want> - Required version string to compare against.
+
+=back
+
+=head2 C<max_version( $want )>
+
+    if ( $alien->max_version('1.9.9') ) { ... }
+
+Returns true if the resolved version is less than or equal to C<$want>.
+
+Expected parameters:
+
+=over
+
+=item C<$want> - Required maximum version string to compare against.
+
+=back
+
+=head2 C<cflags()>
+
+    my $cflags = $alien->cflags;
+
+Returns the compiler flag string (automatically switching to MSVC syntax on non-MinGW Windows). Takes no parameters.
+
+=head2 C<cflags_static()>
+
+    my $cflags = $alien->cflags_static;
+
+Same as C<cflags()>, projected with C<< static => true >>. Takes no parameters.
+
+=head2 C<libs()>
+
+    my $libs = $alien->libs;
+
+Returns the linker flag string (using MSVC syntax on non-MinGW Windows). Takes no parameters.
+
+=head2 C<libs_static()>
+
+    my $libs = $alien->libs_static;
+
+Same as C<libs()>, projected with C<< static => true >>. Takes no parameters.
+
+=head2 C<dynamic_libs()>
+
+    my @shared = $alien->dynamic_libs;
+
+Returns the discovered shared library file paths from C<< $receipt->ffi_libs >>. Takes no parameters.
+
+=head2 C<bin_dir()>
+
+    my @bins = $alien->bin_dir;
+
+Returns the package's executable directories from C<< $receipt->bin_dirs >>. Takes no parameters.
+
+=head2 C<dynamic_dir()>
+
+    my @dirs = $alien->dynamic_dir;
+
+Returns the unique parent directories of C<dynamic_libs()>, falling back to C<< $receipt->lib_dirs >> if no shared
+library files were listed directly. Takes no parameters.
+
+=head2 C<rpath()>
+
+    my @rpaths = $alien->rpath;
+
+Returns C<< $receipt->lib_dirs >> for sandbox builds on non-Windows ABIs, and an empty list everywhere else. Takes no
+parameters.
+
+=head2 C<inline_auto_include()>
+
+    my $headers = $alien->inline_auto_include;    # []
+
+Returns an arrayref of header files that C<Inline()> should automatically C<#include>. Subclasses (or C<use Xeno::Alien
+'...', inline_auto_include =E<gt> [...]>) override this. Takes no parameters.
+
+=head2 C<alien_helper()>
+
+    my $helpers = $alien->alien_helper;    # {}
+
+L<Alien::Base> compatibility hook returning a hashref of helper definitions (empty hashref by default). Takes no
+parameters.
+
+=head2 C<alt_names()>
+
+    my @names = $alien->alt_names;
+
+Returns the sorted list of component names defined on the resolved receipt. Takes no parameters.
+
+=head2 C<alt_exists( $alt_name )>
+
+    if ( $alien->alt_exists('filesystem') ) { ... }
+
+Returns true if the resolved receipt defines a component named C<$alt_name>.
+
+Expected parameters:
+
+=over
+
+=item C<$alt_name> - Required component name string to check.
+
+=back
+
+=head2 C<alt( $alt_name )>
+
+    my $fs = Alien::Boost->alt('filesystem');
+    say $fs->libs;
+
+Returns a new C<Xeno::Alien> instance sliced down to just the requested component via C<<
+$receipt->for_components($alt_name) >>.
+
+Expected parameters:
+
+=over
+
+=item C<$alt_name> - Required component name string present on the resolved receipt.
+
+=back
+
+=head2 C<alien_probe( $build )>
+
+    my $type = $alien->alien_probe($build);    # 'system' or 'share'
+
+L<Alien::Build> probe hook. Checks whether the host already has a matching system package; if so, caches the system
+receipt and returns C<'system'>>, otherwise returns C<'share'>>.
+
+Expected parameters:
+
+=over
+
+=item C<$build> - Optional L<Alien::Build> object passed by the alienfile runner (not used directly).
+
+=back
+
+=head2 C<alien_download( $build )>
+
+    my $r = $alien->alien_download($build);
+
+L<Alien::Build> download hook for share builds. Resolves the package via Xeno, writes marker files (C<xeno-source.ok>
+and C<xeno-receipt.json>), records a C<file> download detail on C<$build>, and returns the receipt.
+
+Expected parameters:
+
+=over
+
+=item C<$build> - Required L<Alien::Build> build object.
+
+=back
+
+=head2 C<alien_extract( $build, $src )>
+
+    $alien->alien_extract( $build, $src );
+
+L<Alien::Build> extract hook. Copies the downloaded source directory tree C<$src> into the current working directory.
+
+Expected parameters:
+
+=over
+
+=item C<$build> - Required L<Alien::Build> build object.
+
+=item C<$src> - Required source directory path string to copy from.
+
+=back
+
+=head2 C<alien_build( $build )>
+
+    my $r = $alien->alien_build($build);
+
+L<Alien::Build> build hook. Copies the resolved package's C<prefix> tree into C<< $build->install_prop->{stage} >> when
+present and returns the receipt.
+
+Expected parameters:
+
+=over
+
+=item C<$build> - Required L<Alien::Build> build object.
+
+=back
+
+=head2 C<alien_gather( $build )>
+
+    my $props = $alien->alien_gather($build);
+
+L<Alien::Build> gather hook (used for both share and system installs). Writes C<version>, C<cflags>, C<cflags_static>,
+C<libs>, and C<libs_static> into C<< $build->runtime_prop >>, rewriting sandbox prefixes to C<< $rp->{prefix} >> so
+staged Alien installs stay relocatable.
+
+Expected parameters:
+
+=over
+
+=item C<$build> - Required L<Alien::Build> build object.
+
+=back
+
+=head2 C<bind_alienfile( $pkg )>
+
     use alienfile;
     use Xeno::Alien;
 
-    configure { requires 'Xeno' => 'v0.0.1' };
-    Xeno::Alien->for('libsdl3@^3.4')->bind_alienfile;
+    Xeno::Alien->for('zlib@^1.3')->bind_alienfile;
 
-If you need to wrap individual hooks (for example, to inject extra C<runtime_prop> entries like C<ffi_name>), call the
-C<alien_*> helpers directly:
+Wires C<probe>, C<download>, C<extract>, C<build>, C<gather_share>, and C<gather_system> hooks straight onto an
+C<alienfile>'s meta object so you can wrap any Xeno package as a classic CPAN C<Alien::*> distribution in one line.
+Must be called after C<use alienfile;>. Returns the C<Xeno::Alien> instance.
 
-    use v5.40;
-    use alienfile;
-    use Xeno::Alien;
+Expected parameters:
 
-    configure { requires 'Xeno' => 'v0.0.1' };
-    my $alien = Xeno::Alien->for('libsdl3@^3.4');
+=over
 
-    probe sub ($build) { $alien->alien_probe($build) };
-    share {
-        download sub ($build)       { $alien->alien_download($build) };
-        extract  sub ($build, $src) { $alien->alien_extract( $build, $src ) };
-        build    sub ($build)       { $alien->alien_build($build) };
-        gather   sub ($build)       { $alien->alien_gather($build) };
-    };
-    sys { gather sub ($build) { $alien->alien_gather($build) } };
+=item C<$pkg> - Optional package name string hosting the C<alienfile> meta object. Defaults to C<caller(0)>.
 
-The C<share> build step snapshots the finished store slot into C<< $build->install_prop->{stage} >> and rewrites
-prefixes to C<< $build->runtime_prop->{prefix} >>, so the resulting C<Alien::*> installation stays self-contained even
-after C<xeno gc>.
+=back
+
+=head2 C<runtime_prop()>
+
+    my $props = $alien->runtime_prop;
+
+Returns an L<Alien::Base>-style hashref containing C<version>, C<prefix>, C<install_type>, C<cflags>, C<cflags_static>,
+C<libs>, C<libs_static>, C<dynamic_libs>, C<bin_dir>, C<rpath>, C<inline_auto_include>, C<alt>, C<provider>,
+C<abi_key>, and C<options>. Takes no parameters.
+
+=head2 C<config( $key )>
+
+    my $ver = $alien->config('version');
+    my $opt = $alien->config('shared');
+
+Looks up C<$key> in C<runtime_prop()> first, then in the receipt's C<options>, returning C<undef> if it isn't found in
+either place.
+
+Expected parameters:
+
+=over
+
+=item C<$key> - Required property or option name string to look up.
+
+=back
+
+=head2 C<xs_args( %opts )>
+
+    my %mm = $alien->xs_args;
+    my %mm = $alien->xs_args( static => true );
+
+Returns L<ExtUtils::MakeMaker>-compatible arguments from C<< $receipt->xs_args >>, pre-populated with MSVC/OS defaults
+matching the wrapper's ABI.
+
+Expected parameters:
+
+=over
+
+=item C<%opts> - Optional projection overrides forwarded to L<Xeno::Receipt/xs_args> (like C<msvc>, C<os>,
+C<static>, C<external>, C<rpath>, or C<otherldflags>).
+
+=back
+
+=head2 C<mm_args( %opts )>
+
+    my %mm = $alien->mm_args;
+
+Alias for C<xs_args()>.
+
+Expected parameters:
+
+=over
+
+=item C<%opts> - Optional overrides forwarded directly to C<xs_args()>.
+
+=back
+
+=head2 C<mb_args( %opts )>
+
+    my %mb = $alien->mb_args;
+
+Returns L<Module::Build>-compatible arguments from C<< $receipt->mb_args >>, pre-populated with the wrapper's ABI
+defaults.
+
+Expected parameters:
+
+=over
+
+=item C<%opts> - Optional projection overrides forwarded to L<Xeno::Receipt/mb_args>.
+
+=back
+
+=head2 C<activate_env()>
+
+    my $merged = $alien->activate_env;
+
+Applies the resolved package's runtime environment variables and paths directly into C<%ENV> via C<<
+$xeno->activate_env($receipt) >> and returns the merged hashref. Takes no parameters.
+
+=head2 C<Inline( $lang )>
+
+    use Inline C => Config => with => 'Alien::Zlib';
+
+L<Inline::C> / L<Inline::CPP> integration hook. Returns a hashref with C<INC>, C<LIBS>, and (when
+C<inline_auto_include()> isn't empty) C<AUTO_INCLUDE>.
+
+Expected parameters:
+
+=over
+
+=item C<$lang> - Optional language string (defaults to C<'C'>; accepted for Inline compatibility).
+
+=back
 
 =head1 SEE ALSO
 
-L<Xeno>, L<Xeno::Receipt>, L<Xeno::Version>, L<Xeno::Probe>, L<Xeno::Provider::Alien>
-
-L<Alien::Base>, L<alienfile>
+L<Xeno>, L<Xeno::ABI>, L<Xeno::Receipt>, L<Xeno::Provider::Alien>, L<Alien::Base>, L<alienfile>, L<Inline::C>
 
 =head1 AUTHOR
 
