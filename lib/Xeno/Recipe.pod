@@ -233,7 +233,7 @@ Expected parameters:
 =item C<repo_dir> - Optional repo path string returned on completion. Defaults to C<default_repo_dir()>.
 
 =item C<url> - Optional Git URL override. Defaults to C<$ENV{XENO_REPO_URL}> or
-C<'https://github.com/xenofiles/recipes.git'>.
+C<'https://github.com/xenofiles/packages.git'>.
 
 =item C<%opts> - Optional flags forwarded to L<Xeno::Repo/sync_repo>.
 

@@ -96,7 +96,7 @@ subtest 'Sync and install recipe from an actual local Git repository' => sub {
     is $roots[0]{name}, 'xenodemo', 'pinned root is xenodemo';
 };
 subtest 'Sync and install recipe from live remote GitHub repository' => sub {
-    my $remote_url = 'https://github.com/xenofiles/recipes.git';
+    my $remote_url = 'https://github.com/xenofiles/packages.git';
     my $tmp        = tempdir( CLEANUP => 1 );
     my $cache_dir  = File::Spec->catdir( $tmp, 'remote_cache' );
     my $store_dir  = File::Spec->catdir( $tmp, 'remote_store' );
