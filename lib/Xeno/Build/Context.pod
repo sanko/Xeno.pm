@@ -163,29 +163,21 @@ L<Xeno::Util/is_subhost>.
 
 =item C<set_env( $k, $v )> - Sets C<$k> to C<$v> inside the build environment (both required; returns C<$self>).
 
-=item C<prepend_env_path( $var, @dirs )> - Prepends C<@dirs> onto path-list variable C<$var> in the build
-environment (deduping first-wins, using C<;> on Windows). Returns C<$self>.
+=item C<prepend_env_path( $var, @dirs )> - Prepends C<@dirs> onto path-list variable C<$var> in the build environment (deduping first-wins, using C<;> on Windows). Returns C<$self>.
 
-=item C<receipt_env()> - Returns a deep-copied hashref of runtime environment variables queued for the final receipt.
-Takes no parameters.
+=item C<receipt_env()> - Returns a deep-copied hashref of runtime environment variables queued for the final receipt. Takes no parameters.
 
 =item C<pathenvs()> - Returns a hashref copy of keys marked as path env vars. Takes no parameters.
 
 =item C<is_pathenv( $k )> - Returns true if C<$k> (required string) was marked via C<mark_as_pathenv()>.
 
-=item C<mark_as_pathenv( @vars )> - Marks one or more scalar receipt env keys so their values are resolved relative
-to the stage directory during promotion. Returns C<$self>.
+=item C<mark_as_pathenv( @vars )> - Marks one or more scalar receipt env keys so their values are resolved relative to the stage directory during promotion. Returns C<$self>.
 
-=item C<set_receipt_env( @args )> - Sets key/value pairs (or a single hashref) in the receipt's runtime C<env>.
-Returns C<$self>.
+=item C<set_receipt_env( @args )> - Sets key/value pairs (or a single hashref) in the receipt's runtime C<env>. Returns C<$self>.
 
-=item C<add_pathenv( $k, @dirs )> / C<add_runenvs( $k, @dirs )> - Appends unique path entries to an arrayref key in
-the receipt's runtime C<env>. Returns C<$self>.
+=item C<add_pathenv( $k, @dirs )> / C<add_runenvs( $k, @dirs )> - Appends unique path entries to an arrayref key in the receipt's runtime C<env>. Returns C<$self>.
 
-=item C<add_env( $k, @vals )> - Smart helper that appends to a path list when given multiple values, an arrayref, an
-already-array key, or a well-known path var (C<PATH>, C<LD_LIBRARY_PATH>, C<DYLD_LIBRARY_PATH>, C<PKG_CONFIG_PATH>,
-C<CMAKE_PREFIX_PATH>, C<PERL5LIB>, C<PYTHONPATH>, C<CPATH>, C<C_INCLUDE_PATH>, C<CPLUS_INCLUDE_PATH>,
-C<LIBRARY_PATH>); otherwise sets a scalar via C<set_receipt_env()>. Returns C<$self>.
+=item C<add_env( $k, @vals )> - Smart helper that appends to a path list when given multiple values, an arrayref, an already-array key, or a well-known path var (C<PATH>, C<LD_LIBRARY_PATH>, C<DYLD_LIBRARY_PATH>, C<PKG_CONFIG_PATH>, C<CMAKE_PREFIX_PATH>, C<PERL5LIB>, C<PYTHONPATH>, C<CPATH>, C<C_INCLUDE_PATH>, C<CPLUS_INCLUDE_PATH>, C<LIBRARY_PATH>); otherwise sets a scalar via C<set_receipt_env()>. Returns C<$self>.
 
 =back
 
@@ -195,24 +187,19 @@ C<LIBRARY_PATH>); otherwise sets a scalar via C<set_receipt_env()>. Returns C<$s
 
 =item C<deps()> - Returns the list of target dependency L<Xeno::Receipt> objects. Takes no parameters.
 
-=item C<dep( $pkg_name )> - Looks up a dependency receipt by exact name (required string), returning C<undef> if
-absent.
+=item C<dep( $pkg_name )> - Looks up a dependency receipt by exact name (required string), returning C<undef> if absent.
 
-=item C<dep_closure()> - Combines all dependency receipts into a single L<Xeno::Receipt> (or returns C<undef> if
-there are no deps). Takes no parameters.
+=item C<dep_closure()> - Combines all dependency receipts into a single L<Xeno::Receipt> (or returns C<undef> if there are no deps). Takes no parameters.
 
 =item C<tools()> - Returns the list of host build-tool L<Xeno::Receipt> objects. Takes no parameters.
 
 =item C<tool( $tool_name )> - Looks up a host tool receipt by exact name (required string), or C<undef>.
 
-=item C<find_tool( $bin )> - Searches C<< $ctx->env->{PATH} >> for executable C<$bin> (required string), returning
-its path or C<undef>.
+=item C<find_tool( $bin )> - Searches C<< $ctx->env->{PATH} >> for executable C<$bin> (required string), returning its path or C<undef>.
 
-=item C<tool_bin( $tool_name, $bin )> - Looks for executable C<$bin> (optional; defaults to C<$tool_name>) inside
-the named tool receipt's C<bin_dirs> first, then falls back to C<find_tool($bin)>.
+=item C<tool_bin( $tool_name, $bin )> - Looks for executable C<$bin> (optional; defaults to C<$tool_name>) inside the named tool receipt's C<bin_dirs> first, then falls back to C<find_tool($bin)>.
 
-=item C<run_tool( $tool_name, @args )> - Resolves C<tool_bin($tool_name)> (falling back to bare C<$tool_name>) and
-runs it with C<@args> via C<run()>.
+=item C<run_tool( $tool_name, @args )> - Resolves C<tool_bin($tool_name)> (falling back to bare C<$tool_name>) and runs it with C<@args> via C<run()>.
 
 =back
 
@@ -391,8 +378,7 @@ Expected parameters:
 
 =over
 
-=item C<@args> - Required snippet input: a hashref of C<< { name => $code } >>, a single code string, or a
-C<< $name => $code >> pair, followed by optional key/value flags:
+=item C<@args> - Required snippet input: a hashref of C<< { name => $code } >>, a single code string, or a C<< $name => $code >> pair, followed by optional key/value flags:
 
 =item C<include_dirs>, C<defines>, C<cflags>, C<cxflags>, C<ldflags> - Optional extra flags (string or arrayref).
 
@@ -400,11 +386,9 @@ C<< $name => $code >> pair, followed by optional key/value flags:
 
 =item C<link> - Optional boolean overriding whether to link (defaults to C<!$compile_only>).
 
-=item C<run> / C<tryrun> - Optional boolean executing the linked binary and failing if it exits non-zero. Defaults to
-false.
+=item C<run> / C<tryrun> - Optional boolean executing the linked binary and failing if it exits non-zero. Defaults to false.
 
-=item C<allow_cross> - Optional boolean allowing snippet compilation even when C<is_cross()> is true. Defaults to
-false.
+=item C<allow_cross> - Optional boolean allowing snippet compilation even when C<is_cross()> is true. Defaults to false.
 
 =item C<strict> - Optional boolean forcing failure instead of warning when no compiler is available.
 
@@ -569,8 +553,7 @@ Expected parameters:
 
 =item C<$replacement> - Required replacement string.
 
-=item C<plain> - Optional boolean; when true, escapes C<$pattern> with C<quotemeta> instead of treating it as a
-regex. Defaults to false.
+=item C<plain> - Optional boolean; when true, escapes C<$pattern> with C<quotemeta> instead of treating it as a regex. Defaults to false.
 
 =item C<global> - Optional boolean; when true, replaces all occurrences (C</s>/C<g>). Defaults to true.
 
