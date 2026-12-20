@@ -924,10 +924,17 @@ class Xeno::CLI v0.0.1 {
                 skip_test => $flags->{skip_test},
                 %plan_extra,
                 on_event => sub ( $event, $node, $detail = '' ) {
-                    if    ( $event eq 'start' ) { $ux->task_update( $node->{name}, 'run', "[$detail]" ); }
+                    if    ( $event eq 'start' ) { $ux->task_update( $node->{name}, 'run',  "[$detail]" ); }
                     elsif ( $event eq 'pass' )  { $ux->task_update( $node->{name}, 'pass', $detail ); }
-                    elsif ( $event eq 'fail' )  { $ux->task_update( $node->{name}, 'fail', $detail ); }
-                    elsif ( $event eq 'log' )   { $ux->task_log($detail); }
+                    elsif ( $event eq 'fail' )  { $ux->task_pause(); $ux->task_update( $node->{name}, 'fail', $detail ); }
+                    elsif ( $event eq 'log' ) {
+                        $ux->task_log($detail);
+                        if ( $detail eq 'building artifacts...' ) {
+                            $ux->task_render();
+                            $ux->task_pause();
+                            return;
+                        }
+                    }
                     $ux->task_render();
                 }
             );
