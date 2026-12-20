@@ -1,192 +1,458 @@
+=pod
+
 =encoding utf-8
 
 =head1 NAME
 
-Xeno::Recipe - Isolated declarative recipe DSL, option coercion, repository lookup, and lazy target evaluation
+Xeno::Recipe - Perl recipe DSL loader, evaluator, and metadata model
 
 =head1 SYNOPSIS
 
+    # Example recipe file: recipes/z/zlib/xenofile.pl
     use v5.40;
-    use Xeno::ABI;
     use Xeno::Recipe;
 
-    my $path   = Xeno::Recipe->find_recipe('libsdl3');
-    my $recipe = Xeno::Recipe->load_file($path);
+    name        'zlib';
+    description 'General-purpose lossless data-compression library';
+    homepage    'https://zlib.net/';
+    license     'Zlib';
+    driver      'cmake';
 
-    my $plan = $recipe->evaluate(
-        Xeno::ABI->parse('linux-a64-gnu'),
-        constraint => '^3.4',
-        options    => { wayland => true }
-    );
+    add_urls 'https://zlib.net/zlib-$(version).tar.gz';
+    add_version '1.3.1' => '9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23';
 
-    say $plan->{version}; # e.g. '3.4.20'
+    add_configs pic => { type => 'bool', default => true, description => 'Build with -fPIC' };
+    add_tool_deps 'cmake@>=3.16';
+    add_extsources 'pkgconfig::zlib', 'apt::zlib1g-dev', when => { plat => 'linux' };
+
+    on_install sub ($ctx) {
+        $ctx->cmake_install( ['-DZLIB_BUILD_EXAMPLES=OFF'] );
+    };
+
+    on_test sub ($ctx) {
+        $ctx->check_csnippets(
+            "#include <zlib.h>\nint main(void) { return zlibVersion() ? 0 : 1; }\n",
+            run => true,
+        );
+    };
+
+    # Loading and evaluating from Perl code
+    my $recipe = Xeno::Recipe->load_file('recipes/z/zlib/xenofile.pl');
+    my $eval   = $recipe->evaluate( Xeno::ABI->host_abi, options => { shared => false } );
 
 =head1 DESCRIPTION
 
-C<Xeno::Recipe> loads C<.pl> recipe files into isolated disposable packages (C<Xeno::Recipe::_Eval::*>), tracks a
-SHA-256 C<recipe_hash>, validates and coerces declared options (C<bool>, C<tristate>, C<enum>, C<path>, C<string>),
-expands GitHub source shorthand, and evaluates C<when> / C<on_load> hooks lazily against an explicit
-L<Xeno::Recipe::Context> target without executing C<on_install> or C<on_test> hooks.
+C<Xeno::Recipe> loads C<xenofile.pl> (or flat C<< <name>.pl >>) recipes in an isolated Perl namespace, gives them a
+friendly declarative DSL, hashes the file contents for store digests and lockfiles, and evaluates everything against a
+target L<Xeno::ABI>, version, and option set.
 
-=head1 CLASS METHODS
+=head1 RECIPE DSL
 
-=head2 C<new( ... )>
+When C<load_file()> executes a recipe, these helper functions are installed into that recipe's private package:
 
-    my $recipe = Xeno::Recipe->new(
-        name          => 'zlib',
-        description   => 'Compression library',
-        kind          => 'library',
-        versions_spec => { '1.3.1' => { url => '...', sha256 => '...' } },
-        version_order => ['1.3.1']
-    );
+=head2 Metadata & Inheritance
 
-Low-level constructor. Prefer L<load_file|/"load_file( $path )"> when loading C<.pl> recipes from disk.
+=over
 
-=head2 C<load_file( $path )>
+=item C<name( $str )>, C<description( $str )>, C<homepage( $url )>, C<license( $spdx )>, C<author( @list )> /
+C<authors( @list )>, C<kind( $kind )>
 
-    my $recipe = Xeno::Recipe->load_file('./recipes/z/zlib.pl');
+Set basic package metadata. Valid kinds are C<'library'>, C<'header_only'>, C<'binary'>, C<'toolchain'>, and C<'meta'>.
 
-Loads and evaluates a declarative C<.pl> recipe inside a fresh isolated namespace and records its SHA-256
-C<recipe_hash>. Dies on missing files or syntax/validation errors.
+=item C<github( 'owner/repo' )>, C<git_url( $url )>, C<set_sourcedir( $dir )>, C<set_policy( $key, $val )>
+
+C<github> automatically populates default C<homepage> and C<git_url> if you haven't set them. C<set_sourcedir> points
+at a local source directory instead of downloading archives.
+
+=item C<driver( $name, @args )>
+
+Sets the default build driver (like C<'cmake'>, C<'meson'>, C<'autotools'>, C<'make'>, C<'cargo'>, C<'zig'>,
+C<'xmake'>, C<'ninja'>, C<'msbuild'>, C<'header_only'>, C<'archive'>, or C<'binary'>) and optional driver arguments.
+
+=item C<add_schemes( @names )>
+
+Registers source/build scheme names and automatically creates a C<scheme> enum config defaulting to the first one.
+
+=item C<set_base( $base_pkg )>
+
+Inherits metadata, options, versions, URLs, dependencies, flags, components, and hooks from another recipe (looking
+next to the current recipe first, then normal search paths).
+
+=back
+
+=head2 Sources & Versions
+
+=over
+
+=item C<add_urls( @urls_or_pairs, ... )>
+
+Adds URL templates using C<$(version)> or C<$(ver)> placeholders. Supports plain lists, aliased C<< alias => $url >>
+pairs, and optional trailing C<alias>, C<when>, or C<version> (a transform coderef C<< sub ($ver, $ctx) { ... } >>)
+metadata.
+
+=item C<add_version( ... )> / C<add_versions( ... )>
+
+Declares versions as C<< '1.3.1' => $sha256 >> (or hashref source entries, bulk pairs, C<'alias:1.3.1' => $sha256>, and
+optional C<when> filters).
+
+=item C<add_versionfiles( @files, when => $pred )>
+
+Reads whitespace-separated C<< <version> <sha256> >> lines (skipping C<#> comments) from external files next to the
+recipe.
+
+=item C<github_release( $asset, %opts )> / C<github_archive( %opts )>
+
+Helper builders returning hashref entries for GitHub release assets or tag tarballs (using C<$(version)>).
+
+=back
+
+=head2 Options, Dependencies, Patches & Components
+
+=over
+
+=item C<add_config( $name, ... )> / C<add_configs( $name, ... )>
+
+Declares a recipe option with C<type> (C<'bool'>, C<'tristate'>, C<'enum'>, C<'path'>, or C<'string'>), C<default>
+(value or coderef taking C<$ctx>), C<values> (for enums), C<readonly>, and C<description>/C<desc>. Built-in options
+C<shared>, C<build_type>, C<mode>, C<pic>, C<lto>, C<asan>, C<vs_runtime>, and C<runtimes> are also accepted without
+needing explicit declarations.
+
+=item C<add_deps>, C<add_tool_deps>, C<add_recommends>, C<add_conflicts>
+
+Declare target dependencies, host build tools, optional dependencies, and conflicting specs. All accept trailing
+options: C<when>, C<private>, C<configs>/C<opts>, C<with>, C<without>, and C<version>.
+
+=item C<add_extsources( @specs, when => $pred )>
+
+Lists fallback external/system specs (each must include a C<provider::> prefix like C<'pkgconfig::zlib'> or
+C<'apt::zlib1g-dev'>).
+
+=item C<add_patches( $ver_pattern, @entries, %opts )>
+
+Registers patches for a version constraint string (or C<'*'>). Entries can be paths, globs, directories, URLs, patch
+archives, inline C<content> hashrefs, or C<< $path, $sha256 >> pairs. Options: C<strip> (default 1), C<when>,
+C<reverse>, C<sha256>, C<format>, C<archive>, and C<subdir>.
+
+=item C<add_component( $name, %spec )> / C<add_components( $name, %spec )>, C<default_components( @names )>
+
+Defines named package components (C<links>, C<defines>, C<include_dirs>, C<lib_dirs>, C<frameworks>, C<requires>,
+C<desc>/C<description>) and which ones are enabled by default.
+
+=item C<add_cmake_args>, C<add_syslinks>, C<add_frameworks>, C<add_cflags>, C<add_cxxflags>, C<add_cxflags>,
+C<add_defines>, C<add_ldflags>, C<add_includedirs>, C<add_links>, C<add_linkgroups> / C<add_linkorders>
+
+Attach declarative flags and link metadata, each accepting an optional trailing C<< when => $pred >>.
+
+=back
+
+=head2 Conditional C<when> Predicates
+
+Every C<when> filter can be:
+
+=over
+
+=item * A coderef C<< sub ($ctx) { ... } >>
+
+=item * A string shorthand: C<'+feat'>, C<'-feat'>, or C<'key=val'>
+
+=item * A hashref with any of: C<plat>/C<os>, C<arch>, C<host>, C<host_arch>, C<subhost>, C<cross>, C<libc>,
+C<linkage>, C<version>, or C<option>/C<options>
+
+=back
+
+=head2 Lifecycle Hooks
+
+=over
+
+=item C<on_source>, C<on_load>, C<on_component>, C<on_check>, C<on_fetch>
+
+Receive a L<Xeno::Recipe::Context> (C<on_component> receives C<($ctx, $comp_href)>; C<on_fetch> receives C<($ctx, {
+spec => $spec })>).
+
+=item C<on_download>, C<on_prepare>, C<on_configure>, C<on_install>, C<on_test>
+
+Receive a L<Xeno::Build::Context>.
+
+=back
+
+=head1 METHODS
+
+=head2 C<new( %params )>
+
+Constructs a C<Xeno::Recipe> directly (normally you'll use C<load_file()> instead). Requires C<name> and validates
+C<kind>; if C<github> is set, automatically fills in default C<homepage> and C<git_url>.
+
+=head2 Readers & Simple Accessors
+
+Taking no parameters:
+
+=over
+
+=item Scalar readers: C<name()>, C<description()>, C<homepage()>, C<license()>, C<kind()>, C<github()>,
+C<git_url()>, C<driver()>, C<driver_args()>, C<sourcedir()>, C<base_name()>, C<file_path()>, C<recipe_hash()>,
+C<prereqs_spec()>, C<extsources_spec()>, C<source_hook()>, C<download_hook()>, C<check_hook()>, C<fetch_hook()>,
+C<prepare_hook()>, C<configure_hook()>, C<build_hook()>, and C<test_hook()>.
+
+=item List & hash helpers: C<authors()>, C<options_spec()> (hashref copy), C<available_versions()> /
+C<declared_versions()>, C<declared_components()>, C<default_components()>, C<components_spec()> (hashref of copied
+component defs), and C<has_components()>.
+
+=back
 
 =head2 C<shard_for( $pkg_name )>
 
-    my $shard = Xeno::Recipe->shard_for('libsdl3'); # 'l'
-    my $num   = Xeno::Recipe->shard_for('7zip');    # '7'
+    say Xeno::Recipe->shard_for('fmt');    # f
 
-Computes the sharded repository directory character (C<[a-z0-9]> or C<'_'>), rejecting path traversal.
+Class method returning the single-character shard directory for C<$pkg_name> (lowercased leading C<[a-z0-9]>, or
+C<'_'>). Rejects C<..>, slashes, and null bytes.
 
-=head2 C<default_repo_dir( )>
+Expected parameters:
+
+=over
+
+=item C<$pkg_name> - Required non-empty package name string.
+
+=back
+
+=head2 C<default_repo_dir()>
 
     my $dir = Xeno::Recipe->default_repo_dir;
 
-Returns the default shallow Git clone path for C<xeno-recipes> under C<$XENO_CACHE/repos/default> or the platform's
-standard cache directory.
+Class method returning C<< <cache_dir>/repos/default >>. Takes no parameters.
 
-=head2 C<sync_repo( [...] )>
+=head2 C<sync_repo( %opts )>
 
-    my $dir = Xeno::Recipe->sync_repo(
-        url      => 'https://github.com/sanko/xeno-recipes.git',
-        repo_dir => $custom_dir,
-        fetcher  => $fetcher
-    );
+    my $dir = Xeno::Recipe->sync_repo;
 
-Clones (shallow, depth 1) or fast-forward pulls (C<git pull --ff-only>) the remote recipe repository using
-L<Xeno::Fetch>.
+Class method that updates the default Git recipe repo via L<Xeno::Repo/sync_repo> and returns the repo directory.
 
-=head2 C<find_recipe( $pkg_name, [...] )>
+Expected parameters:
 
-    my $path = Xeno::Recipe->find_recipe('zlib');
-    my $dist = Xeno::Recipe->find_recipe('zlib', dist => true, dist_dirs => ['.']);
+=over
 
-Searches local overrides (C<$ENV{XENO_RECIPES}>, C<./recipes>) and the cached repository (or strictly C<dist_dirs> when
-C<dist =E<gt> true>), returning the matching C<.pl> path or C<undef>.
+=item C<repo_dir> - Optional repo path string returned on completion. Defaults to C<default_repo_dir()>.
 
-=head1 ATTRIBUTES
+=item C<url> - Optional Git URL override. Defaults to C<$ENV{XENO_REPO_URL}> or
+C<'https://github.com/xenofiles/packages.git'>.
 
-=head2 C<name( )>
+=item C<%opts> - Optional flags forwarded to L<Xeno::Repo/sync_repo>.
 
-Returns the recipe's canonical package name.
+=back
 
-=head2 C<description( )>
+=head2 C<find_recipe( $pkg_name, %opts )>
 
-Returns the recipe's short summary description.
+    my $path = Xeno::Recipe->find_recipe( 'zlib', recipe_dirs => ['./recipes'] );
 
-=head2 C<homepage( )>
+Class method searching sharded and flat recipe layouts for C<$pkg_name>. Returns the first matching path or C<undef>.
 
-Returns the project homepage URL (defaulting to C<https://github.com/$github> when C<github> is set).
+Expected parameters:
 
-=head2 C<license( )>
+=over
 
-Returns the SPDX/license identifier string, or C<undef>.
+=item C<$pkg_name> - Required package name string.
 
-=head2 C<kind( )>
+=item C<dist> - Optional boolean; when true, searches distribution directories (C<dist_dirs> / C<$ENV{XENO_DIST_DIR}>
+/ C<'.'> and C<dist_recipe_dirs>).
 
-Returns the package kind (C<'library'>, C<'header_only'>, C<'binary'>, C<'toolchain'>, or C<'meta'>).
+=item C<dist_dirs> - Optional arrayref of distribution root directories.
 
-=head2 C<github( )>
+=item C<dist_recipe_dirs> - Optional arrayref of explicit distribution recipe directories.
 
-Returns the declared C<owner/repo> GitHub slug, or C<undef>.
+=item C<recipe_dirs> - Optional arrayref of local recipe directories (defaults to C<$ENV{XENO_RECIPES}> plus
+C<'./recipes'>).
 
-=head2 C<git_url( )>
+=item C<repo_dir> - Optional repository directory string (pass C<''> to skip repo lookup). Defaults to
+C<default_repo_dir()>.
 
-Returns the Git repository URL (defaulting to C<https://github.com/$github.git> when C<github> is set).
+=back
 
-=head2 C<driver( )>
+=head2 C<load_file( $path )>
 
-Returns the declared build driver name (e.g. C<'cmake'>, C<'meson'>, C<'archive'>), or C<undef>.
+    my $recipe = Xeno::Recipe->load_file('recipes/z/zlib/xenofile.pl');
 
-=head2 C<driver_args( )>
+Class method that reads, SHA-256 hashes, evaluates, and returns a C<Xeno::Recipe> object. If the file is named
+C<xenofile.pl>, the default package name comes from its parent directory name.
 
-Returns any extra configuration arguments supplied alongside C<driver>, or C<undef>.
+Expected parameters:
 
-=head2 C<file_path( )>
+=over
 
-Returns the source C<.pl> file path passed to C<load_file>, or C<undef>.
+=item C<$path> - Required path string to an existing recipe file.
 
-=head2 C<recipe_hash( )>
+=back
 
-Returns the 64-character lowercase SHA-256 hex digest of the C<.pl> recipe file bytes.
+=head2 C<urls( $ctx, $state )>
 
-=head2 C<build_hook( )>
+    my @urls = $recipe->urls;
 
-Returns the declared C<on_install> coderef, or C<undef>.
+Returns all declared URLs across aliases (filtering by C<when> when C<$ctx> is given).
 
-=head2 C<test_hook( )>
+Expected parameters:
 
-Returns the declared C<test> / C<on_test> coderef, or C<undef>.
+=over
 
-=head1 INSTANCE METHODS
+=item C<$ctx> - Optional L<Xeno::Recipe::Context> used to evaluate conditional URLs.
 
-=head2 C<options_spec( )>
+=item C<$state> - Optional precomputed source state hashref.
 
-    my $spec = $recipe->options_spec;
+=back
 
-Returns a shallow copy hashref of declared option schemas.
+=head2 C<urls_for( $alias, $ctx, $state )>
 
-=head2 C<available_versions( )>
+    my @archive_urls = $recipe->urls_for('archive');
 
-    my @vers = $recipe->available_versions;
+Returns URLs for a specific alias (falling back to all URLs for C<'default'> or C<'archive'> if that alias isn't
+declared).
 
-Returns all declared version keys in declaration order.
+Expected parameters:
 
-=head2 C<select_version( [$constraint] )>
+=over
+
+=item C<$alias> - Optional URL alias name string. Defaults to C<'default'>.
+
+=item C<$ctx> - Optional L<Xeno::Recipe::Context>.
+
+=item C<$state> - Optional source state hashref.
+
+=back
+
+=head2 C<matching_versions( $constraint, $ctx, $state )>
+
+    my @vers = $recipe->matching_versions('^1.3');
+
+Returns declared versions allowed for C<$ctx> that satisfy C<$constraint>, sorted newest-first (for C<#ref>
+constraints, returns C<'#ref'>).
+
+Expected parameters:
+
+=over
+
+=item C<$constraint> - Optional version constraint string or L<Xeno::Version::Constraint>.
+
+=item C<$ctx> - Optional L<Xeno::Recipe::Context> for conditional version filtering.
+
+=item C<$state> - Optional source state hashref.
+
+=back
+
+=head2 C<select_version( $constraint, $ctx, $state )>
 
     my $best = $recipe->select_version('^1.3');
-    my $ref  = $recipe->select_version('#main');
 
-Selects the highest declared version satisfying C<$constraint> (or the latest non-prerelease version when omitted),
-returning C<#ref> directly for git ref constraints or C<undef> if no declared version matches.
+Returns the first (highest) version from C<matching_versions()>, or C<undef>.
 
-=head2 C<coerce_options( [\%user_opts] )>
+Expected parameters:
 
-    my ( $coerced, $explicit ) = $recipe->coerce_options({ shared => false });
+=over
 
-Expands recipe defaults, rejects undeclared option keys, coerces C<bool>, C<tristate>, C<enum>, C<path>, and C<string>
-values, and returns both the full resolved hashref and an explicit-keys marker hashref.
+=item C<$constraint>, C<$ctx>, C<$state> - Optional arguments forwarded straight to C<matching_versions()>.
 
-=head2 C<resolve_sources( $ver, $ctx )>
+=back
 
-    my $sources = $recipe->resolve_sources('3.4.20', $ctx);
+=head2 C<coerce_options( $user_opts, $abi, $host_abi )>
 
-Expands source descriptors, C<github_release>/C<github_archive> shorthand, C<#ref> Git URLs, and lazy C<sub ($ctx)>
-source callbacks for concrete version C<$ver>.
+    my ( $coerced, $explicit ) = $recipe->coerce_options( { shared => 'yes' }, $abi );
 
-=head2 C<evaluate( [$target_abi, ...] )>
+Applies option defaults (evaluating coderef defaults if needed), coerces booleans/tristates, validates enums and
+readonly options, and rejects unknown options. Returns C<( \%coerced, \%explicit )>.
 
-    my $plan = $recipe->evaluate(
-        $abi,
-        host_abi   => $host_abi,
-        constraint => '^3.4',
-        options    => { wayland => 'on' }
-    );
+Expected parameters:
 
-Evaluates options, C<when> prerequisites, C<on_load> hooks, and source candidates into a L<Xeno::Recipe::Context> and
-returns the resolved evaluation hashref without executing C<on_install> or C<on_test>.
+=over
+
+=item C<$user_opts> - Optional hashref of caller-supplied option values. Defaults to C<{}>.
+
+=item C<$abi> - Optional target L<Xeno::ABI> (used when evaluating coderef defaults). Defaults to
+C<< Xeno::ABI->host_abi >>.
+
+=item C<$host_abi> - Optional host L<Xeno::ABI>. Defaults to C<< Xeno::ABI->host_abi >>.
+
+=back
+
+=head2 C<resolve_sources( $ver, $ctx, $state )>
+
+    my $sources = $recipe->resolve_sources( '1.3.1', $ctx );
+
+Expands version entries, URL templates (C<$(version)>), GitHub release/archive helpers, C<#ref> git pins, or
+C<set_sourcedir> overrides into an arrayref of normalized source hashrefs.
+
+Expected parameters:
+
+=over
+
+=item C<$ver> - Required resolved version string (or C<'#ref'>).
+
+=item C<$ctx> - Required L<Xeno::Recipe::Context>.
+
+=item C<$state> - Optional source state hashref.
+
+=back
+
+=head2 C<resolve_extsources( $target_abi, %opts )>
+
+    my @exts = $recipe->resolve_extsources($abi);
+
+Returns the list of L<Xeno::Spec> external sources whose C<when> filters match C<$target_abi> and C<options>.
+
+Expected parameters:
+
+=over
+
+=item C<$target_abi> - Optional target L<Xeno::ABI>. Defaults to C<< Xeno::ABI->host_abi >>.
+
+=item C<host_abi> - Optional host L<Xeno::ABI>. Defaults to C<< Xeno::ABI->host_abi >>.
+
+=item C<options> - Optional hashref of option values. Defaults to C<{}>.
+
+=back
+
+=head2 C<resolve_patches( $ver, $ctx )>
+
+    my $patches = $recipe->resolve_patches( '1.3.1', $ctx );
+
+Collects matching patches for C<$ver>, expands relative globs next to the recipe, and fills in SHA-256 checksums for
+local patch files, patch directories, and inline patch content. Returns an arrayref of patch hashrefs.
+
+Expected parameters:
+
+=over
+
+=item C<$ver> - Required resolved version string.
+
+=item C<$ctx> - Required L<Xeno::Recipe::Context>.
+
+=back
+
+=head2 C<evaluate( $target_abi, %opts )>
+
+    my $eval = $recipe->evaluate( $abi, constraint => '^1.3', options => { shared => true } );
+
+Runs the full evaluation phase: coerces options, invokes C<on_source> if present, picks a version, runs C<on_load> and
+C<on_component> hooks, resolves sources, dependencies, patches (folding patch digests into C<recipe_hash>), external
+sources, policies, flags, and components.
+
+Returns a rich hashref consumed by L<Xeno::Resolver> and L<Xeno::Build>.
+
+Expected parameters:
+
+=over
+
+=item C<$target_abi> - Optional target L<Xeno::ABI>. Defaults to C<< Xeno::ABI->host_abi >>.
+
+=item C<host_abi> - Optional host L<Xeno::ABI>. Defaults to C<< Xeno::ABI->host_abi >>.
+
+=item C<options> - Optional hashref of user option overrides. Defaults to C<{}>.
+
+=item C<version> - Optional explicit version string bypassing C<select_version()>.
+
+=item C<constraint> - Optional version constraint string or L<Xeno::Version::Constraint> used when C<version> isn't
+given.
+
+=back
 
 =head1 SEE ALSO
 
-L<Xeno::Recipe::Context>, L<Xeno::ABI>, L<Xeno::Spec>, L<Xeno::Version::Constraint>, L<Xeno::Fetch>
+L<Xeno::Recipe::Context>, L<Xeno::Build::Context>, L<Xeno::Repo>, L<Xeno::Resolver>, L<Xeno::Patch>
 
 =head1 AUTHOR
 

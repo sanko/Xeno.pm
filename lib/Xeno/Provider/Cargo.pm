@@ -2,12 +2,12 @@ use v5.40;
 use experimental qw[class builtin];
 class Xeno::Provider::Cargo v0.0.1 : isa(Xeno::Provider) {
     use File::Path qw[make_path];
-    use File::Spec     ();
-    use Xeno::ABI      ();
-    use Xeno::Provider ();
-    use Xeno::Receipt  ();
-    use Xeno::Spec     ();
-    use Xeno::Version  ();
+    use File::Spec;
+    use Xeno::ABI;
+    use Xeno::Provider;
+    use Xeno::Receipt;
+    use Xeno::Spec;
+    use Xeno::Version;
     #
     method id ()             {'cargo'}
     method supports_cross () {true}
@@ -94,28 +94,3 @@ class Xeno::Provider::Cargo v0.0.1 : isa(Xeno::Provider) {
         );
     }
 } 1;
-
-=pod
-
-=encoding utf-8
-
-=head1 NAME
-
-Xeno::Provider::Cargo - Rust crates.io binary provider
-
-=head1 SYNOPSIS
-
-    xeno search cargo::ripgrep
-    xeno install cargo::ripgrep@^14.0
-
-=head1 DESCRIPTION
-
-Sandboxed provider for Rust binary crates via C<cargo> (C<cargo::>). Queries C<cargo search>, maps cross-compile
-targets to Rust triples (e.g. C<x86_64-unknown-linux-gnu>, C<aarch64-pc-windows-msvc>), and stages C<cargo install
---root> builds into L<Xeno::Store>.
-
-=head1 SEE ALSO
-
-L<Xeno::Provider>, L<Xeno::ABI>
-
-=cut

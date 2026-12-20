@@ -1,0 +1,125 @@
+use v5.40;
+use experimental qw[builtin];
+#
+package xenofile v0.0.1 {
+    use Digest::SHA    qw[sha256_hex];
+    use File::Basename qw[basename dirname];
+    use File::Spec;
+    use Xeno;
+    use Xeno::Recipe;
+    use Xeno::Util;
+    use Xeno::Version;
+    #
+    require builtin;
+    require feature;
+    require strict;
+    require warnings;
+    #
+    my $STANDALONE;
+    my $INIT_RAN = false;
+    INIT { $INIT_RAN = true; }
+    #
+    my sub _default_name ($abs_path) {
+        my $base = basename($abs_path);
+        my ($n) = $base =~ /\A(.+?)(?:\.pl)?\z/;
+        if ( defined $n && $n eq 'xenofile' ) {
+            my $dir = basename( dirname($abs_path) );
+            $n = $dir if defined $dir && $dir ne '' && $dir ne '.';
+        }
+        return $n;
+    }
+    my sub _same_path ( $a, $b ) {
+        my $ca = File::Spec->canonpath($a);
+        my $cb = File::Spec->canonpath($b);
+        return Xeno::Util::is_windows_os($^O) ? ( lc($ca) eq lc($cb) ) : ( $ca eq $cb );
+    }
+    my sub _parse_standalone_argv (@argv) {
+        my ( @global, @cmd );
+        my $subcmd = 'install';
+        my ( $help, $no_install ) = ( false, false );
+        while (@argv) {
+            my $arg = shift @argv;
+            if ( $arg eq '--help' || $arg eq '-h' ) {
+                $help = true;
+            }
+            elsif ( $arg eq '--no-install' ) {
+                $no_install = true;
+            }
+            elsif ( $arg eq '--info' ) {
+                $subcmd = 'info';
+            }
+            elsif ( $arg eq '--test' ) {
+                $subcmd = 'test';
+            }
+            elsif ( $arg =~ /\A--(?:abi|plat|arch|linkage)=/ || $arg =~ /\A--(?:no-)?(?:system|color)\z/ ) {
+                push @global, $arg;
+            }
+            elsif ( $arg =~ /\A--(?:abi|plat|arch|linkage)\z/ && @argv ) {
+                push @global, $arg, shift @argv;
+            }
+            else {
+                push @cmd, $arg;
+            }
+        }
+        return ( $help, $no_install, $subcmd, \@global, \@cmd );
+    }
+
+    sub import ( $class, @args ) {
+        my ( $pkg, $file ) = caller(0);
+        strict->import;
+        warnings->import;
+        feature->import(':5.40');
+        builtin->import(':5.40');
+
+        # Inside Xeno::Recipe->load_file(), DSL subs & $CURRENT_DEF are already set up
+        return if defined $Xeno::Recipe::CURRENT_DEF;
+        my $abs_file = defined $file && -e $file ? File::Spec->rel2abs($file) : $file;
+        my $abs_zero = defined $0    && -e $0    ? File::Spec->rel2abs($0)    : $0;
+        my $base_dir = defined $abs_file ? dirname($abs_file) : '.';
+        Xeno::Recipe->install_dsl( $pkg, $base_dir );
+        if ( !$STANDALONE && $pkg eq 'main' && defined $abs_file && defined $abs_zero && _same_path( $abs_file, $abs_zero ) ) {
+            my $def = Xeno::Recipe->new_default_def( _default_name($abs_file) );
+            $Xeno::Recipe::CURRENT_DEF = $def;
+            $STANDALONE                = { def => $def, path => $abs_file };
+        }
+        return;
+    }
+    sub load_file   ( $class, $path ) { return Xeno::Recipe->load_file($path) }
+    sub find_recipe ( $class, @args ) { return Xeno::Recipe->find_recipe(@args) }
+
+    END {
+        return if $^C || !$INIT_RAN || !$STANDALONE || $?;
+        my $state = $STANDALONE;
+        $STANDALONE                = undef;
+        $Xeno::Recipe::CURRENT_DEF = undef;
+        my ( $help, $no_install, $subcmd, $global, $cmd ) = _parse_standalone_argv(@ARGV);
+        if ($help) {
+            print "Usage: perl $0 [options]\n\n" .
+                "Standalone runner for a xenofile. Defaults to installing the declared package.\n\n" .
+                "  --info           Inspect package metadata instead of installing\n" .
+                "  --test           Force rebuild and run on_test strictly\n" .
+                "  --no-install     Evaluate the xenofile and exit without running CLI\n" .
+                "  --dry-run        Print the resolution plan without building\n" .
+                "  --force          Force reinstall/rebuild even if cached\n" .
+                "  --menu           Open interactive feature menu when TTY is attached\n" .
+                "  -k static|shared Override target linkage\n" .
+                "  -t <triple>      Override target triple\n" .
+                "  --abi <abi>      Override full target ABI key\n" .
+                "  --no-system      Skip host system probing\n";
+            $? = 0;
+            return;
+        }
+        return if $no_install;
+        my $def = $state->{def};
+        return unless defined $def->{name} && $def->{name} =~ /\S/;
+        my $path   = $state->{path};
+        my $hash   = -f $path ? sha256_hex( Xeno::Util::read_bytes($path) ) : '';
+        my $recipe = Xeno::Recipe->from_def( $def, $path, $hash );
+        require Xeno::CLI;
+        local $Xeno::Recipe::_PRELOADED{ $recipe->name } = $recipe;
+        my $rc = Xeno::CLI->new->run( @$global, $subcmd, @$cmd, $recipe->name );
+        $? = $rc if $rc;
+    }
+};
+#
+1;

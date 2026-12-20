@@ -1,12 +1,9 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-# Base class for host package-manager providers. Concrete subclasses supply the
-# query/install command lines and a small parser for the manager's output.
-#
 class Xeno::Provider::System v0.0.1 : isa(Xeno::Provider) {
-    use Xeno::Receipt ();
-    use Xeno::Spec ();
+    use Xeno::Receipt;
+    use Xeno::Spec;
     #
     method is_system_mutating () {true}
     method supports_cross ()     {false}
@@ -84,35 +81,3 @@ class Xeno::Provider::System v0.0.1 : isa(Xeno::Provider) {
 };
 #
 1;
-
-=pod
-
-=encoding utf-8
-
-=head1 NAME
-
-Xeno::Provider::System - Base class for host OS package-manager providers
-
-=head1 DESCRIPTION
-
-C<Xeno::Provider::System> provides the shared execution and version-matching skeleton for host-mutating OS package
-managers. Subclasses inherit C<is_system_mutating =E<gt> true>, C<supports_cross =E<gt> false>, C<sudo> privilege
-prefixing, and distro version normalization via L<Xeno::Version/normalize_distro( $str )>.
-
-=head1 SUBCLASS HOOKS
-
-=over
-
-=item * C<_info_attempts($spec)> - Returns list of C<[ $bin, @argv ]> query commands to try.
-
-=item * C<_parse_info($out, $spec)> - Parses command output into C<< { version => $ver, kind => ..., env => {...} } >>.
-
-=item * C<_install_bin($spec)> / C<_install_argv($spec)> - Executable and arguments for host installation.
-
-=back
-
-=head1 SEE ALSO
-
-L<Xeno::Provider>, L<Xeno::Provider::Apt>, L<Xeno::Provider::Brew>, L<Xeno::Provider::Pacman>
-
-=cut

@@ -2,12 +2,12 @@ use v5.40;
 use experimental qw[class builtin];
 #
 class Xeno::Provider::Nix v0.0.1 : isa(Xeno::Provider::System) {
-    use File::Spec ();
-    use Xeno::Provider         ();
-    use Xeno::Provider::System ();
-    use Xeno::Receipt          ();
-    use Xeno::Spec             ();
-    use Xeno::Util             ();
+    use File::Spec;
+    use Xeno::Provider;
+    use Xeno::Provider::System;
+    use Xeno::Receipt;
+    use Xeno::Spec;
+    use Xeno::Util;
     #
     method id ()             {'nix'}
     method supported_oses () {qw[linux macosx]}
@@ -87,27 +87,3 @@ class Xeno::Provider::Nix v0.0.1 : isa(Xeno::Provider::System) {
 };
 #
 1;
-
-=pod
-
-=encoding utf-8
-
-=head1 NAME
-
-Xeno::Provider::Nix - Nixpkgs isolated store provider for Linux and macOS
-
-=head1 SYNOPSIS
-
-    xeno install nix::ripgrep
-
-=head1 DESCRIPTION
-
-Adapter for C<nix> (C<nix::>) on C<linux> and C<macosx>. Queries C<nix search nixpkgs#E<lt>pkgE<gt> --json> (with C<nix
-eval> fallback) and builds into C</nix/store> via C<nix build --no-link --print-out-paths>, returning a sandboxed
-L<Xeno::Receipt> populated with discovered C<bin/>, C<include/>, C<lib/>, and C<pkgconfig/> directories.
-
-=head1 SEE ALSO
-
-L<Xeno::Provider::System>, L<Xeno::Provider>
-
-=cut

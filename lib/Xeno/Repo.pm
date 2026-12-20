@@ -10,8 +10,8 @@ class Xeno::Repo v0.0.1 {
     use Xeno::Util    ();
     use Xeno::Version ();
     #
-    my $DEFAULT_REPO_URL = 'https://github.com/xenofiles/recipes.git';
-    my $DEFAULT_RAW_URL  = 'https://raw.githubusercontent.com/xenofiles/recipes/refs/heads/main';
+    my $DEFAULT_REPO_URL = 'https://github.com/xenofiles/packages.git';
+    my $DEFAULT_RAW_URL  = 'https://raw.githubusercontent.com/xenofiles/packages/refs/heads/main';
     #
     field $cache_dir          : param : reader = undef;
     field $local_dirs         : param = undef;
@@ -96,7 +96,7 @@ class Xeno::Repo v0.0.1 {
         elsif ($use_default_paths) {
             $repos = [
                 {   name    => 'default',
-                    url     => $ENV{XENO_REPO_URL}    // 'https://github.com/xenofiles/recipes.git',
+                    url     => $ENV{XENO_REPO_URL}    // 'https://github.com/xenofiles/packages.git',
                     branch  => $ENV{XENO_REPO_BRANCH} // 'main',
                     rev     => $ENV{XENO_REPO_REV},
                     raw_url => $ENV{XENO_RAW_URL} // 'https://raw.githubusercontent.com/xenofiles/recipes/refs/heads/main'

@@ -1,214 +1,209 @@
+=pod
+
 =encoding utf-8
 
 =head1 NAME
 
-Xeno::Version::Constraint - Version range, wildcard, SemVer, and git ref constraint resolution
+Xeno::Version::Constraint - Version range, wildcard, OR-branch, and git-ref matching
 
 =head1 SYNOPSIS
 
     use v5.40;
-    use Xeno::Version::Constraint;
+    use Xeno::Version;    # also loads Xeno::Version::Constraint
 
-    # Parse SemVer / range / wildcard / git ref expressions
-    my $c1 = Xeno::Version::Constraint->parse('^1.2.0');
-    my $c2 = Xeno::Version::Constraint->parse('>=1.5.0, <2.0.0 || #main');
+    my $c = Xeno::Version::Constraint->parse('^1.3 || ^2.0');
+    say $c->satisfies('1.5.2');          # true
+    say $c->satisfies('2.0.0-rc.1');     # false (prereleases skipped unless requested)
+    say $c->select_best( '1.2.0', '1.4.1', '2.1.0', '3.0.0' );    # 2.1.0
 
-    # Combine constraints logically
-    my $both = $c1->and('>=1.4.0');
+    # Intersect constraints coming from two different packages
+    my $merged = Xeno::Version::Constraint->parse('>=1.2, <2.0')->and('>=1.5');
+    say $merged->is_satisfiable;    # true
+    say "$merged";                  # >=1.2, <2.0, >=1.5
 
-    # Test candidate versions
-    if ( $both->satisfies('1.6.2') ) {
-        say 'Compatible!';
-    }
-
-    # Pick the highest matching candidate
-    my $best = $c1->select_best( '1.1.0', '1.2.0', '1.9.4', '2.0.0' );
-    say "$best"; # '1.9.4'
+    # Pin straight to a git branch, tag, or commit
+    my $ref = Xeno::Version::Constraint->parse('#main');
+    say $ref->is_ref;               # true
+    say $ref->satisfies('main');    # true
 
 =head1 DESCRIPTION
 
-C<Xeno::Version::Constraint> parses and evaluates package version constraints and git reference specifiers against
-L<Xeno::Version> values.
-
-=head1 CONSTRAINT SYNTAX
+C<Xeno::Version::Constraint> parses and evaluates the version expressions that sit after C<@> in a L<Xeno::Spec> (and
+inside recipe C<add_patches> rules). It supports:
 
 =over
 
-=item * B<Exact / Bare>
+=item * B<Exact & comparisons>: C<1.2.3>, C<=1.2.3>, C<!=1.2.0>, C<< >1.0 >>, C<< >=1.0 >>, C<< <2.0 >>, C<< <=2.0 >>
 
-C<1.2.3>, C<=1.2.3>
+=item * B<Caret (C<^>)>: bumps the first non-zero segment—so C<^1.3> means C<< >=1.3, <2.0.0 >> and C<^0.2.3> means
+C<< >=0.2.3, <0.3.0 >> (if every segment is zero, it bumps the last one)
 
-=item * B<Comparators>
+=item * B<Tilde (C<~>)>: bumps the minor segment when there are 3+ segments (C<~1.3.2> means C<< >=1.3.2, <1.4.0 >>),
+or the last segment otherwise (C<~1.3> means C<< >=1.3, <1.4.0 >>)
 
-C<!=>, C<< > >>, C<< >= >>, C<< < >>, C<< <= >>
+=item * B<Wildcards>: C<*>, C<x>, C<latest>, or dotted forms like C<1.*> (C<< >=1.0, <2 >>) and C<1.2.x>
+(C<< >=1.2.0, <1.3 >>)
 
-=item * B<Wildcards>
+=item * B<Boolean logic>: commas or spaces inside a branch mean B<AND> (C<< >=1.2, <2.0 >>); C<||> separates B<OR>
+branches (C<^1.3 || ^2.0>)
 
-Global wildcards C<*>, C<x>, C<latest> (case-insensitive) match any non-prerelease version. Partial wildcards like
-C<1.2.x>, C<1.2.*>, or C<3.*> expand to bounded ranges (e.g., C<1.2.x> expands to C<< >=1.2.0, <1.3 >>).
-
-=item * B<Caret (C<^>)>
-
-Allows updates that do not modify the left-most non-zero core digit:
-
-    ^1.2.3   # >=1.2.3, <2.0.0
-    ^0.2.3   # >=0.2.3, <0.3.0
-    ^0.0.3   # >=0.0.3, <0.0.4
-    ^0.0.0   # >=0.0.0, <0.0.1
-
-=item * B<Tilde (C<~>)>
-
-Allows patch-level updates when minor is given, or minor-level updates when only major is given:
-
-    ~1.2.3   # >=1.2.3, <1.3.0
-    ~1.2     # >=1.2,   <1.3.0
-    ~1       # >=1,     <2.0.0
-
-=item * B<AND Conjunction>
-
-Comma- or whitespace-separated terms within a branch must all match:
-
-    >=1.0.0, <2.0.0, !=1.5.0
-    >=1.0.0 <=1.2.0
-
-=item * B<OR Disjunction>
-
-C<||>-separated branches succeed if any branch matches:
-
-    ^1.2.0 || ^3.0.0
-
-=item * B<Git Ref>
-
-A leading C<#> followed by a branch, tag, or commit hash (e.g., C<#main>, C<#release-3.4.20>).
-
-=item * B<Prereleases>
-
-Prerelease candidates (e.g., C<1.2.0-beta.1>) are excluded by default and only satisfy a branch if that branch itself
-contains a comparator with a prerelease version (such as C<< >=1.0.0-alpha.1 >>).
+=item * B<Git refs>: anything starting with C<#> (like C<#main>, C<#v1.2.3>, or a commit SHA)
 
 =back
 
-=head1 OVERLOADING
+Prerelease candidates are ignored unless a branch explicitly mentions a prerelease version (for example
+C<^2.0.0-alpha.1> or C<< >=2.0.0-rc.1 >>). Objects stringify to their original C<raw> expression.
 
-=over
+=head1 METHODS
 
-=item * C<""> (Stringification)
-
-Returns C<< $self->raw >>.
-
-    my $c = Xeno::Version::Constraint->parse('^3.4');
-    say "$c"; # '^3.4'
-
-=back
-
-=head1 CLASS METHODS
-
-=head2 C<parse( $expression )>
-
-    my $constraint = Xeno::Version::Constraint->parse($expr);
-
-Parses a constraint expression or C<#ref> string into a C<Xeno::Version::Constraint> instance.
-
-Dies if C<$expr> is undefined, blank, contains an empty C<||> branch, contains an empty C<,> clause, uses an invalid
-wildcard (like C<1.x.2>), or has malformed version terms.
-
-    my $c = Xeno::Version::Constraint->parse('>=1.2.0, <2.0.0 || ^3.0');
-    my $ref = Xeno::Version::Constraint->parse('#v3.4.20');
-
-=head1 INSTANCE METHODS
-
-=head2 C<new( ... )>
+=head2 C<new( %params )>
 
     my $c = Xeno::Version::Constraint->new(
-        raw      => '^1.0',
-        branches => \@branches
+        raw      => '^1.3',
+        branches => [ { terms => \@terms, allow_pre => false } ]
     );
 
-    my $ref = Xeno::Version::Constraint->new(
-        raw     => '#main',
-        git_ref => 'main'
-    );
+Low-level constructor. Usually you'll call C<parse()> instead.
 
-Low-level constructor. Prefer L<parse/C<parse( $expression )>> for string expressions.
+Expected parameters:
 
-=head2 C<raw( )>
+=over
 
-    my $str = $c->raw;
+=item C<raw> - Required original constraint string preserved for display and stringification.
 
-Returns the original unparsed constraint expression string.
+=item C<git_ref> - Optional git ref string (without the leading C<#>). When defined, the constraint acts as a ref
+pin instead of a version range.
 
-    say Xeno::Version::Constraint->parse(' ^1.2 ')->raw; # ' ^1.2 '
+=item C<branches> - Optional arrayref of OR-branch hashrefs (each with C<terms> and C<allow_pre>). Defaults to C<[]>.
 
-=head2 C<git_ref( )>
+=back
 
-    my $ref = $c->git_ref;
+=head2 C<parse( $expr )>
 
-Returns the git reference name (without the leading C<#>) if this constraint is a git ref, or C<undef> otherwise.
+    my $c = Xeno::Version::Constraint->parse('>=1.2 <2.0 || ^3.0');
+    my $r = Xeno::Version::Constraint->parse('#release/2.x');
 
-    my $c = Xeno::Version::Constraint->parse('#v3.4.20');
-    say $c->git_ref; # 'v3.4.20'
+Class method that parses a constraint expression or C<#ref> pin into a C<Xeno::Version::Constraint>. Dies on empty
+input, empty C<||> branches, empty comma clauses, invalid wildcards, or bad comparators.
 
-=head2 C<is_ref( )>
+Expected parameters:
 
-    my $bool = $c->is_ref;
+=over
 
-Returns true if the constraint represents a git ref (C<#...>), false otherwise.
+=item C<$expr> - Required non-empty constraint expression string.
 
-    say Xeno::Version::Constraint->parse('#main')->is_ref ? 'git' : 'semver';
+=back
 
-=head2 C<branches( )>
+=head2 C<raw()>
+
+    say $c->raw;
+
+Read-only accessor returning the original constraint expression string. Takes no parameters.
+
+=head2 C<git_ref()>
+
+    my $ref = $c->git_ref;    # 'main' or undef
+
+Read-only accessor returning the git ref name (without C<#>), or C<undef> for normal version constraints. Takes no
+parameters.
+
+=head2 C<is_ref()>
+
+    if ( $c->is_ref ) { ... }
+
+Returns true if this constraint is a C<#ref> git pin. Takes no parameters.
+
+=head2 C<branches()>
 
     my @branches = $c->branches;
 
-Returns the list of parsed OR-branch hashrefs (each containing C<terms> and C<allow_pre>), or an empty list for git ref
-constraints.
+Returns the list of parsed OR-branch hashrefs. Takes no parameters.
 
-    my $c = Xeno::Version::Constraint->parse('^1.0 || ^2.0');
-    say scalar($c->branches); # 2
+=head2 C<satisfies( $candidate )>
 
-=head2 C<satisfies( )>
+    if ( $c->satisfies('1.3.5') ) { ... }
+    if ( $ref->satisfies('#main') ) { ... }
 
-    my $bool = $c->satisfies($candidate);
+Returns true if C<$candidate> matches the constraint. For git refs, it matches either C<ref> or C<#ref> exactly. For
+version ranges, it parses C<$candidate> if it isn't already a L<Xeno::Version> and returns true if any OR branch
+accepts it (respecting each branch's prerelease flag).
 
-Evaluates whether C<$candidate> (a L<Xeno::Version> object or version/ref string) satisfies this constraint. For git
-refs, matches either C<ref> or C<#ref> by exact string equality.
+Expected parameters:
 
-    my $c = Xeno::Version::Constraint->parse('~1.2.0');
-    say $c->satisfies('1.2.9'); # true
-    say $c->satisfies('1.3.0'); # false
+=over
 
-    my $g = Xeno::Version::Constraint->parse('#main');
-    say $g->satisfies('main');  # true
-    say $g->satisfies('#main'); # true
+=item C<$candidate> - Required version string, L<Xeno::Version>, or git ref string to test.
+
+=back
+
+=head2 C<canonical_signature()>
+
+    my $sig = $c->canonical_signature;
+
+Returns a deterministic string signature where equivalent branches and terms are sorted and deduplicated (or
+C<"ref:$git_ref"> for git refs). Handy for comparing whether two differently written expressions mean the same thing.
+Takes no parameters.
+
+=head2 C<equals( $other )>
+
+    if ( $c1->equals('>=1.3, <2.0.0') ) { ... }
+
+Returns true when C<$other> has the same C<canonical_signature()> as this constraint. Safely returns false if C<$other>
+is C<undef>.
+
+Expected parameters:
+
+=over
+
+=item C<$other> - Required constraint string or C<Xeno::Version::Constraint> object to compare against (passing
+C<undef> returns false).
+
+=back
+
+=head2 C<is_satisfiable()>
+
+    say 'impossible!' unless $c->is_satisfiable;
+
+Checks whether at least one OR branch can still be matched by some version (making sure lower bounds don't exceed upper
+bounds, inclusive/exclusive bounds don't collide on equality, prerelease exact pins allow prereleases, and C<!=>
+doesn't rule out the sole remaining version). Always returns true for git refs. Takes no parameters.
 
 =head2 C<and( $other )>
 
-    my $combined = $c->and( $other );
+    my $combined = $c1->and('>=1.5');
+    die "conflict!" unless $combined->is_satisfiable;
 
-Returns a new C<Xeno::Version::Constraint> representing the logical intersection of C<$c> and C<$other> (another
-C<Xeno::Version::Constraint> or a constraint string). Distributes across C<||> branches via Cartesian product.
+Intersects this constraint with C<$other> (computing the Cartesian product of OR branches and dropping redundant
+duplicate terms). If both constraints are equivalent, returns C<$self>. For git refs, both sides must pin the exact
+same ref or it dies. When some merged branches are satisfiable, unsatisfiable ones are pruned out; if none are
+satisfiable, the merged branches are kept so C<< $combined->is_satisfiable >> returns false.
 
-Dies if intersecting a git ref with a non-identical git ref or with a SemVer constraint.
+Expected parameters:
 
-    my $a = Xeno::Version::Constraint->parse('>=1.0.0, <2.0.0 || >=3.0.0');
-    my $b = $a->and('>=1.5.0, <3.5.0');
-    say $b->satisfies('1.6.0'); # true
-    say $b->satisfies('3.5.0'); # false
+=over
+
+=item C<$other> - Required constraint string or C<Xeno::Version::Constraint> object to intersect with.
+
+=back
 
 =head2 C<select_best( @candidates )>
 
-    my $best = $c->select_best(@candidates);
+    my $best = $c->select_best( '1.1.0', '1.3.2', '1.4.0', '2.0.0' );    # Xeno::Version('1.4.0')
 
-Filters C<@candidates> (strings or L<Xeno::Version> objects) to those satisfying C<$c>, sorts descending via
-L<Xeno::Version/compare>, and returns the highest matching L<Xeno::Version> object, or C<undef> if none match.
+Filters C<@candidates> through C<satisfies()> and returns the highest matching L<Xeno::Version> object (or C<undef> if
+nothing fits).
 
-    my $c = Xeno::Version::Constraint->parse('^3.2.0');
-    my $best = $c->select_best( '2.9.0', '3.2.0', '3.4.20', '3.5.0-rc1', '4.0.0' );
-    say "$best"; # '3.4.20'
+Expected parameters:
+
+=over
+
+=item C<@candidates> - Optional list of version strings or L<Xeno::Version> objects to pick from.
+
+=back
 
 =head1 SEE ALSO
 
-L<Xeno::Version>, L<Xeno::Spec>
+L<Xeno::Version>, L<Xeno::Spec>, L<Xeno::Recipe>, L<Xeno::Resolver>
 
 =head1 AUTHOR
 

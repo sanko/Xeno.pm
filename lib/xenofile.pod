@@ -1,0 +1,108 @@
+=pod
+
+=encoding utf-8
+
+=head1 NAME
+
+xenofile - DSL pragma for Xeno package definition files (C<xenofile.pl>)
+
+=head1 SYNOPSIS
+
+    use xenofile;
+
+    name        'zlib';
+    description 'General-purpose lossless data-compression library';
+    homepage    'https://zlib.net/';
+    license     'Zlib';
+    driver      'cmake';
+
+    add_urls 'https://zlib.net/zlib-$(version).tar.gz';
+    add_version '1.3.1' => '9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23';
+    add_tool_deps 'cmake@>=3.16';
+    add_extsources 'pkgconfig::zlib';
+
+    on_install sub ($ctx) {
+        $ctx->cmake_install( ['-DZLIB_BUILD_EXAMPLES=OFF'] );
+    };
+
+    on_test sub ($ctx) {
+        $ctx->check_csnippets(
+            "#include <zlib.h>\nint main(void) { return zlibVersion() ? 0 : 1; }\n",
+            run => true,
+        );
+    };
+
+=head1 DESCRIPTION
+
+C<xenofile> is the thin pragma shim loaded at the top of a C<xenofile.pl> (in the same spirit as L<alienfile>). It
+loads L<Xeno::Recipe>, turns on C<strict>, C<warnings>, C<v5.40>, and C<experimental 'builtin'> in the caller, and lets
+L<Xeno::Recipe/load_file> wire up the full declarative DSL and lifecycle hooks.
+
+For the complete DSL reference—sources, version files, options, conditional C<when> filters, dependencies, patches,
+components, flags, and hooks—see L<Xeno::Recipe>, L<Xeno::Recipe::Context>, and L<Xeno::Build::Context>.
+
+For real-world examples, repository sharding layouts, and porting notes from C<xmake.lua> or C<alienfile>, see
+L<Xeno::Cookbook>.
+
+=head1 METHODS
+
+=head2 C<import( @args )>
+
+    use xenofile;
+
+Enables C<strict>, C<warnings>, C<feature ':5.40'>, and C<experimental 'builtin'> in the calling package and ensures
+L<Xeno::Recipe> is loaded.
+
+Expected parameters:
+
+=over
+
+=item C<@args> - Optional unused import arguments list.
+
+=back
+
+=head2 C<load_file( $path )>
+
+    my $xf = xenofile->load_file('recipes/z/zlib/xenofile.pl');
+
+Convenience class method forwarding straight to L<Xeno::Recipe/load_file>.
+
+Expected parameters:
+
+=over
+
+=item C<$path> - Required path string to an existing C<xenofile.pl> file.
+
+=back
+
+=head2 C<find_recipe( $pkg_name, %opts )>
+
+    my $path = xenofile->find_recipe( 'zlib', recipe_dirs => ['./recipes'] );
+
+Convenience class method forwarding straight to L<Xeno::Recipe/find_recipe>.
+
+Expected parameters:
+
+=over
+
+=item C<$pkg_name> - Required package name string.
+
+=item C<%opts> - Optional lookup flags forwarded to L<Xeno::Recipe/find_recipe>.
+
+=back
+
+=head1 SEE ALSO
+
+L<Xeno::Recipe>, L<Xeno::Recipe::Context>, L<Xeno::Build::Context>, L<Xeno::Repo>, L<Xeno::Cookbook>, L<alienfile>
+
+=head1 AUTHOR
+
+Sanko Robinson - L<https://github.com/sanko>
+
+=head1 COPYRIGHT
+
+Copyright (C) 2026 by Sanko Robinson.
+
+This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
+
+=cut

@@ -89,27 +89,3 @@ class Xeno::Provider::Vcpkg v0.0.1 : isa(Xeno::Provider) {
 };
 #
 1;
-
-=pod
-
-=encoding utf-8
-
-=head1 NAME
-
-Xeno::Provider::Vcpkg - Microsoft vcpkg C/C++ package provider
-
-=head1 SYNOPSIS
-
-    xeno search vcpkg::zlib
-    xeno install vcpkg::fmt@^11.0
-
-=head1 DESCRIPTION
-
-Adapter for C<vcpkg> (C<vcpkg::>). Searches ports via C<vcpkg search>, maps target L<Xeno::ABI> to vcpkg triplets via
-L<Xeno::ABI/vcpkg_triplet( )> (unless an explicit C<pkg:triplet> is provided), and installs via C<vcpkg install>.
-
-=head1 SEE ALSO
-
-L<Xeno::Provider>, L<Xeno::ABI>
-
-=cut

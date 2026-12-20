@@ -2,9 +2,9 @@ use v5.40;
 use experimental qw[class builtin];
 #
 class Xeno::Provider::Winget v0.0.1 : isa(Xeno::Provider::System) {
-    use Xeno::Provider ();
-    use Xeno::Provider::System ();
-    use Xeno::Spec             ();
+    use Xeno::Provider;
+    use Xeno::Provider::System;
+    use Xeno::Spec;
     #
     method id ()             {'winget'}
     method supported_oses () {qw[windows]}
@@ -50,27 +50,3 @@ class Xeno::Provider::Winget v0.0.1 : isa(Xeno::Provider::System) {
 };
 #
 1;
-
-=pod
-
-=encoding utf-8
-
-=head1 NAME
-
-Xeno::Provider::Winget - Windows Package Manager (winget) provider
-
-=head1 SYNOPSIS
-
-    xeno install winget::Kitware.CMake
-
-=head1 DESCRIPTION
-
-Adapter for Windows C<winget> (C<winget::>). Automatically passes C<--exact --id> for dotted package identifiers,
-queries C<winget show>, and installs silently with C<--accept-package-agreements --accept-source-agreements --silent>
-(pinning C<--version> when specified).
-
-=head1 SEE ALSO
-
-L<Xeno::Provider::Scoop>, L<Xeno::Provider::System>, L<Xeno::Provider>
-
-=cut

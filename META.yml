@@ -168,6 +168,9 @@ provides:
   Xeno::Version::Constraint:
     file: lib/Xeno/Version/Constraint.pm
     version: v0.0.1
+  xenofile:
+    file: lib/xenofile.pm
+    version: v0.0.1
 requires:
   Data::Dump: '0'
 resources:

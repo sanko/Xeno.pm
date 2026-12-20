@@ -1,16 +1,19 @@
 use v5.40;
 use experimental qw[class builtin];
+#
 class Xeno::Provider::Nuget v0.0.1 : isa(Xeno::Provider) {
-    use File::Spec ();
-    use Xeno::ABI      ();
-    use Xeno::Provider ();
-    use Xeno::Receipt  ();
-    use Xeno::Spec     ();
-    use Xeno::Util     ();
-    use Xeno::Version  ();
+    use File::Spec;
+    use Xeno::ABI;
+    use Xeno::Provider;
+    use Xeno::Receipt;
+    use Xeno::Spec;
+    use Xeno::Util;
+    use Xeno::Version;
+    #
     method id ()             {'nuget'}
     method supports_cross () {true}
     method available ()      {true}
+    #
     my sub nuget_rid_for ($abi) {
         return undef unless defined $abi;
         my $os       = $abi->os;
@@ -103,28 +106,3 @@ class Xeno::Provider::Nuget v0.0.1 : isa(Xeno::Provider) {
 };
 #
 1;
-
-=pod
-
-=encoding utf-8
-
-=head1 NAME
-
-Xeno::Provider::Nuget - Pure-Perl NuGet v3 native C/C++ package provider
-
-=head1 SYNOPSIS
-
-    xeno info nuget::zlib
-    xeno install nuget::zlib@^1.3
-
-=head1 DESCRIPTION
-
-Pure-Perl sandboxed provider for C<nuget::> requiring no C<dotnet> or C<nuget> CLI. Queries NuGet v3 flatcontainer JSON
-indexes, downloads C<.nupkg> ZIP archives, and discovers headers (C<include/>, C<build/native/include/>) and
-ABI-matched native libraries (C<runtimes/E<lt>ridE<gt>/native/>, C<build/native/lib/>, C<lib/>) into L<Xeno::Store>.
-
-=head1 SEE ALSO
-
-L<Xeno::Provider>, L<Xeno::Fetch>, L<Xeno::ABI>
-
-=cut

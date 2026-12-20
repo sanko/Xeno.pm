@@ -4,14 +4,14 @@ use experimental qw[builtin];
 package Xeno::Util v0.0.1 {
     use Encode         qw[encode FB_CROAK];
     use Exporter       qw[import];
-    use File::Basename qw[dirname];
+    use File::Basename qw[basename dirname];
     use File::Path     qw[make_path remove_tree];
     use File::Copy     qw[copy];
     use File::Find     qw[find];
     use JSON::PP       ();
     our %EXPORT_TAGS = (
         environment => [
-            qw[is_windows_os detect_jobs find_in_env_path quote_flag default_cache_dir capture_cmd is_subhost git_windows_on_cygwin git_path_for_cmd git_url_for_cmd]
+            qw[is_windows_os detect_jobs find_in_env_path quote_flag default_cache_dir capture_cmd is_subhost git_windows_on_cygwin git_path_for_cmd git_url_for_cmd win_short_path]
         ],
         file =>
             [qw[find_bin copy copy_tree ensure_dir ensure_parent_dir find merge_move_tree remove_tree read_bytes write_bytes read_text write_text]],
@@ -325,6 +325,36 @@ package Xeno::Util v0.0.1 {
             }
         }
         return $clean;
+    }
+
+    sub win_short_path ($path) {
+        return $path unless defined $path && $path ne '' && is_windows_os($^O) && $path =~ /\s/;
+        my $cand = $path;
+        eval {
+            require Win32;
+            my $short = Win32::GetShortPathName($cand);
+            $cand = $short if defined $short && $short ne '' && $short !~ /\s/;
+        };
+        return $cand unless $cand =~ /\s/;
+        my $is_file = -f $path;
+        my $target  = -d $path ? $path : dirname($path);
+        return $path unless defined $target && -d $target;
+        my $parent = File::Spec->tmpdir;
+        if ( $parent =~ /\s/ ) {
+            my $cache = default_cache_dir();
+            $parent = $cache unless $cache =~ /\s/;
+        }
+        return $path if $parent =~ /\s/;
+        ensure_dir($parent);
+        require Digest::SHA;
+        my $junc = File::Spec->catdir( $parent, 'xeno-junc-' . substr( Digest::SHA::sha256_hex($target), 0, 8 ) );
+        if ( !-d $junc ) {
+            ( my $wl = $junc )   =~ s{/}{\\}g;
+            ( my $wt = $target ) =~ s{/}{\\}g;
+            system("cmd /c mklink /J \"$wl\" \"$wt\" >NUL 2>&1");
+        }
+        return $path unless -d $junc;
+        return $is_file ? File::Spec->catfile( $junc, basename($path) ) : $junc;
     }
 
     sub is_subhost ( $host_abi, @hosts ) {
