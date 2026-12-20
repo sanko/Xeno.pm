@@ -64,6 +64,7 @@ class Xeno::Recipe v0.0.1 {
     #
     my $EVAL_SEQ = 0;
     our $CURRENT_DEF;
+    our %_PRELOADED;
     my %VALID_KINDS       = map { $_ => true } qw[library header_only binary toolchain meta];
     my %VALID_OPT_TYPES   = map { $_ => true } qw[bool tristate enum path string];
     my %PREREQ_OPT_KEYS   = map { $_ => true } qw[when private configs opts with without version];
@@ -316,13 +317,16 @@ class Xeno::Recipe v0.0.1 {
     sub sync_repo ( $class, %opts ) {
         require Xeno::Repo;
         my $repo_dir = $opts{repo_dir} // $class->default_repo_dir;
-        my $url      = $opts{url} // $ENV{XENO_REPO_URL} // 'https://github.com/xenofiles/recipes.git';
+        my $url      = $opts{url} // $ENV{XENO_REPO_URL} // 'https://github.com/xenofiles/packages.git';
         my $repo     = Xeno::Repo->new( repos => [ { name => 'default', url => $url } ] );
         $repo->sync_repo( { name => 'default', url => $url }, %opts, update => true );
         return $repo_dir;
     }
 
     sub find_recipe ( $class, $pkg_name, %opts ) {
+        if ( exists $_PRELOADED{$pkg_name} && defined( my $p = $_PRELOADED{$pkg_name}->file_path ) ) {
+            return $p if -f $p;
+        }
         my $shard = $class->shard_for($pkg_name);
         my @candidates;
         my $push_base = sub ($base) {
@@ -421,19 +425,8 @@ class Xeno::Recipe v0.0.1 {
         };
     }
 
-    sub load_file ( $class, $path ) {
-        die "Recipe file '$path' does not exist\n" unless defined $path && -f $path;
-        my $bytes          = Xeno::Util::read_bytes($path);
-        my $hash           = sha256_hex($bytes);
-        my $src            = Xeno::Util::read_text($path);
-        my $base           = basename($path);
-        my ($default_name) = $base =~ /\A(.+?)(?:\.pl)?\z/;
-        if ( defined $default_name && $default_name eq 'xenofile' ) {
-            my $dir = basename( dirname($path) );
-            $default_name = $dir if defined $dir && $dir ne '' && $dir ne '.';
-        }
-        my $recipe_base_dir = dirname($path);
-        my $def             = {
+    sub new_default_def ( $class, $default_name ) {
+        return {
             name               => $default_name,
             description        => '',
             authors            => [],
@@ -466,8 +459,10 @@ class Xeno::Recipe v0.0.1 {
             on_load            => [],
             on_component       => {}
         };
-        my $seq = ++$EVAL_SEQ;
-        my $pkg = "Xeno::Recipe::_Eval::R$seq";
+    }
+
+    sub install_dsl ( $class, $pkg, $recipe_base_dir ) {
+        my $add_version;
         {
             no strict 'refs';
             no warnings 'redefine';
@@ -735,11 +730,10 @@ class Xeno::Recipe v0.0.1 {
             *{"${pkg}::on_install"}   = sub ($cb) { $CURRENT_DEF->{build_hook}     = $cb };
             *{"${pkg}::on_test"}      = sub ($cb) { $CURRENT_DEF->{test_hook}      = $cb };
         }
-        local $CURRENT_DEF = $def;
-        ( my $esc_path = $path ) =~ s/(["\\])/\\$1/g;
-        my $wrapped = "package $pkg;\nuse v5.40;\nuse experimental qw[builtin];\n#line 1 \"$esc_path\"\n$src\n;1;\n";
-        my $ok      = eval $wrapped;
-        die "Failed to load recipe '$path': $@" unless $ok;
+        return;
+    }
+
+    sub from_def( $class, $def, $path = undef, $hash = undef ) {
         return $class->new(
             name               => $def->{name},
             description        => $def->{description},
@@ -789,6 +783,33 @@ class Xeno::Recipe v0.0.1 {
             build_hook         => $def->{build_hook},
             test_hook          => $def->{test_hook}
         );
+    }
+
+    sub load_file ( $class, $path ) {
+        die "Recipe file '$path' does not exist\n" unless defined $path && -f $path;
+        for my $pre ( values %_PRELOADED ) {
+            return $pre if defined( $pre->file_path ) && $pre->file_path eq $path;
+        }
+        my $bytes          = Xeno::Util::read_bytes($path);
+        my $hash           = sha256_hex($bytes);
+        my $src            = Xeno::Util::read_text($path);
+        my $base           = basename($path);
+        my ($default_name) = $base =~ /\A(.+?)(?:\.pl)?\z/;
+        if ( defined $default_name && $default_name eq 'xenofile' ) {
+            my $dir = basename( dirname($path) );
+            $default_name = $dir if defined $dir && $dir ne '' && $dir ne '.';
+        }
+        my $recipe_base_dir = dirname($path);
+        my $def             = $class->new_default_def($default_name);
+        my $seq             = ++$EVAL_SEQ;
+        my $pkg             = "Xeno::Recipe::_Eval::R$seq";
+        $class->install_dsl( $pkg, $recipe_base_dir );
+        local $CURRENT_DEF = $def;
+        ( my $esc_path = $path ) =~ s/(["\\])/\\$1/g;
+        my $wrapped = "package $pkg;\nuse v5.40;\nuse experimental qw[builtin];\n#line 1 \"$esc_path\"\n$src\n;1;\n";
+        my $ok      = eval $wrapped;
+        die "Failed to load recipe '$path': $@" unless $ok;
+        return $class->from_def( $def, $path, $hash );
     }
 
     method authors () {
