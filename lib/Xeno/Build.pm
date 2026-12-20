@@ -345,12 +345,14 @@ class Xeno::Build {
                 $stage_sh  =~ s{\\}{/}g;
                 $libdir_sh =~ s{\\}{/}g;
             }
-            my $sh = $ctx->find_tool('sh') // ( defined($caps) ? $caps->sh_bin : undef ) // ( $ctx->is_windows ? 'sh' : '/bin/sh' );
+            my $sh         = $ctx->find_tool('sh') // ( defined($caps) ? $caps->sh_bin : undef ) // ( $ctx->is_windows ? 'sh' : '/bin/sh' );
+            my $has_win_sh = false;
             if ( $ctx->host_abi->is_windows && defined($sh) && $sh =~ m{[/\\]} ) {
                 my $sh_dir  = dirname($sh);
                 my $usr_bin = File::Spec->catdir( dirname($sh_dir), 'usr', 'bin' );
                 my @sh_dirs = grep { -d $_ } Xeno::Util::dedup_first( $sh_dir, $usr_bin );
                 if (@sh_dirs) {
+                    $has_win_sh = true;
                     my $has_real_rm = grep { -f File::Spec->catfile( $_, 'rm.exe' ) } @sh_dirs;
                     my @cur         = defined( $ctx->env->{PATH} ) && $ctx->env->{PATH} ne '' ? split( /;/, $ctx->env->{PATH} ) : ();
                     if ($has_real_rm) {
@@ -361,23 +363,33 @@ class Xeno::Build {
                     $ctx->set_env( 'PATH', join( ';', Xeno::Util::dedup_first( @cur, @sh_dirs ) ) );
                 }
             }
-            my $make = Xeno::Tool::Make->new->make_bin($ctx);
-            my @cfg  = (
+            my $make     = Xeno::Tool::Make->new->make_bin($ctx);
+            my $make_val = $make;
+            if ( defined($make) && $make =~ m{[/\\]} ) {
+                my $b     = basename($make);
+                my $found = Xeno::Util::find_in_env_path( $b, $ctx->env, $ctx->host_abi );
+                $make_val = ( defined($found) && lc($found) eq lc($make) ) ? $b : ( $make =~ s{\\}{/}gr );
+            }
+            $ctx->set_env( 'MAKE', $make_val ) if defined($make_val) && $make_val ne '';
+            my @cfg = (
                 $sh,
                 $configure,
                 '--prefix=' . $stage_sh,
                 '--libdir=' . $libdir_sh,
-                ( $ctx->is_shared       ? ( '--enable-shared', '--disable-static' ) : ( '--disable-shared', '--enable-static' ) ),
-                ( $ctx->is_cross        ? ( '--host=' . $abi->gnu_triple )          : () ),
-                ( defined $abi->sysroot ? ( '--with-sysroot=' . $abi->sysroot )     : () ),
+                ( $ctx->is_shared ? ( '--enable-shared', '--disable-static' ) : ( '--disable-shared', '--enable-static' ) ),
+                ( ( $ctx->is_windows && $ctx->is_mingw && !$ctx->is_cross ) ? ( '--build=' . $abi->gnu_triple, '--host=' . $abi->gnu_triple ) : () ),
+                ( $ctx->is_cross                                            ? ( '--host=' . $abi->gnu_triple )                                : () ),
+                ( defined $abi->sysroot                                     ? ( '--with-sysroot=' . $abi->sysroot )                           : () ),
                 $self->_eval_driver_args( $driver_args, $ctx ),
                 norm_opt_list( $opts{configs} )
             );
             my $run_dir = ( $opts{in_source} // $src_meta->{in_source} ) ? $src_root : $ctx->build_dir;
             make_path($run_dir) unless -d $run_dir;
             $ctx->run_in( $run_dir, @cfg );
-            $ctx->run_in( $run_dir, $make, '-j' . $ctx->jobs );
-            $ctx->run_in( $run_dir, $make, 'install' );
+            my @mk_vars = ( ( defined($make_val) && $make_val ne '' ) ? ("MAKE=$make_val") : () );
+            push @mk_vars, 'SHELL=sh.exe' if $ctx->host_abi->is_windows && $has_win_sh;
+            $ctx->run_in( $run_dir, $make, '-j' . $ctx->jobs, @mk_vars );
+            $ctx->run_in( $run_dir, $make, 'install',         @mk_vars );
             return true;
         }
         if ( $d eq 'cargo' ) {
