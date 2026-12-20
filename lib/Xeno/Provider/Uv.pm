@@ -1,13 +1,14 @@
 use v5.40;
 use experimental qw[class builtin];
+#
 class Xeno::Provider::Uv v0.0.1 : isa(Xeno::Provider) {
-    use File::Spec ();
-    use Xeno::ABI      ();
-    use Xeno::Provider ();
-    use Xeno::Receipt  ();
-    use Xeno::Spec     ();
-    use Xeno::Util     ();
-    use Xeno::Version  ();
+    use File::Spec;
+    use Xeno::ABI;
+    use Xeno::Provider;
+    use Xeno::Receipt;
+    use Xeno::Spec;
+    use Xeno::Util;
+    use Xeno::Version;
     method id ()             {'uv'}
     method supports_cross () {false}
 
@@ -94,28 +95,3 @@ class Xeno::Provider::Uv v0.0.1 : isa(Xeno::Provider) {
 };
 #
 1;
-
-=pod
-
-=encoding utf-8
-
-=head1 NAME
-
-Xeno::Provider::Uv - PyPI package provider using uv or Python venv
-
-=head1 SYNOPSIS
-
-    xeno info uv::ruff
-    xeno install pip::meson@^1.5
-
-=head1 DESCRIPTION
-
-Sandboxed provider for C<uv::> and C<pip::>. Queries PyPI JSON metadata (C<https://pypi.org/pypi/E<lt>pkgE<gt>/json>),
-creates an isolated virtual environment inside L<Xeno::Store> using C<uv> (falling back to C<python3 -m venv> +
-C<pip>), and exposes the environment's C<bin/> or Windows C<Scripts/> directory.
-
-=head1 SEE ALSO
-
-L<Xeno::Provider>
-
-=cut

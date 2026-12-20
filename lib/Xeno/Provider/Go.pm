@@ -162,28 +162,3 @@ class Xeno::Provider::Go v0.0.1 : isa(Xeno::Provider) {
 };
 #
 1;
-
-=pod
-
-=encoding utf-8
-
-=head1 NAME
-
-Xeno::Provider::Go - Go module binary provider
-
-=head1 SYNOPSIS
-
-    xeno info go::github.com/junegunn/fzf
-    xeno install go::github.com/junegunn/fzf@^0.55
-
-=head1 DESCRIPTION
-
-Sandboxed provider for Go CLI tools (C<go::>). Queries module tags via C<go list -m -versions> (supporting SemVer
-ranges and C<#ref> pins), sets C<GOBIN> plus C<GOOS>/C<GOARCH> for cross-compilation, and promotes installed binaries
-into L<Xeno::Store>.
-
-=head1 SEE ALSO
-
-L<Xeno::Provider>, L<Xeno::ABI>
-
-=cut

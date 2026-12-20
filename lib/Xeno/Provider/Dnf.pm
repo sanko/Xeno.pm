@@ -2,9 +2,9 @@ use v5.40;
 use experimental qw[class builtin];
 #
 class Xeno::Provider::Dnf v0.0.1 : isa(Xeno::Provider::System) {
-    use Xeno::Provider ();
-    use Xeno::Provider::System ();
-    use Xeno::Spec             ();
+    use Xeno::Provider;
+    use Xeno::Provider::System;
+    use Xeno::Spec;
     #
     method id ()             {'dnf'}
     method supported_oses () {qw[linux]}
@@ -39,26 +39,3 @@ class Xeno::Provider::Dnf v0.0.1 : isa(Xeno::Provider::System) {
 };
 #
 1;
-
-=pod
-
-=encoding utf-8
-
-=head1 NAME
-
-Xeno::Provider::Dnf - Fedora and RHEL DNF package provider
-
-=head1 SYNOPSIS
-
-    xeno install dnf::openssl-devel
-
-=head1 DESCRIPTION
-
-Adapter for C<dnf> (falling back to C<yum>) on C<linux>. Queries C<dnf info>, combines C<Version-Release> for distro
-constraint matching, and installs via C<dnf install -y> (with C<sudo> when non-root). Host-only and explicit opt-in.
-
-=head1 SEE ALSO
-
-L<Xeno::Provider::Yum>, L<Xeno::Provider::System>, L<Xeno::Provider>
-
-=cut

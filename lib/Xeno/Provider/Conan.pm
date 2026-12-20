@@ -209,28 +209,3 @@ class Xeno::Provider::Conan v0.0.1 : isa(Xeno::Provider) {
 };
 #
 1;
-
-=pod
-
-=encoding utf-8
-
-=head1 NAME
-
-Xeno::Provider::Conan - Conan C/C++ package provider
-
-=head1 SYNOPSIS
-
-    xeno info conan::fmt
-    xeno install conan::fmt@^11.0
-
-=head1 DESCRIPTION
-
-Sandboxed provider for Conan 1 and 2 (C<conan::>). Queries C<conan list --format=json> (with C<conan search --raw>
-fallback), passes cross-target C<-s:h os=...> / C<-s:h arch=...> settings, and stages C<conan install -g PkgConfigDeps>
-into L<Xeno::Store>.
-
-=head1 SEE ALSO
-
-L<Xeno::Provider>, L<Xeno::ABI>
-
-=cut

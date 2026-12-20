@@ -1,20 +1,23 @@
 use v5.40;
 use experimental qw[class builtin];
+#
 class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
     use File::Basename qw[basename];
-    use File::Copy    qw[copy];
-    use File::Path    qw[make_path remove_tree];
-    use File::Spec    ();
-    use Xeno::ABI     ();
-    use Xeno::Receipt ();
-    use Xeno::Spec    ();
-    use Xeno::Store   ();
-    use Xeno::Util    ();
-    use Xeno::Version ();
+    use File::Copy qw[copy];
+    use File::Path qw[make_path remove_tree];
+    use File::Spec;
+    use Xeno::ABI;
+    use Xeno::Receipt;
+    use Xeno::Spec;
+    use Xeno::Store;
+    use Xeno::Util;
+    use Xeno::Version;
+    #
     field $token : param = undef;
     ADJUST {
         $token //= $ENV{GITHUB_TOKEN} // $ENV{GH_TOKEN};
     }
+    #
     method id ()             {'github'}
     method supports_cross () {true}
     method available ()      {true}
@@ -272,48 +275,3 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
 };
 #
 1;
-
-=encoding utf-8
-
-=head1 NAME
-
-Xeno::Provider::Github - Pure-Perl GitHub Releases asset scorer and installer
-
-=head1 SYNOPSIS
-
-    xeno info github::Kitware/CMake
-    xeno install github::BurntSushi/ripgrep@^14.0
-
-    # Or from within a module:
-    use v5.40;
-    use Xeno::ABI;
-    use Xeno::Provider::Github;
-
-    my $gh  = Xeno::Provider::Github->new( token => $ENV{GITHUB_TOKEN} );
-    my $abi = Xeno::ABI->host_abi;
-
-    my $info    = $gh->info( 'jqlang/jq@1.7.1', abi => $abi );
-    my $receipt = $gh->install( 'jqlang/jq@1.7.1', abi => $abi );
-
-=head1 DESCRIPTION
-
-Pure-Perl sandboxed provider for C<github::owner/repo> releases. Fetches release metadata from the GitHub API (honoring
-C<$ENV{GITHUB_TOKEN}> / C<$ENV{GH_TOKEN}>), scores candidate release assets against target L<Xeno::ABI> (OS,
-architecture, archive format, and C<musl>/C<gnu>/C<msvc>/C<mingw> CRT hints), extracts archives or stages bare
-executables, and promotes executables and shared libraries into L<Xeno::Store>.
-
-=head1 SEE ALSO
-
-L<Xeno::Provider>, L<Xeno::Fetch>, L<Xeno::ABI>
-
-=head1 AUTHOR
-
-Sanko Robinson - L<https://github.com/sanko>
-
-=head1 COPYRIGHT
-
-Copyright (C) 2026 by Sanko Robinson.
-
-This library is free software; you can redistribute it and/or modify it under the terms of the Artistic License 2.0.
-
-=cut

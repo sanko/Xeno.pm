@@ -2,9 +2,9 @@ use v5.40;
 use experimental qw[class builtin];
 #
 class Xeno::Provider::Pkg v0.0.1 : isa(Xeno::Provider::System) {
-    use Xeno::Provider ();
-    use Xeno::Provider::System ();
-    use Xeno::Spec             ();
+    use Xeno::Provider;
+    use Xeno::Provider::System;
+    use Xeno::Spec;
     #
     method id ()             {'pkg'}
     method supported_oses () {qw[freebsd dragonfly]}
@@ -48,26 +48,3 @@ class Xeno::Provider::Pkg v0.0.1 : isa(Xeno::Provider::System) {
 };
 #
 1;
-
-=pod
-
-=encoding utf-8
-
-=head1 NAME
-
-Xeno::Provider::Pkg - FreeBSD and DragonFly BSD pkgng package provider
-
-=head1 SYNOPSIS
-
-    xeno install pkg::curl
-
-=head1 DESCRIPTION
-
-Adapter for FreeBSD/DragonFly C<pkg> (C<pkg::>). Queries C<pkg rquery %v|%w> (falling back to C<pkg info>), strips
-C<PORTEPOCH> (C<,N>) and C<PORTREVISION> (C<_N>) suffixes during version matching, and installs via C<pkg install -y>.
-
-=head1 SEE ALSO
-
-L<Xeno::Provider::System>, L<Xeno::Provider>
-
-=cut
