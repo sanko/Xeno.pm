@@ -28,7 +28,7 @@ Nothing is exported by default. Export tags available:
 =over
 
 =item C<:environment> - C<is_windows_os>, C<detect_jobs>, C<find_in_env_path>, C<quote_flag>, C<default_cache_dir>,
-C<capture_cmd>, C<is_subhost>, C<git_windows_on_cygwin>, C<git_path_for_cmd>, C<git_url_for_cmd>
+C<capture_cmd>, C<is_subhost>, C<git_windows_on_cygwin>, C<git_path_for_cmd>, C<git_url_for_cmd>, C<win_short_path>
 
 =item C<:file> - C<find_bin>, C<copy>, C<copy_tree>, C<ensure_dir>, C<ensure_parent_dir>, C<find>,
 C<merge_move_tree>, C<remove_tree>, C<read_bytes>, C<write_bytes>, C<read_text>, C<write_text> (with C<copy>,
@@ -167,6 +167,12 @@ true on Cygwin.
 
 Converts local directory paths into C<file://> URIs (so Git honors C<--depth> locally) and normalizes paths for Windows
 Git running under Cygwin. C<$url> is required; C<$win_git_on_cygwin> is optional (default false).
+
+=head2 C<win_short_path( $path )>
+
+On Windows, turns a path containing spaces (like C<C:\Program Files\...>) into a space-free path via
+C<Win32::GetShortPathName>, falling back to a directory junction in C<tmpdir> / C<default_cache_dir()> if 8.3 short
+names are disabled. Returns C<$path> unchanged on non-Windows or when no spaces are present.
 
 =head2 C<is_subhost( $host_abi, @hosts )>
 
