@@ -73,6 +73,23 @@ class Xeno::Build {
         append_env_flags( \%e, 'LDFLAGS',  @ldflags );
         return $ctx->_with_driver_opts( env => \%e );
     }
+    my sub _is_macho_file ($path) {
+        open my $fh, '<:raw', $path or return 0;
+        my $buf = '';
+        my $n   = read( $fh, $buf, 4 );
+        close $fh;
+        return 0 unless defined($n) && $n == 4;
+        my $magic = unpack( 'N', $buf );
+        return 1 if $magic == 0xfeedface;    # MH_MAGIC
+        return 1 if $magic == 0xcefaedfe;    # MH_CIGAM
+        return 1 if $magic == 0xfeedfacf;    # MH_MAGIC_64
+        return 1 if $magic == 0xcffaedfe;    # MH_CIGAM_64
+        return 1 if $magic == 0xcafebabe;    # FAT_MAGIC
+        return 1 if $magic == 0xbebafeca;    # FAT_CIGAM (as big-endian uint32)
+        return 1 if $magic == 0xcafebabf;    # FAT_MAGIC_64
+        return 1 if $magic == 0xbfbafeca;    # FAT_CIGAM_64
+        return 0;
+    }
 
     method build_environment ( $abi, $dep_receipts, $tool_receipts ) {
         my %env      = %ENV;
@@ -146,6 +163,7 @@ class Xeno::Build {
         my $tool = find_in_env_path( 'install_name_tool', $ctx->env, $ctx->host_abi ) // return;
         for my $dylib (@$shared_libs) {
             next unless -f $dylib && !-l $dylib;
+            next unless _is_macho_file($dylib);    # skip non-Mach-O placeholders/stubs
             my $base = basename($dylib);
             $ctx->run( $tool, '-id', "\@rpath/$base", $dylib );
         }
