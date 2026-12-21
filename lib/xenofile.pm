@@ -16,8 +16,7 @@ package xenofile v0.0.1 {
     require warnings;
     #
     my $STANDALONE;
-    my $INIT_RAN = false;
-    INIT { $INIT_RAN = true; }
+    my $DSL_RAN = false;
     #
     my sub _default_name ($abs_path) {
         my $base = basename($abs_path);
@@ -77,7 +76,27 @@ package xenofile v0.0.1 {
         my $abs_zero = defined $0    && -e $0    ? File::Spec->rel2abs($0)    : $0;
         my $base_dir = defined $abs_file ? dirname($abs_file) : '.';
         Xeno::Recipe->install_dsl( $pkg, $base_dir );
-        if ( !$STANDALONE && $pkg eq 'main' && defined $abs_file && defined $abs_zero && _same_path( $abs_file, $abs_zero ) ) {
+        if ( !$STANDALONE &&
+            $pkg eq 'main'              &&
+            ${^GLOBAL_PHASE} eq 'START' &&
+            defined $abs_file           &&
+            defined $abs_zero           &&
+            _same_path( $abs_file, $abs_zero ) ) {
+            no strict 'refs';
+            no warnings 'redefine';
+            for my $fn (
+                qw[name description homepage license authors author kind github git_url set_sourcedir
+                set_policy driver add_schemes set_base add_urls add_configs add_config add_version
+                add_versions add_versionfiles add_deps add_tool_deps add_recommends add_conflicts
+                add_extsources add_patches add_component add_components default_components
+                add_cmake_args add_syslinks add_frameworks add_cflags add_cxxflags add_cxflags
+                add_defines add_ldflags add_includedirs add_links add_linkgroups add_linkorders
+                on_load on_component on_source on_download on_check on_fetch on_prepare
+                on_configure on_install on_test]
+            ) {
+                my $orig = *{"${pkg}::${fn}"}{CODE} // next;
+                *{"${pkg}::${fn}"} = sub { $DSL_RAN = true; goto &$orig };
+            }
             my $def = Xeno::Recipe->new_default_def( _default_name($abs_file) );
             $Xeno::Recipe::CURRENT_DEF = $def;
             $STANDALONE                = { def => $def, path => $abs_file };
@@ -88,7 +107,7 @@ package xenofile v0.0.1 {
     sub find_recipe ( $class, @args ) { return Xeno::Recipe->find_recipe(@args) }
 
     END {
-        return if $^C || !$INIT_RAN || !$STANDALONE || $?;
+        return if $^C || !$DSL_RAN || !$STANDALONE || $?;
         my $state = $STANDALONE;
         $STANDALONE                = undef;
         $Xeno::Recipe::CURRENT_DEF = undef;

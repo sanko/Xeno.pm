@@ -321,7 +321,8 @@ class Xeno::Build {
                 $ctx  = $ctx->_with_zig_cc($caps) unless $ctx->cmd_runner;
             }
             if ( $ctx->is_windows && ( $abi->compiler // '' ) eq 'clang' ) {
-                if ( defined( my $mp = $ENV{MINGW_PREFIX} ) && $mp ne '' ) {
+                my $mp = $ENV{MINGW_PREFIX};
+                if ( defined($mp) && $mp ne '' ) {
                     my $mbin = File::Spec->catdir( $mp, 'bin' );
                     $ctx->prepend_env_path( 'PATH', $mbin ) if -d $mbin;
                 }
