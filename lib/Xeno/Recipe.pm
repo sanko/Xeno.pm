@@ -223,19 +223,35 @@ class Xeno::Recipe v0.0.1 {
     my sub _parse_url_args ( $url_aliases, $url_alias_order, @args ) {
         return unless @args;
         my %meta;
-        if ( ref( $args[-1] ) eq 'HASH' && ( exists $args[-1]{alias} || exists $args[-1]{when} || exists $args[-1]{version} ) ) {
+        if (
+            ref( $args[-1] ) eq 'HASH' &&
+            !exists $args[-1]{url}     &&
+            !exists $args[-1]{git_url} &&
+            ( exists $args[-1]{alias} ||
+                exists $args[-1]{when}       ||
+                exists $args[-1]{version}    ||
+                exists $args[-1]{version_fn} ||
+                exists $args[-1]{excludes} )
+        ) {
             %meta = %{ pop @args };
         }
-        while ( @args >= 2 && !ref( $args[-2] ) && defined( $args[-2] ) && $args[-2] =~ /\A(?:alias|when|version)\z/ ) {
+        while ( @args >= 2 && !ref( $args[-2] ) && defined( $args[-2] ) && $args[-2] =~ /\A(?:alias|when|version|version_fn|excludes)\z/ ) {
             my $v = pop @args;
             my $k = pop @args;
             $meta{$k} = $v;
         }
         my $wrap = sub ($item) {
-            return $item unless defined( $meta{when} ) || defined( $meta{version} );
+            return $item
+                unless ref($item) eq 'HASH'  ||
+                defined( $meta{when} )       ||
+                defined( $meta{version} )    ||
+                defined( $meta{version_fn} ) ||
+                defined( $meta{excludes} );
             my %h = ref($item) eq 'HASH' ? %$item : ( url => $item );
-            $h{when}       //= $meta{when}    if defined $meta{when};
-            $h{version_fn} //= $meta{version} if defined $meta{version};
+            $h{when}       //= $meta{when}                         if defined $meta{when};
+            $h{version_fn} //= delete $h{version}                  if exists $h{version};
+            $h{version_fn} //= $meta{version_fn} // $meta{version} if defined( $meta{version_fn} ) || defined( $meta{version} );
+            $h{excludes}   //= $meta{excludes}                     if defined $meta{excludes};
             return \%h;
         };
         if ( defined $meta{alias} ) {
@@ -247,7 +263,7 @@ class Xeno::Recipe v0.0.1 {
         if ( @args >= 2 &&
             !ref( $args[0] )   &&
             $args[0] !~ m{://} &&
-            ( ref( $args[1] ) eq 'ARRAY' || ( defined( $args[1] ) && $args[1] =~ m{://|git@} ) ) ) {
+            ( ref( $args[1] ) =~ /\A(?:ARRAY|HASH|CODE)\z/ || ( defined( $args[1] ) && $args[1] =~ m{://|git@} ) ) ) {
             die "Aliased add_urls(...) expects key => value pairs\n" unless @args % 2 == 0;
             for ( my $i = 0; $i < @args; $i += 2 ) {
                 my ( $al, $val ) = ( $args[$i], $args[ $i + 1 ] );
@@ -257,8 +273,12 @@ class Xeno::Recipe v0.0.1 {
             }
         }
         else {
-            push @$url_alias_order,            'default' unless exists $url_aliases->{default};
-            push @{ $url_aliases->{default} }, map { $wrap->($_) } @args;
+            for my $item (@args) {
+                my $wrapped = $wrap->($item);
+                my $al      = ( ref($wrapped) eq 'HASH' && defined( $wrapped->{alias} ) ) ? delete $wrapped->{alias} : 'default';
+                push @$url_alias_order,        $al unless exists $url_aliases->{$al};
+                push @{ $url_aliases->{$al} }, $wrapped;
+            }
         }
     }
     my sub _parse_version_args ( $versions, $version_order, @args ) {
@@ -862,7 +882,7 @@ class Xeno::Recipe v0.0.1 {
     method _filter_url_entries ( $list, $ctx = undef ) {
         my @out;
         for my $item (@$list) {
-            if ( ref($item) eq 'HASH' && ( exists $item->{when} || exists $item->{version_fn} ) ) {
+            if ( ref($item) eq 'HASH' ) {
                 next if defined($ctx) && defined( $item->{when} ) && !eval_when( $item->{when}, $ctx );
                 push @out, defined($ctx) ? $item : $item->{url};
             }
@@ -1053,21 +1073,27 @@ class Xeno::Recipe v0.0.1 {
             return ()                                                                           unless @templates;
             my @expanded;
             for my $tpl (@templates) {
-                my ( $u, $vfn ) = ref($tpl) eq 'HASH' ? ( $tpl->{url}, $tpl->{version_fn} ) : ( $tpl, undef );
+                my ( $u, $vfn, $ex, $sc )
+                    = ref($tpl) eq 'HASH' ? ( $tpl->{url}, $tpl->{version_fn}, $tpl->{excludes}, $tpl->{strip_components} ) :
+                    ( $tpl, undef, undef, undef );
                 my $eff_ver = defined($vfn) ? $vfn->( $ver, $ctx ) : $ver;
+                my @urls;
                 if ( ref($u) eq 'CODE' ) {
                     my $res = $u->( $eff_ver, $ctx );
-                    push @expanded, ( ref($res) eq 'ARRAY' ? @$res : ($res) ) if defined $res;
+                    @urls = ( ref($res) eq 'ARRAY' ? @$res : ($res) ) if defined $res;
                 }
                 elsif ( defined $u ) {
-                    push @expanded, ( $u =~ s/\$\((?:version|ver)\)/$eff_ver/gr );
+                    @urls = ( $u =~ s/\$\((?:version|ver)\)/$eff_ver/gr );
+                }
+                for my $eu (@urls) {
+                    push @expanded, { url => $eu, sha256 => $entry, strip_components => $sc // 1, ( defined $ex ? ( excludes => $ex ) : () ) };
                 }
             }
             return () unless @expanded;
-            if ( $alias eq 'github' || $alias eq 'git' || looks_like_git_url( $expanded[0] ) ) {
-                return { git_url => $expanded[0], ref => $entry };
+            if ( $alias eq 'github' || $alias eq 'git' || looks_like_git_url( $expanded[0]{url} ) ) {
+                return { git_url => $expanded[0]{url}, ref => $entry };
             }
-            return ( map { +{ url => $_, sha256 => $entry, strip_components => 1 } } @expanded );
+            return @expanded;
         }
         return () unless ref($entry) eq 'HASH' && keys %$entry;
         return () if defined( $entry->{when} ) && !eval_when( $entry->{when}, $ctx );
