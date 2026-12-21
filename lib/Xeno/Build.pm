@@ -320,6 +320,17 @@ class Xeno::Build {
                 $ctx  = $ctx->_with_msvc_env()    unless $ctx->cmd_runner;
                 $ctx  = $ctx->_with_zig_cc($caps) unless $ctx->cmd_runner;
             }
+            if ( $ctx->is_windows && ( $abi->compiler // '' ) eq 'clang' ) {
+                if ( defined( my $mp = $ENV{MINGW_PREFIX} ) && $mp ne '' ) {
+                    my $mbin = File::Spec->catdir( $mp, 'bin' );
+                    $ctx->prepend_env_path( 'PATH', $mbin ) if -d $mbin;
+                }
+                if ( my $clang = $ctx->find_tool('clang') ) {
+                    $ctx->prepend_env_path( 'PATH', dirname($clang) );
+                    $ctx->set_env( 'CC',  'clang' ) unless defined $ctx->env->{CC};
+                    $ctx->set_env( 'CXX', 'clang++' ) if !defined( $ctx->env->{CXX} ) && defined( $ctx->find_tool('clang++') );
+                }
+            }
             my $configure = File::Spec->catfile( $src_root, 'configure' );
 
             # Prevent timestamp skew from triggering missing autoconf / automake
