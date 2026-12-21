@@ -5,8 +5,10 @@ class Xeno::Tool::Make v0.0.1 {
 
     method make_bin ($ctx) {
         return $ctx->tool_bin('nmake') // $ctx->tool_bin('make') // 'nmake' if $ctx->is_windows && $ctx->is_msvc;
-        if ( my $found = $ctx->tool_bin('make') // $ctx->tool_bin('gmake') // ( $ctx->is_windows ? $ctx->tool_bin('mingw32-make') : undef ) ) {
-            return $found;
+        my @order = $ctx->is_windows ? qw[make gmake mingw32-make] : $ctx->host_abi->is_bsd ? qw[gmake make] : qw[make gmake];
+        for my $cand (@order) {
+            my $found = $ctx->tool_bin($cand);
+            return $found if defined $found;
         }
         require Xeno::Capabilities;
         my $caps = Xeno::Capabilities->new( host_abi => $ctx->host_abi, env => $ctx->env );

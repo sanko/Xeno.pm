@@ -127,6 +127,7 @@ class Xeno::Capabilities v0.0.1 {
                 my @cands
                     = ( $host_abi->is_windows && $host_abi->libc eq 'msvc' ) ? qw[nmake make gmake mingw32-make] :
                     $host_abi->is_windows                                    ? qw[mingw32-make make gmake nmake] :
+                    $host_abi->is_bsd                                        ? qw[gmake make] :
                     qw[make gmake];
                 return scalar $self->find_first(@cands);
             }
