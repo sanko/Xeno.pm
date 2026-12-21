@@ -106,6 +106,7 @@ class Xeno v0.0.1 {
             fallback_providers => $ov{fallback_providers} // ['xrepo'],
             ( exists $ov{preflight} ? ( preflight => $ov{preflight} ) : defined( $ov{cmd_runner} // $cmd_runner ) ? ( preflight => false ) : () ),
             ( exists $ov{prune_reused_tools}            ? ( prune_reused_tools => $ov{prune_reused_tools} )            : () ),
+            ( exists $ov{force_roots}                   ? ( force_roots        => $ov{force_roots} )                   : () ),
             ( defined( $ov{cmd_runner} // $cmd_runner ) ? ( cmd_runner         => ( $ov{cmd_runner} // $cmd_runner ) ) : () )
         );
     }
@@ -169,7 +170,7 @@ class Xeno v0.0.1 {
                 $sp;
         } @$raw_specs;
         die "install() requires at least one spec\n" unless @specs || $opts->{locked};
-        my $resolver = $self->_make_resolver(%$opts);
+        my $resolver = $self->_make_resolver( %$opts, ( $opts->{force} ? ( force_roots => true ) : () ) );
         my $plan
             = $opts->{locked} ?
             Xeno::Lockfile->read_file( $opts->{lockfile} // 'xeno.lock' )
@@ -282,7 +283,7 @@ class Xeno v0.0.1 {
                 $sp->with_overrides( map { exists $opts->{$_} ? ( $_ => $opts->{$_} ) : () } qw[with without opts version provider components] ) :
                 $sp;
         } @$raw_specs;
-        my $resolver = $self->_make_resolver( %$opts, prune_reused_tools => false );
+        my $resolver = $self->_make_resolver( %$opts, prune_reused_tools => false, ( $opts->{force} ? ( force_roots => true ) : () ) );
         my $plan     = $resolver->plan(@specs);
         for my $key ( $plan->{order}->@* ) {
             my $node = $plan->{nodes}{$key};

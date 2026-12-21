@@ -31,6 +31,7 @@ class Xeno::Resolver v0.0.1 {
     field $preflight            : param = true;
     field $auto_bootstrap_tools : param = true;
     field $prune_reused_tools   : param = true;
+    field $force_roots          : param = false;
     field $cmd_runner           : param = undef;
     #
     my %SYSTEM_MUTATING_PROVS = map { $_ => true } qw[apt brew dnf yum pacman apk zypper pkg winget];
@@ -748,7 +749,10 @@ class Xeno::Resolver v0.0.1 {
             try {
                 my $eval  = $self->_evaluate_recipe_auto( $recipe, $abi, $chosen_ver, $con, $exp_opts );
                 my $rkind = $role eq 'tool' ? ( $recipe->kind eq 'toolchain' ? 'toolchain' : 'binary' ) : $recipe->kind;
-                if ( !$no_system && !req_is_explicit_recipe($req) && !defined( $self->_find_store_match( $name, $abi, $con, $exp_opts ) ) ) {
+                if ( !$no_system &&
+                    !req_is_explicit_recipe($req) &&
+                    !( $force_roots && $req->{is_root} ) &&
+                    !defined( $self->_find_store_match( $name, $abi, $con, $exp_opts ) ) ) {
                     my $probe   = $self->_make_probe($abi);
                     my $receipt = $probe->probe( $merged_spec, kind => $rkind )
                         // $self->_probe_readonly_extsources( $recipe, $abi, $merged_spec, $eval->{options} )
@@ -878,7 +882,7 @@ class Xeno::Resolver v0.0.1 {
         die "Could not resolve '$merged_spec' for ABI '$abi' (not in store, system, or recipes)\n";
     }
 
-    method _merge_request ( $reqs, $spec, $role, $abi ) {
+    method _merge_request ( $reqs, $spec, $role, $abi, $is_root = false ) {
         my $name    = $spec->name;
         my $key     = node_key( $name, $role, $abi );
         my $changed = false;
@@ -892,11 +896,13 @@ class Xeno::Resolver v0.0.1 {
                 constraint       => $spec->version,
                 explicit_options => $spec->options,
                 components       => [ $spec->components ],
+                is_root          => ( $is_root ? true : false ),
                 dirty            => true
             };
             return ( $key, true );
         }
         my $cur = $reqs->{$key};
+        $cur->{is_root} = true if $is_root;
         if ( $spec->has_components ) {
             my %have = map { $_ => true } ( $cur->{components} // [] )->@*;
             for my $c ( $spec->components ) {
@@ -960,7 +966,7 @@ class Xeno::Resolver v0.0.1 {
         my $failing_key;
         my $ok = eval {
             for my $rs (@$root_specs) {
-                my ($rk) = $self->_merge_request( \%reqs, $rs, 'target', $target_abi );
+                my ($rk) = $self->_merge_request( \%reqs, $rs, 'target', $target_abi, true );
                 push @root_keys, $rk;
             }
             my $max_passes = 64;
@@ -1199,7 +1205,7 @@ class Xeno::Resolver v0.0.1 {
                 $node->{action}  = 'reuse_store';
                 $node->{receipt} = $store->load_receipt($slot);
             }
-            elsif ( !$no_system && !req_is_explicit_recipe( $reqs{$k} ) ) {
+            elsif ( !$no_system && !req_is_explicit_recipe( $reqs{$k} ) && !( $force_roots && $reqs{$k}{is_root} ) ) {
                 my $probe   = $self->_make_probe( $node->{abi} );
                 my $receipt = $probe->probe( $node->{spec}, kind => $node->{kind} )
                     // $self->_probe_readonly_extsources( $node->{recipe}, $node->{abi}, $node->{spec}, $node->{options} )
