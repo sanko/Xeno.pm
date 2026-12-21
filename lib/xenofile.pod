@@ -43,14 +43,14 @@ A C<xenofile.pl> using C<use xenofile;> can also be run directly from the shell:
 
 =head1 DESCRIPTION
 
-C<xenofile> is the author-facing pragma loaded at the top of a C<xenofile.pl> (in the same spirit as L<alienfile>).
-It turns on C<strict>, C<warnings>, C<v5.40>, and C<experimental 'builtin'> in the caller, ensures L<Xeno> and
+C<xenofile> is the author-facing pragma loaded at the top of a C<xenofile.pl> (in the same spirit as L<alienfile>). It
+turns on C<strict>, C<warnings>, C<v5.40>, and C<experimental 'builtin'> in the caller, ensures L<Xeno> and
 L<Xeno::Version> are loaded, and shares the exact same DSL installer as L<Xeno::Recipe/load_file> so every keyword
 works both when loaded by Xeno and during standalone C<perl -c> checks.
 
-When a C<xenofile.pl> is executed directly as the main script (not via C<load_file()>, C<do>, C<require>, or
-C<perl -c>), an C<END> hook hands the already-evaluated L<Xeno::Recipe> object straight to L<Xeno::CLI>—so closures
-like version hash tables and helper subroutines stay intact without re-executing top-level code.
+When a C<xenofile.pl> is executed directly as the main script (not via C<load_file()>, C<do>, C<require>, or C<perl
+-c>), an C<END> hook hands the already-evaluated L<Xeno::Recipe> object straight to L<Xeno::CLI>—so closures like
+version hash tables and helper subroutines stay intact without re-executing top-level code.
 
 =head2 Exported DSL Keywords
 
@@ -108,8 +108,8 @@ is forwarded straight to the selected subcommand.
     use xenofile;
 
 Enables C<strict>, C<warnings>, C<feature ':5.40'>, and C<experimental 'builtin'> in the caller. When called inside
-L<Xeno::Recipe/load_file>, returns immediately after enabling pragmas (DSL subs are already installed). Otherwise
-calls L<Xeno::Recipe/install_dsl> to export the full DSL and, when invoked directly as C<$0> from C<main>, arms the
+L<Xeno::Recipe/load_file>, returns immediately after enabling pragmas (DSL subs are already installed). Otherwise calls
+L<Xeno::Recipe/install_dsl> to export the full DSL and, when invoked directly as C<$0> from C<main>, arms the
 standalone C<END> runner.
 
 Expected parameters:
