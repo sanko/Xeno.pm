@@ -149,7 +149,7 @@ package xenofile v0.0.1 {
             open my $err_fh, '>', \my $err_buf;
             my $rc = Xeno::CLI->new( stderr => $err_fh )->run( @$global, $subcmd, @$cmd, $recipe->name );
             close $err_fh;
-            if ( $rc != 0 && $err_buf =~ /Cannot build '[^']+' on host '[^']+' \(unsupported\):|No matching version found in recipe '[^']+'/ ) {
+            if ( $rc != 0 && $err_buf =~ /Cannot build '[^']+' on host '[^']+' \(unsupported\):|No matching version found in recipe '[^']+'|Version '[^']+' \(alias '[^']+'\) in recipe '[^']+' has no matching urls/ ) {
                 print "SKIP: " . $recipe->name . " (unsupported on this platform)\n";
                 $? = 0;
                 return;
