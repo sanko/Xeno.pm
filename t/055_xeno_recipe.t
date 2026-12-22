@@ -395,7 +395,7 @@ subtest 'on_check failure, fallback rescue, and info() non-execution' => sub {
         = Xeno::Resolver->new( store => $store, target_abi => $linux, host_abi => $linux, recipe_dirs => [$rdir], repo_dir => '', no_system => true );
     my $info = $res->info('chkpkg');
     is $info->{version}, '1.0.0', 'info() does not fail on on_check';
-    like dies { $res->plan('chkpkg') }, qr/Cannot build 'chkpkg'.*unsupported combo/s, 'plan() enforces on_check and surfaces its reason';
+    like dies { $res->plan('chkpkg') }, qr[Cannot build 'chkpkg'.*unsupported combo]s, 'plan() enforces on_check and surfaces its reason';
 
     # When a fallback provider can satisfy the package, on_check rescues via fallback
     my $mock_fb = bless {}, 'MockFallbackProv';

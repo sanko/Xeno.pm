@@ -35,7 +35,7 @@ package xenofile v0.0.1 {
     my sub _parse_standalone_argv (@argv) {
         my ( @global, @cmd );
         my $subcmd = 'install';
-        my ( $help, $no_install ) = ( false, false );
+        my ( $help, $no_install, $skip_unsupported ) = ( false, false, false );
         while (@argv) {
             my $arg = shift @argv;
             if ( $arg eq '--help' || $arg eq '-h' ) {
@@ -43,6 +43,9 @@ package xenofile v0.0.1 {
             }
             elsif ( $arg eq '--no-install' ) {
                 $no_install = true;
+            }
+            elsif ( $arg eq '--skip-unsupported' ) {
+                $skip_unsupported = true;
             }
             elsif ( $arg eq '--info' ) {
                 $subcmd = 'info';
@@ -60,7 +63,7 @@ package xenofile v0.0.1 {
                 push @cmd, $arg;
             }
         }
-        return ( $help, $no_install, $subcmd, \@global, \@cmd );
+        return ( $help, $no_install, $skip_unsupported, $subcmd, \@global, \@cmd );
     }
 
     sub import ( $class, @args ) {
@@ -111,20 +114,25 @@ package xenofile v0.0.1 {
         my $state = $STANDALONE;
         $STANDALONE                = undef;
         $Xeno::Recipe::CURRENT_DEF = undef;
-        my ( $help, $no_install, $subcmd, $global, $cmd ) = _parse_standalone_argv(@ARGV);
+        my ( $help, $no_install, $skip_unsupported, $subcmd, $global, $cmd ) = _parse_standalone_argv(@ARGV);
         if ($help) {
-            print "Usage: perl $0 [options]\n\n" .
-                "Standalone runner for a xenofile. Defaults to installing the declared package.\n\n" .
-                "  --info           Inspect package metadata instead of installing\n" .
-                "  --test           Force rebuild and run on_test strictly\n" .
-                "  --no-install     Evaluate the xenofile and exit without running CLI\n" .
-                "  --dry-run        Print the resolution plan without building\n" .
-                "  --force          Force reinstall/rebuild even if cached\n" .
-                "  --menu           Open interactive feature menu when TTY is attached\n" .
-                "  -k static|shared Override target linkage\n" .
-                "  -t <triple>      Override target triple\n" .
-                "  --abi <abi>      Override full target ABI key\n" .
-                "  --no-system      Skip host system probing\n";
+            print <<~"END";
+                Usage: perl $0 [options]
+
+                Standalone runner for a xenofile. Defaults to installing the declared package.
+
+                  --info              Inspect package metadata instead of installing
+                  --test              Force rebuild and run on_test strictly
+                  --no-install        Evaluate the xenofile and exit without running CLI
+                  --skip-unsupported  Exit 0 with SKIP if package does not support this host/target
+                  --dry-run           Print the resolution plan without building
+                  --force             Force reinstall/rebuild even if cached
+                  --menu              Open interactive feature menu when TTY is attached
+                  -k static|shared    Override target linkage
+                  -t <triple>         Override target triple
+                  --abi <abi>         Override full target ABI key
+                  --no-system         Skip host system probing
+                END
             $? = 0;
             return;
         }
@@ -136,6 +144,20 @@ package xenofile v0.0.1 {
         my $recipe = Xeno::Recipe->from_def( $def, $path, $hash );
         require Xeno::CLI;
         local $Xeno::Recipe::_PRELOADED{ $recipe->name } = $recipe;
+
+        if ($skip_unsupported) {
+            open my $err_fh, '>', \my $err_buf;
+            my $rc = Xeno::CLI->new( stderr => $err_fh )->run( @$global, $subcmd, @$cmd, $recipe->name );
+            close $err_fh;
+            if ( $rc != 0 && $err_buf =~ /Cannot build '[^']+' on host '[^']+' \(unsupported\):|No matching version found in recipe '[^']+'/ ) {
+                print "SKIP: " . $recipe->name . " (unsupported on this platform)\n";
+                $? = 0;
+                return;
+            }
+            print STDERR $err_buf if length $err_buf;
+            $? = $rc              if $rc;
+            return;
+        }
         my $rc = Xeno::CLI->new->run( @$global, $subcmd, @$cmd, $recipe->name );
         $? = $rc if $rc;
     }

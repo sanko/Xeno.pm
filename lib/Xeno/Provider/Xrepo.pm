@@ -273,6 +273,9 @@ class Xeno::Provider::Xrepo v0.0.1 : isa(Xeno::Provider) {
         }
         if ( !defined($out) || $out !~ /\S/ ) {
 
+            # If xrepo explicitly reported the package is unsupported on this platform, do not pretend it exists
+            return undef if defined($last_err) && $last_err =~ /unsupported on/i;
+
             # Fallback to `xrepo search` if `xrepo info` failed (e.g. missing C/C++ toolchain on host)
             my @hits = $self->search( $s->name );
             my ($exact) = grep { lc( $_->{name} ) eq lc( $s->name ) } @hits;
