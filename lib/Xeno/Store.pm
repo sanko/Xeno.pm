@@ -364,14 +364,37 @@ class Xeno::Store v0.0.1 {
 
                 # Write relocatable receipt inside stage_dir before atomic move
                 $self->write_slot_receipt( $stage_dir, $receipt, $slot );
-                rename $stage_dir, $slot or die "Failed to promote '$stage_dir' to '$slot': $!\n";
+                my $moved        = rename $stage_dir, $slot;
+                my $used_copy_fb = false;
+                if ( !$moved && Xeno::Util::is_windows_os($^O) ) {
+                    require Time::HiRes;
+                    for my $delay ( 0.05, 0.1, 0.2, 0.4, 0.8 ) {
+                        Time::HiRes::sleep($delay);
+                        $moved = rename $stage_dir, $slot;
+                        last if $moved;
+                    }
+                    if ( !$moved ) {
+                        my $ok = eval {
+                            Xeno::Util::copy_tree( $stage_dir, $slot );
+                            $self->write_slot_receipt( $slot, $receipt, $stage_dir );
+                            1;
+                        };
+                        my $err = $@;
+                        if ($ok) { $moved = 1; $used_copy_fb = true; }
+                        else {
+                            eval { remove_tree($slot) };
+                            die $err;
+                        }
+                    }
+                }
+                die "Failed to promote '$stage_dir' to '$slot': $!\n" unless $moved;
 
                 # Clean up leftover .work/<digest12>/{src,bld} if staged inside work_root
                 my $wparent = dirname($stage_dir);
                 my $wroot   = $self->work_root;
                 my $in_work = Xeno::Util::is_windows_os($^O) ? ( lc( File::Spec->canonpath( dirname($wparent) ) ) eq lc($wroot) ) :
                     ( File::Spec->canonpath( dirname($wparent) ) eq $wroot );
-                remove_tree($wparent) if $in_work && -d $wparent;
+                remove_tree( $wparent, ( $used_copy_fb ? { error => \my $rm_err } : () ) ) if $in_work && -d $wparent;
                 $promoted = $self->load_receipt($slot);
             }
         );
