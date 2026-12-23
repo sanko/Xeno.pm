@@ -37,7 +37,7 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
         my $score = 0;
         if ( $os eq 'windows' ) {
             return -1 if $name =~ /(?<![A-Za-z0-9])(?:linux|darwin|macos|osx|freebsd|android|ios)(?![A-Za-z0-9])/i;
-            if ( $name =~ /(?<![A-Za-z0-9])(?:win|windows|win64|win32|pc-windows)(?![A-Za-z0-9])/i || $name =~ /\.exe\z/i ) {
+            if ( $name =~ /(?<![A-Za-z0-9])(?:win|windows|win64|win32|pc-windows|mingw(?:32|64)?)(?![A-Za-z0-9])/i || $name =~ /\.exe\z/i ) {
                 $score += 40;
             }
             else {
@@ -76,7 +76,7 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
         }
         if ( $arch eq 'x64' || $arch eq 'x86_64' ) {
             return -1 if $name =~ /(?<![A-Za-z0-9])(?:aarch64|arm64|armv\d[a-z]*|i[3-6]86|x86_32|win32)(?![A-Za-z0-9])/i;
-            $score += 40 if $name =~ /(?<![A-Za-z0-9])(?:x86_64|amd64|x64|win64|64[-_]?bit)(?![A-Za-z0-9])/i;
+            $score += 40 if $name =~ /(?<![A-Za-z0-9])(?:x86_64|amd64|x64|win64|64[-_]?bit|universal)(?![A-Za-z0-9])/i;
         }
         elsif ( $arch eq 'a64' || $arch eq 'arm64' ) {
             return -1 if $name =~ /(?<![A-Za-z0-9])(?:x86_64|amd64|x64|i[3-6]86|x86_32|x86|win32)(?![A-Za-z0-9])/i;
