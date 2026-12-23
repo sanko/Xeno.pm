@@ -61,6 +61,7 @@ class Xeno::Recipe v0.0.1 {
     field $configure_hook     : param : reader = undef;
     field $build_hook         : param : reader = undef;
     field $test_hook          : param : reader = undef;
+    field $fail_hook          : param : reader = undef;
     #
     my $EVAL_SEQ = 0;
     our $CURRENT_DEF;
@@ -441,7 +442,8 @@ class Xeno::Recipe v0.0.1 {
             prepare_hook       => $prepare_hook,
             configure_hook     => $configure_hook,
             build_hook         => $build_hook,
-            test_hook          => $test_hook
+            test_hook          => $test_hook,
+            fail_hook          => $fail_hook
         };
     }
 
@@ -551,7 +553,7 @@ class Xeno::Recipe v0.0.1 {
                 unshift @{ $CURRENT_DEF->{component_order} }, grep { !exists $CURRENT_DEF->{components}{$_} } $b->{component_order}->@*;
                 $CURRENT_DEF->{on_component}{$_} //= $b->{on_component}{$_} for keys $b->{on_component}->%*;
                 $CURRENT_DEF->{$_} //= $b->{$_}
-                    for qw[source_hook download_hook check_hook fetch_hook prepare_hook configure_hook build_hook test_hook];
+                    for qw[source_hook download_hook check_hook fetch_hook prepare_hook configure_hook build_hook test_hook fail_hook];
             };
             *{"${pkg}::add_urls"} = sub (@args) {
                 _parse_url_args( $CURRENT_DEF->{url_aliases}, $CURRENT_DEF->{url_alias_order}, @args );
@@ -749,6 +751,7 @@ class Xeno::Recipe v0.0.1 {
             *{"${pkg}::on_configure"} = sub ($cb) { $CURRENT_DEF->{configure_hook} = $cb };
             *{"${pkg}::on_install"}   = sub ($cb) { $CURRENT_DEF->{build_hook}     = $cb };
             *{"${pkg}::on_test"}      = sub ($cb) { $CURRENT_DEF->{test_hook}      = $cb };
+            *{"${pkg}::on_fail"}      = sub ($cb) { $CURRENT_DEF->{fail_hook}      = $cb };
         }
         return;
     }
@@ -801,7 +804,8 @@ class Xeno::Recipe v0.0.1 {
             prepare_hook       => $def->{prepare_hook},
             configure_hook     => $def->{configure_hook},
             build_hook         => $def->{build_hook},
-            test_hook          => $def->{test_hook}
+            test_hook          => $def->{test_hook},
+            fail_hook          => $def->{fail_hook}
         );
     }
 

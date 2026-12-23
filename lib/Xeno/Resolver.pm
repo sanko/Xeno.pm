@@ -1260,7 +1260,7 @@ class Xeno::Resolver v0.0.1 {
             if ( defined $check_err ) {
                 chomp $check_err;
                 if ( my $fb = $self->_fallback_prebuilt_for_node( $node, \@warnings ) ) {
-                    $nodes{$k}     = $fb;
+                    $nodes{$k} = $fb;
                     $fallback_used = true;
                     next;
                 }

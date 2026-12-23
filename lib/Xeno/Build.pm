@@ -830,6 +830,17 @@ class Xeno::Build {
         $ctx->add_cxxflags( ( $eval->{cxxflags}         // [] )->@* ) if ( $eval->{cxxflags}     // [] )->@*;
         $ctx->add_ldflags( ( $eval->{ldflags}           // [] )->@* ) if ( $eval->{ldflags}      // [] )->@*;
         $ctx->add_include_dirs( ( $eval->{include_dirs} // [] )->@* ) if ( $eval->{include_dirs} // [] )->@*;
+        my $fail_hint = sub ( $stage, $err ) {
+            return '' unless defined $recipe->fail_hook;
+            my $msg  = defined($err) ? "$err" : '';
+            my $info = { stage => $stage, message => $msg, error => $err, name => $recipe->name, version => $node->{version} };
+            my $hint = eval { $recipe->fail_hook->( $ctx, $info ) };
+            return ''                                                 if $@ || !defined $hint;
+            $hint = join( "\n", grep { defined && $_ ne '' } @$hint ) if ref($hint) eq 'ARRAY';
+            return ''                                                 if !defined($hint) || $hint eq '';
+            $hint =~ s/\n+$/\n/;
+            return "\nHint: " . $hint;
+        };
         if ( ( $eff_driver // '' ) ne 'cmake' ) {
             if ( $ctx->option('asan') || $ctx->policy('build.sanitizer.address') ) {
                 my $asan_flag = ( $abi->is_windows && !$abi->is_mingw ) ? '/fsanitize=address' : '-fsanitize=address';
@@ -840,22 +851,29 @@ class Xeno::Build {
                 $ctx->add_cxflags('-flto') unless $abi->is_windows && !$abi->is_mingw;
             }
         }
-        $recipe->prepare_hook->($ctx)                        if defined $recipe->prepare_hook;
-        $recipe->configure_hook->($ctx)                      if defined $recipe->configure_hook;
+        eval { $recipe->prepare_hook->($ctx) }               if defined $recipe->prepare_hook;
+        die $@ . $fail_hint->( 'prepare', $@ )               if $@;
+        eval { $recipe->configure_hook->($ctx) }             if defined $recipe->configure_hook;
+        die $@ . $fail_hint->( 'configure', $@ )             if $@;
         $on_event->( 'log', $node, 'building artifacts...' ) if $on_event;
-        if ( defined $recipe->build_hook ) {
-            $recipe->build_hook->($ctx);
-        }
-        elsif ( defined $eff_driver && $eff_driver ne 'custom' ) {
-            $self->run_driver( $eff_driver, $ctx, $eff_driver_args );
-        }
-        elsif ( ( $node->{kind} // $recipe->kind ) eq 'header_only' ) {
-            $self->run_driver( 'header_only', $ctx );
-        }
-        elsif ( ( $node->{sources} // [] )->@* ) {
-            my $fallback = $self->detect_driver( $ctx->src_dir, $ctx ) // 'archive';
-            $self->run_driver( $fallback, $ctx, $eff_driver_args );
-        }
+        my $build_stage = defined $recipe->build_hook ? 'install' : 'build';
+        my $build_ok    = eval {
+            if ( defined $recipe->build_hook ) {
+                $recipe->build_hook->($ctx);
+            }
+            elsif ( defined $eff_driver && $eff_driver ne 'custom' ) {
+                $self->run_driver( $eff_driver, $ctx, $eff_driver_args );
+            }
+            elsif ( ( $node->{kind} // $recipe->kind ) eq 'header_only' ) {
+                $self->run_driver( 'header_only', $ctx );
+            }
+            elsif ( ( $node->{sources} // [] )->@* ) {
+                my $fallback = $self->detect_driver( $ctx->src_dir, $ctx ) // 'archive';
+                $self->run_driver( $fallback, $ctx, $eff_driver_args );
+            }
+            1;
+        };
+        die $@ . $fail_hint->( $build_stage, $@ ) unless $build_ok;
         $self->unnest_destdir( $work->{stage} );
         my $scanned = $self->scan_stage( $work->{stage}, $abi, $ctx->kind );
         $self->fixup_apple_rpaths( $ctx, $scanned->{shared_libs} );
@@ -941,7 +959,8 @@ class Xeno::Build {
                 source      => $first_src,
                 strict_test => ( $opts{strict_test} // false )
             );
-            $recipe->test_hook->($test_ctx);
+            my $test_ok = eval { $recipe->test_hook->($test_ctx); 1 };
+            die $@ . $fail_hint->( 'test', $@ ) unless $test_ok;
         }
         return $store->promote( $work->{stage}, $draft, force => $opts{force} );
     }

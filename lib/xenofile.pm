@@ -95,7 +95,7 @@ package xenofile v0.0.1 {
                 add_cmake_args add_syslinks add_frameworks add_cflags add_cxxflags add_cxflags
                 add_defines add_ldflags add_includedirs add_links add_linkgroups add_linkorders
                 on_load on_component on_source on_download on_check on_fetch on_prepare
-                on_configure on_install on_test]
+                on_configure on_install on_test on_fail]
             ) {
                 my $orig = *{"${pkg}::${fn}"}{CODE} // next;
                 *{"${pkg}::${fn}"} = sub { $DSL_RAN = true; goto &$orig };
@@ -149,7 +149,10 @@ package xenofile v0.0.1 {
             open my $err_fh, '>', \my $err_buf;
             my $rc = Xeno::CLI->new( stderr => $err_fh )->run( @$global, $subcmd, @$cmd, $recipe->name );
             close $err_fh;
-            if ( $rc != 0 && $err_buf =~ /Cannot build '[^']+' on host '[^']+' \(unsupported\):|No matching version found in recipe '[^']+'|Version '[^']+' \(alias '[^']+'\) in recipe '[^']+' has no matching urls/ ) {
+            if ( $rc != 0 &&
+                $err_buf
+                =~ /Cannot build '[^']+' on host '[^']+' \(unsupported\):|No matching version found in recipe '[^']+'|Version '[^']+' \(alias '[^']+'\) in recipe '[^']+' has no matching urls/
+            ) {
                 print "SKIP: " . $recipe->name . " (unsupported on this platform)\n";
                 $? = 0;
                 return;
