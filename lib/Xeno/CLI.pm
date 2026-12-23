@@ -1954,7 +1954,7 @@ class Xeno::CLI v0.0.1 {
             return 0;
         }
         my @specs    = apply_spec_overrides( \@targets, $spec_opts );
-        my $resolver = $eff_ses->_make_resolver( $spec_opts->%* );
+        my $resolver = $eff_ses->_make_resolver( $spec_opts->%*, no_system => true );
         my $plan     = $resolver->plan(@specs);
         my @upgraded;
         if ($dry_run) {

@@ -914,6 +914,7 @@ class Xeno::Build {
         my @base_libs     = @explicit_libs ? @explicit_libs : $scanned->{libs}->@*;
         my @sys_libs      = ( ( $eval->{syslinks} // [] )->@*, $ctx->syslinks );
         my @lg            = map { ref($_) eq 'ARRAY' ? [ $_->@* ] : $_ } ( ( $eval->{link_groups} // [] )->@*, $ctx->link_groups );
+        my @rec_deps      = Xeno::Util::dedup_first( @$dep_digests, map { $_->digest } grep { defined $_->digest } @$dep_receipts );
         my $draft         = Xeno::Receipt->new(
             name              => $recipe->name,
             version           => $node->{version},
@@ -939,7 +940,7 @@ class Xeno::Build {
             shared_libs       => [ Xeno::Util::dedup_first( $ctx->shared_libs, $scanned->{shared_libs}->@* ) ],
             static_libs       => [ Xeno::Util::dedup_last( $ctx->static_libs, $scanned->{static_libs}->@* ) ],
             options           => $node->{options} // {},
-            dependencies      => $dep_digests,
+            dependencies      => \@rec_deps,
             env               => \%resolved_env,
             components        => $node->{components} // $eval->{components} // {}
         );

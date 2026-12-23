@@ -421,6 +421,20 @@ class Xeno::Build::Context {
         }
         return ( \%snippets, \%opts );
     }
+    my sub _adapt_snippet_flag ( $flag, $cbuilder_msvc ) {
+        return $flag unless defined $flag;
+        if ($cbuilder_msvc) {
+            return "/std:$1" if $flag =~ /\A-std=(c\+\+\S+)\z/i;
+            return "/D$1"    if $flag =~ /\A-D(.+)\z/;
+            return "/I$1"    if $flag =~ /\A-I(.+)\z/;
+        }
+        else {
+            return "-std=$1" if $flag =~ /\A\/std:(c\+\+\S+)\z/i;
+            return "-D$1"    if $flag =~ /\A\/D(.+)\z/;
+            return "-I$1"    if $flag =~ /\A\/I(.+)\z/;
+        }
+        return $flag;
+    }
 
     method _check_snippets ( $is_cxx, @args ) {
         my ( $snippets, $opts ) = parse_snippet_args(@args);
@@ -435,7 +449,10 @@ class Xeno::Build::Context {
             }
             return true;
         }
-        return true if $self->is_cross && !$opts->{allow_cross};
+        my $perl_abi     = Xeno::ABI->perl_abi;
+        my $perl_is_msvc = ( $perl_abi->os eq 'windows' && $perl_abi->libc eq 'msvc' ) ? true : false;
+        my $abi_mismatch = $abi->os ne $perl_abi->os || $abi->arch ne $perl_abi->arch || ( $self->is_msvc != $perl_is_msvc );
+        return true if ( $self->is_cross || $abi_mismatch ) && !$opts->{allow_cross};
         #
         require Xeno::Capabilities;
         my $caps     = Xeno::Capabilities->new( host_abi => $host_abi, env => $env );
@@ -481,8 +498,8 @@ class Xeno::Build::Context {
         my @comp_flags = (
             ( map { $is_msvc ? "/D$_" : "-D$_" } ( $effective->defines, norm_args( $opts->{defines} ) ) ),
             ( $is_cxx ? () : ( $effective->cflags, norm_args( $opts->{cflags} ) ) ),
-            norm_args( $opts->{cxflags} ),
-            ( $is_cxx ? ( norm_args( $opts->{cxxflags} ) ) : () )
+            ( map { _adapt_snippet_flag( $_, $is_msvc ) } norm_args( $opts->{cxflags} ) ),
+            +( $is_cxx ? ( map { _adapt_snippet_flag( $_, $is_msvc ) } norm_args( $opts->{cxxflags} ) ) : () )
         );
         my $static_link = $self->is_static;
         my @link_flags  = (
@@ -495,7 +512,12 @@ class Xeno::Build::Context {
         make_path($work);
         my $ok = eval {
             local %ENV = $effective->build_env( $env, os => $host_os )->%*;
-            my $cb = ExtUtils::CBuilder->new( quiet => !( $opts->{verbose} // false ) );
+            my %cb_args = ( quiet => !( $opts->{verbose} // false ) );
+            if ( $is_cxx && defined( my $ccf = $Config{ccflags} ) ) {
+                ( my $clean_ccf = $ccf ) =~ s/(?:\A|\s)-std=(?:c|gnu)\d+\b//g;
+                $cb_args{config} = { ccflags => $clean_ccf } if $clean_ccf ne $ccf;
+            }
+            my $cb = ExtUtils::CBuilder->new(%cb_args);
             if ($is_cxx) {
                 unless ( $cb->have_cplusplus ) {
                     die "check_cxxsnippets requires a working C++ compiler\n" if $strict_test || $opts->{strict};
