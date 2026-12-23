@@ -211,8 +211,20 @@ class Xeno::Build {
                         push @lib_stems, $1;
                     }
                     elsif ( $f =~ /\A(.+?)\.lib\z/i ) {
-                        push @static,    $full;
-                        push @lib_stems, $1;
+                        my $stem   = $1;
+                        my $is_imp = false;
+                        if ( open my $lfh, '<:raw', $full ) {
+                            read( $lfh, my $hdr, 4096 );
+                            close $lfh;
+                            if ( defined($hdr) && $hdr =~ /\A!<arch>\n/ ) {
+                                $is_imp = ( index( $hdr, '__IMPORT_DESCRIPTOR_' ) >= 0 ) ? true : false;
+                            }
+                            elsif ( $abi->is_shared && @shared_runtime ) {
+                                $is_imp = true;
+                            }
+                        }
+                        push @{ $is_imp ? \@shared_implibs : \@static }, $full;
+                        push @lib_stems,                                 $stem;
                     }
                 }
                 elsif ( $abi->os eq 'cygwin' || $abi->os eq 'msys' ) {
