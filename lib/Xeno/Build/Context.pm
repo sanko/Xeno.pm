@@ -511,8 +511,9 @@ class Xeno::Build::Context {
                 }
             }
             my $ext     = $is_cxx ? 'cpp' : 'c';
-            my $do_link = $opts->{link} // !( $opts->{compile_only} // false );
             my $do_run  = $opts->{run}  // $opts->{tryrun} // false;
+            # Default to compile-only: most snippet checks don't define main(); link/run only when requested.
+            my $do_link = $opts->{link} // ( $do_run ? true : !( $opts->{compile_only} // true ) );
             for my $sname ( sort keys $snippets->%* ) {
                 ( my $safe = $sname ) =~ s{[^A-Za-z0-9_.-]}{_}g;
                 my $src_file = File::Spec->catfile( $work, "$safe.$ext" );
@@ -678,7 +679,8 @@ class Xeno::Build::Context {
         my $code = $hdr . "int main(void) {\n${body}    return 0;\n}\n";
         my %call = %opts;
         delete $call{includes};
-        return eval { $self->_check_snippets( $is_cxx, $code, %call ); 1 } ? true : false;
+        # Function checks need linking to confirm the symbol exists.
+        return eval { $self->_check_snippets( $is_cxx, $code, %call, link => 1 ); 1 } ? true : false;
     }
     method has_cfuncs   ( $funcs, %opts ) { $self->_has_funcs( false, $funcs, %opts ) }
     method has_cxxfuncs ( $funcs, %opts ) { $self->_has_funcs( true,  $funcs, %opts ) }
