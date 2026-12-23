@@ -60,12 +60,13 @@ class Xeno::Store v0.0.1 {
         return [ map { __SUB__->( $_, $from_list, $to ) } @$val ]                    if ref($val) eq 'ARRAY';
         return { map { $_ => __SUB__->( $val->{$_}, $from_list, $to ) } keys %$val } if ref($val) eq 'HASH';
         return $val unless defined $val && !ref($val);
-        my $out = $val;
+        my $out    = $val;
+        my $is_win = Xeno::Util::is_windows_os($^O);
         for my $from (@$from_list) {
             next unless defined $from && $from ne '';
             ( my $from_fwd = $from ) =~ s{\\}{/}g;
-            $out                     =~ s/\Q$from\E(?=[\\\/]|\z)/$to/g;
-            $out                     =~ s/\Q$from_fwd\E(?=[\\\/]|\z)/$to/g if $from_fwd ne $from;
+            $out =~ ( $is_win ? s/\Q$from\E(?=[\\\/:; \t"']|\z)/$to/gi     : s/\Q$from\E(?=[\\\/:; \t"']|\z)/$to/g );
+            $out =~ ( $is_win ? s/\Q$from_fwd\E(?=[\\\/:; \t"']|\z)/$to/gi : s/\Q$from_fwd\E(?=[\\\/:; \t"']|\z)/$to/g ) if $from_fwd ne $from;
         }
         return $out;
     }
