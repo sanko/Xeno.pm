@@ -1101,6 +1101,8 @@ class Xeno::Recipe v0.0.1 {
             if ( $alias eq 'github' || $alias eq 'git' || looks_like_git_url( $expanded[0]{url} ) ) {
                 return { git_url => $expanded[0]{url}, ref => $entry };
             }
+            my @non_git_exp = grep { !looks_like_git_url( $_->{url} ) } @expanded;
+            @expanded = @non_git_exp if @non_git_exp;
             return @expanded;
         }
         return () unless ref($entry) eq 'HASH' && keys %$entry;
