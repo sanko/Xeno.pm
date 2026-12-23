@@ -114,8 +114,7 @@ class Xeno::Tool::Cmake v0.0.1 {
             push @cfg, '-DCMAKE_SYSTEM_NAME=' . $abi->cmake_system_name unless grep {/\A-DCMAKE_SYSTEM_NAME=/} @extra_args;
             push @cfg, '-DCMAKE_SYSTEM_PROCESSOR=' . $abi->cmake_arch
                 unless ( $abi->is_windows && !$abi->is_mingw ) || grep {/\A-DCMAKE_SYSTEM_PROCESSOR=/} @extra_args;
-            push @cfg, '-DCMAKE_SYSROOT=' . to_cmake_path( $abi->sysroot, $cmake )
-                if defined $abi->sysroot && !grep {/\A-DCMAKE_SYSROOT=/} @extra_args;
+            push @cfg, '-DCMAKE_SYSROOT=' . $abi->sysroot if defined $abi->sysroot && !grep {/\A-DCMAKE_SYSROOT=/} @extra_args;
         }
         push @cfg, '-DCMAKE_TOOLCHAIN_FILE=' . to_cmake_path( $ctx->option('toolchain_file'), $cmake )
             if defined( $ctx->option('toolchain_file') ) && !grep {/\A-DCMAKE_TOOLCHAIN_FILE=/} @extra_args;
