@@ -550,7 +550,12 @@ class Xeno::Recipe v0.0.1 {
                     unshift @{ $CURRENT_DEF->{$k} }, $b->{$k}->@*;
                 }
                 $CURRENT_DEF->{components}{$_} //= $b->{components}{$_} for $b->{component_order}->@*;
-                unshift @{ $CURRENT_DEF->{component_order} }, grep { !exists $CURRENT_DEF->{components}{$_} } $b->{component_order}->@*;
+                my @inherited_comps = grep { !exists $CURRENT_DEF->{components}{$_} } $b->{component_order}->@*;
+                $CURRENT_DEF->{components}{$_} //= $b->{components}{$_} for $b->{component_order}->@*;
+                unshift @{ $CURRENT_DEF->{component_order} }, @inherited_comps;
+                $CURRENT_DEF->{default_components} = [ $b->{default_components}->@* ]
+                    if !@{ $CURRENT_DEF->{default_components} } && @{ $b->{default_components} };
+                $CURRENT_DEF->{schemes} = [ $b->{schemes}->@* ] if !@{ $CURRENT_DEF->{schemes} } && @{ $b->{schemes} };
                 $CURRENT_DEF->{on_component}{$_} //= $b->{on_component}{$_} for keys $b->{on_component}->%*;
                 $CURRENT_DEF->{$_} //= $b->{$_}
                     for qw[source_hook download_hook check_hook fetch_hook prepare_hook configure_hook build_hook test_hook fail_hook];
