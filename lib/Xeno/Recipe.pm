@@ -1070,7 +1070,7 @@ class Xeno::Recipe v0.0.1 {
                     my @non_git_u = grep { my $u = ref($_) eq 'HASH' ? $_->{url} : $_; ref($u) || !looks_like_git_url($u) } @unfiltered;
                     my @non_git_t = grep { my $u = ref($_) eq 'HASH' ? $_->{url} : $_; ref($u) || !looks_like_git_url($u) } @templates;
                     @unfiltered = @non_git_u if @non_git_u;
-                    @templates  = @non_git_t if @non_git_u;
+                    @templates  = @non_git_t if @non_git_t;
                 }
             }
             die "Version '$ver' (alias '$alias') in recipe '$name' has no matching urls(...)\n" unless @unfiltered;
