@@ -1103,10 +1103,16 @@ class Xeno::Resolver v0.0.1 {
                 last unless $restart_walk || $need_repass || $any_dirty || grep { $_->{dirty} } values %reqs;
             }
             die "Resolver exceeded $max_passes convergence passes\n" if $pass > $max_passes;
-            for my $k ( sort keys %nodes ) {
+            my ( %reachable, @rq );
+            @rq = @root_keys;
+            while ( my $rk = shift @rq ) {
+                next if $reachable{$rk}++;
+                push @rq, map { $_->{key} } ( $nodes{$rk}{edges} // [] )->@*;
+            }
+            for my $k ( sort keys %reachable ) {
                 my $node = $nodes{$k};
                 for my $cspec ( $node->{conflicts}->@* ) {
-                    for my $ok ( sort keys %nodes ) {
+                    for my $ok ( sort keys %reachable ) {
                         next if $ok eq $k;
                         my $other = $nodes{$ok};
                         next unless $other->{name} eq $cspec->name;
