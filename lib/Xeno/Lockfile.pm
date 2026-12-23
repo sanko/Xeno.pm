@@ -82,6 +82,7 @@ class Xeno::Lockfile {
             my $sources   = $n->{sources} // [];
             my $opts      = $n->{options} // ( defined($r) ? $r->options : {} );
             my @dep_ekeys = map { $node_to_ekey{ $_->{key} } // () } ( $n->{edges} // [] )->@*;
+            my @priv_keys = map { $node_to_ekey{ $_->{key} } // () } grep { $_->{private} } ( $n->{edges} // [] )->@*;
             my @dep_digs  = ( $n->{dep_digests} // [] )->@*;
             $lock_entries{$ek} = {
                 name               => $n->{name},
@@ -97,8 +98,9 @@ class Xeno::Lockfile {
                 options            => { $opts->%* },
                 sources            => [ map { ref($_) eq 'HASH' ? {%$_} : $_ } @$sources ],
                 default_components => [ ( $n->{default_components} // [] )->@* ],
-                dependencies       => \@dep_ekeys,
-                dep_digests        => \@dep_digs
+                ( @priv_keys ? ( private_dependencies => \@priv_keys ) : () ),
+                dependencies => \@dep_ekeys,
+                dep_digests  => \@dep_digs
             };
         }
         return $class->new( schema_version => 1, requests => \@reqs, entries => \%lock_entries );
@@ -235,7 +237,8 @@ class Xeno::Lockfile {
                 my $norm = Xeno::Version->normalize_distro($spec_ver) // $spec_ver;
                 $spec_ver = eval { Xeno::Version::Constraint->parse($norm); $norm } // undef;
             }
-            my $node = {
+            my %priv_map = map { $_ => true } ( $e->{private_dependencies} // [] )->@*;
+            my $node     = {
                 key                => $ek,
                 name               => $e->{name},
                 role               => $role,
@@ -253,7 +256,7 @@ class Xeno::Lockfile {
                 edges              => [
                     map {
                         my $de = $active_entries{$_};
-                        { key => $_, role => ( $de->{role} // 'target' ), optional => false }
+                        { key => $_, role => ( $de->{role} // 'target' ), optional => false, private => ( $priv_map{$_} ? true : false ) }
                     } ( $e->{dependencies} // [] )->@*
                 ],
                 spec => Xeno::Spec->new(
