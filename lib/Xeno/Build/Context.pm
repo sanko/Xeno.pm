@@ -80,6 +80,7 @@ class Xeno::Build::Context {
     method is_windows ()  { $abi->is_windows }
     method is_apple ()    { $abi->is_apple }
     method is_darwin ()   { $abi->os eq 'macosx' }
+    method is_macos()     { $self->is_darwin; }
     method is_bsd ()      { $abi->is_bsd }
     method is_posix ()    { $abi->is_posix }
     method is_mingw ()    { $abi->is_mingw }
