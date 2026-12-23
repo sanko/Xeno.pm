@@ -1259,6 +1259,11 @@ class Xeno::Resolver v0.0.1 {
             }
             if ( defined $check_err ) {
                 chomp $check_err;
+                if ( my $fb = $self->_fallback_prebuilt_for_node( $node, \@warnings ) ) {
+                    $nodes{$k}     = $fb;
+                    $fallback_used = true;
+                    next;
+                }
                 die "Cannot build '$node->{name}' on host '$host_abi' (unsupported):\n  $check_err\n";
             }
             my $policy_err;
