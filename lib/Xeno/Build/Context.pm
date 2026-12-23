@@ -480,15 +480,15 @@ class Xeno::Build::Context {
         my @inc_dirs   = ( $effective->include_dirs, norm_args( $opts->{include_dirs} ) );
         my @comp_flags = (
             ( map { $is_msvc ? "/D$_" : "-D$_" } ( $effective->defines, norm_args( $opts->{defines} ) ) ),
-            $effective->cflags,
-            norm_args( $opts->{cflags} ),
+            ( $is_cxx ? () : ( $effective->cflags, norm_args( $opts->{cflags} ) ) ),
             norm_args( $opts->{cxflags} ),
-            ( $is_cxx ? norm_args( $opts->{cxxflags} ) : () )
+            ( $is_cxx ? ( norm_args( $opts->{cxxflags} ) ) : () )
         );
         my $static_link = $self->is_static;
         my @link_flags  = (
             ( map {"-L$_"} $effective->lib_dirs ),
             $effective->link_flags_list( msvc => $is_msvc, static => $static_link, os => $host_os, rpath => ( !$is_msvc && $host_os ne 'windows' ) ),
+            ( ( !$is_msvc && $host_os eq 'windows' ) ? ('-mconsole') : () ),
             norm_args( $opts->{ldflags} )
         );
         my $work = File::Spec->catdir( $build_dir, "xeno-snippet-$$-" . ++$SNIPPET_SEQ );
