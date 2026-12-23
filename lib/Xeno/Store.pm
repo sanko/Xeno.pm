@@ -360,9 +360,6 @@ class Xeno::Store v0.0.1 {
                 }
                 remove_tree($slot) if -e $slot;
                 Xeno::Util::ensure_parent_dir($slot);
-
-                # Write relocatable receipt inside stage_dir before atomic move
-                $self->write_slot_receipt( $stage_dir, $receipt, $slot );
                 _fixup_slot_shebangs( $stage_dir, $slot );
 
                 # Write relocatable receipt inside stage_dir before atomic move
