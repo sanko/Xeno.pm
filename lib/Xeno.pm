@@ -45,6 +45,11 @@ class Xeno v0.0.1 {
         $class->Exporter::export_to_level( 1, $class, @args );
     }
 
+    sub export {
+        require Exporter;
+        goto &Exporter::export;
+    }
+
     sub default ($class) {
         state $inst;
         return $inst //= $class->new;
@@ -230,7 +235,10 @@ class Xeno v0.0.1 {
     sub _collect_target_deps ( $root_key, $plan, $receipts ) {
         my ( %seen, @deps );
         $seen{$root_key} = true;
-        my @queue = grep { $_->{role} eq 'target' && !$_->{private} } ( $plan->{nodes}{$root_key}{edges} // [] )->@*;
+        my $root_node = $plan->{nodes}{$root_key};
+        my $root_static
+            = ( $root_node->{abi} && $root_node->{abi}->is_static ) || ( exists( $root_node->{options}{shared} ) && !$root_node->{options}{shared} );
+        my @queue = grep { $_->{role} eq 'target' && ( $root_static || !$_->{private} ) } ( $root_node->{edges} // [] )->@*;
         while ( my $e = shift @queue ) {
             my $ek = $e->{key};
             next if $seen{$ek}++;
@@ -243,7 +251,9 @@ class Xeno v0.0.1 {
                 $r = $r->for_components(@comps) if @comps && $r->has_components;
                 push @deps, $r;
             }
-            push @queue, grep { $_->{role} eq 'target' && !$_->{private} } ( $plan->{nodes}{$ek}{edges} // [] )->@*;
+            my $dnode   = $plan->{nodes}{$ek};
+            my $dstatic = ( $dnode->{abi} && $dnode->{abi}->is_static ) || ( exists( $dnode->{options}{shared} ) && !$dnode->{options}{shared} );
+            push @queue, grep { $_->{role} eq 'target' && ( ( $root_static && $dstatic ) || !$_->{private} ) } ( $dnode->{edges} // [] )->@*;
         }
         return @deps;
     }
@@ -360,7 +370,7 @@ class Xeno v0.0.1 {
     }
 
     sub xs_args_from_meta ( $first = undef, @rest ) {
-        my ( $self,      @args ) = defined($first) ? _dispatch( $first, @rest ) : ( __PACKAGE__->default );
+        my ( $self,      @args ) = defined($first) ? _dispatch( $first, @rest ) : ( __PACKAGE__->default, @rest );
         my ( $meta_path, %opts ) = _split_optional_path_and_opts(@args);
         $meta_path //= Xeno::Meta->find_meta('.') // die "No META.json or MYMETA.json found\n";
         my $meta      = Xeno::Meta->from_file($meta_path) // die "No 'x_xeno' section found in '$meta_path'\n";
@@ -397,7 +407,7 @@ class Xeno v0.0.1 {
     }
 
     sub mb_args_from_meta ( $first = undef, @rest ) {
-        my ( $self,      @args ) = defined($first) ? _dispatch( $first, @rest ) : ( __PACKAGE__->default );
+        my ( $self,      @args ) = defined($first) ? _dispatch( $first, @rest ) : ( __PACKAGE__->default, @rest );
         my ( $meta_path, %opts ) = _split_optional_path_and_opts(@args);
         $meta_path //= Xeno::Meta->find_meta('.') // die "No META.json or MYMETA.json found\n";
         my $meta      = Xeno::Meta->from_file($meta_path) // die "No 'x_xeno' section found in '$meta_path'\n";

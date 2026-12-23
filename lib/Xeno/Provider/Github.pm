@@ -251,7 +251,7 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
                     my $content_root
                         = ( @top == 1 && -d File::Spec->catdir( $extract, $top[0] ) ) ? File::Spec->catdir( $extract, $top[0] ) : $extract;
                     if ( !-d File::Spec->catdir( $content_root, 'bin' ) && $abi->is_apple ) {
-                        opendir my $adh, $content_root;
+                        opendir my ($adh), $content_root;
                         my @apps = $adh ? grep { /\.app\z/i && -d File::Spec->catdir( $content_root, $_, 'Contents', 'bin' ) } readdir($adh) : ();
                         closedir $adh                                                             if $adh;
                         $content_root = File::Spec->catdir( $content_root, $apps[0], 'Contents' ) if @apps == 1;

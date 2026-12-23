@@ -496,26 +496,26 @@ class Xeno::Fetch v0.0.1 {
                 };
                 unlink $tmp_tar if -f $tmp_tar;
                 return ()       if $ok;
-                if ( $format eq 'tar.xz' && eval { require IO::Uncompress::UnXz; 1 } ) {
-                    my $tmp_tar = "$dest_dir.xeno.$$." . ( ++$TMP_SEQ ) . '.tar';
-                    my $ok      = eval {
-                        IO::Uncompress::UnXz::unxz( $archive => $tmp_tar ) or die "unxz failed: $IO::Uncompress::UnXz::UnXzError\n";
-                        $self->_extract_tar( $tmp_tar, $dest_dir, $strip, $exclude_res );
-                        1;
-                    };
-                    unlink $tmp_tar if -f $tmp_tar;
-                    return ()       if $ok;
-                }
-                if ( $format eq 'tar.bz2' && eval { require IO::Uncompress::Bunzip2; 1 } ) {
-                    my $tmp_tar = "$dest_dir.xeno.$$." . ( ++$TMP_SEQ ) . '.tar';
-                    my $ok      = eval {
-                        IO::Uncompress::Bunzip2::bunzip2( $archive => $tmp_tar ) or die "bunzip2 failed: $IO::Uncompress::Bunzip2::Bunzip2Error\n";
-                        $self->_extract_tar( $tmp_tar, $dest_dir, $strip, $exclude_res );
-                        1;
-                    };
-                    unlink $tmp_tar if -f $tmp_tar;
-                    return ()       if $ok;
-                }
+            }
+            if ( $format eq 'tar.xz' && eval { require IO::Uncompress::UnXz; 1 } ) {
+                my $tmp_tar = "$dest_dir.xeno.$$." . ( ++$TMP_SEQ ) . '.tar';
+                my $ok      = eval {
+                    IO::Uncompress::UnXz::unxz( $archive => $tmp_tar ) or die "unxz failed: $IO::Uncompress::UnXz::UnXzError\n";
+                    $self->_extract_tar( $tmp_tar, $dest_dir, $strip, $exclude_res );
+                    1;
+                };
+                unlink $tmp_tar if -f $tmp_tar;
+                return ()       if $ok;
+            }
+            if ( $format eq 'tar.bz2' && eval { require IO::Uncompress::Bunzip2; 1 } ) {
+                my $tmp_tar = "$dest_dir.xeno.$$." . ( ++$TMP_SEQ ) . '.tar';
+                my $ok      = eval {
+                    IO::Uncompress::Bunzip2::bunzip2( $archive => $tmp_tar ) or die "bunzip2 failed: $IO::Uncompress::Bunzip2::Bunzip2Error\n";
+                    $self->_extract_tar( $tmp_tar, $dest_dir, $strip, $exclude_res );
+                    1;
+                };
+                unlink $tmp_tar if -f $tmp_tar;
+                return ()       if $ok;
             }
             if ( my $sevenz = find_bin( '7z', $os ) // find_bin( '7za', $os ) ) {
                 my $tmp_dir = "$dest_dir.xeno-7z.$$." . ( ++$TMP_SEQ );

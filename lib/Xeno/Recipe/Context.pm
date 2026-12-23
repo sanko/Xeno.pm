@@ -2,6 +2,7 @@ use v5.40;
 use experimental qw[class builtin];
 #
 class Xeno::Recipe::Context v0.0.1 {
+    use Config qw[%Config];
     use File::Basename;
     use File::Spec;
     use Xeno::ABI;
@@ -15,6 +16,10 @@ class Xeno::Recipe::Context v0.0.1 {
     field $recipe           : param : reader = undef;
     field $options          : param = {};
     field $explicit_options : param = {};
+    field $env              : param = undef;
+    field $cmd_runner       : param : reader = undef;
+    field $deps             : param = [];
+    field $tools            : param = [];
     field $requires         = [];
     field $requires_tool    = [];
     field $recommends       = [];
@@ -39,6 +44,7 @@ class Xeno::Recipe::Context v0.0.1 {
     field $source_vers      = [];
     field $source_dir_ov    = undef;
     field $_source_hook_ran = false;
+    field $_probe_dir       = undef;
     #
     ADJUST {
         $host_abi //= Xeno::ABI->host_abi;
@@ -46,9 +52,16 @@ class Xeno::Recipe::Context v0.0.1 {
         die "Context 'host_abi' must be a Xeno::ABI\n"        unless $host_abi isa Xeno::ABI;
         die "Context 'options' must be a HASH ref\n"          unless ref($options) eq 'HASH';
         die "Context 'explicit_options' must be a HASH ref\n" unless ref($explicit_options) eq 'HASH';
+        $env //= \%ENV;
+        die "Context 'env' must be a HASH ref\n" unless ref($env) eq 'HASH';
         $options          = { $options->%* };
         $explicit_options = { $explicit_options->%* };
+        $env              = { $env->%* };
+        $deps             = [ $deps->@* ];
+        $tools            = [ $tools->@* ];
     }
+    method name ()      { defined($recipe) ? $recipe->name : undef }
+    method kind ()      { defined($recipe) ? $recipe->kind : 'library' }
     method plat ()      { $abi->os }
     method os ()        { $abi->os }
     method arch ()      { $abi->arch }
@@ -282,6 +295,121 @@ class Xeno::Recipe::Context v0.0.1 {
         return $port if -e $port;
         return $direct;
     }
+    method env ()   { +{ $env->%* } }
+    method deps ()  { $deps->@* }
+    method tools () { $tools->@* }
+
+    method tool ($tool_name) {
+        for my $t ( $tools->@* ) {
+            return $t if $t->name eq $tool_name;
+        }
+        return undef;
+    }
+
+    method find_tool ($bin) {
+        return Xeno::Util::find_in_env_path( $bin, $env, $host_abi );
+    }
+
+    method tool_bin ( $tool_name, $bin = $tool_name ) {
+        if ( my $t = $self->tool($tool_name) ) {
+            my @bdirs = $t->bin_dirs;
+            if (@bdirs) {
+                my $sep = $host_abi->is_windows ? ';' : $Config{path_sep};
+                my $hit = Xeno::Util::find_in_env_path( $bin, { %$env, PATH => join( $sep, @bdirs ) }, $host_abi );
+                return $hit if defined $hit;
+            }
+        }
+        return $self->find_tool($bin);
+    }
+
+    method has_tool (@names) {
+        for my $n (@names) {
+            return true if defined( $self->tool($n) ) || defined( $self->find_tool($n) );
+        }
+        return false;
+    }
+
+    method _with_probe_env (%ov) {
+        my $ctx = __CLASS__->new(
+            abi              => $abi,
+            host_abi         => $host_abi,
+            version          => $version,
+            source           => $source,
+            recipe           => $recipe,
+            options          => $options,
+            explicit_options => $explicit_options,
+            env              => exists $ov{env}        ? $ov{env}        : $env,
+            cmd_runner       => exists $ov{cmd_runner} ? $ov{cmd_runner} : $cmd_runner,
+            deps             => exists $ov{deps}       ? $ov{deps}       : $deps,
+            tools            => exists $ov{tools}      ? $ov{tools}      : $tools
+        );
+        $ctx->add_cflags(@$cflags)             if @$cflags;
+        $ctx->add_cxxflags(@$cxxflags)         if @$cxxflags;
+        $ctx->add_defines(@$defines)           if @$defines;
+        $ctx->add_ldflags(@$ldflags)           if @$ldflags;
+        $ctx->add_frameworks(@$frameworks)     if @$frameworks;
+        $ctx->add_libs(@$libs)                 if @$libs;
+        $ctx->add_syslinks(@$syslinks)         if @$syslinks;
+        $ctx->add_include_dirs(@$include_dirs) if @$include_dirs;
+        $ctx->add_linkdirs(@$linkdirs)         if @$linkdirs;
+        $ctx->add_rpathdirs(@$rpathdirs)       if @$rpathdirs;
+        $ctx->add_linkgroups(@$link_groups)    if @$link_groups;
+        $ctx->set_policy( $_, $policies->{$_} ) for keys %$policies;
+        return $ctx;
+    }
+
+    method _build_probe_ctx () {
+        require File::Temp;
+        require Xeno::Build::Context;
+        require Xeno::Receipt;
+        $_probe_dir //= File::Temp->newdir();
+        my $tmp_root = $_probe_dir->dirname;
+        my $r_name   = $self->name // 'recipe';
+        my $r_kind   = $self->kind;
+        my $dummy    = Xeno::Receipt->new(
+            name         => $r_name,
+            version      => $version,
+            kind         => $r_kind,
+            source       => 'sandbox',
+            abi_key      => $abi->abi_key($r_kind),
+            prefix       => $tmp_root,
+            include_dirs => [ $include_dirs->@* ],
+            lib_dirs     => [ $linkdirs->@* ],
+            defines      => [ $defines->@* ],
+            cflags       => [ $cflags->@* ],
+            ldflags      => [ $ldflags->@* ],
+            frameworks   => [ $frameworks->@* ],
+            libs         => [ $libs->@*, $syslinks->@* ],
+            link_groups  => [ $link_groups->@* ]
+        );
+        return Xeno::Build::Context->new(
+            abi         => $abi,
+            host_abi    => $host_abi,
+            name        => $r_name,
+            version     => $version,
+            kind        => $r_kind,
+            src_dir     => $tmp_root,
+            build_dir   => $tmp_root,
+            stage_dir   => $tmp_root,
+            prefix      => $tmp_root,
+            options     => $options,
+            deps        => $deps,
+            tools       => $tools,
+            env         => $env,
+            cmd_runner  => $cmd_runner,
+            policies    => $policies,
+            receipt     => $dummy,
+            strict_test => true
+        );
+    }
+    method check_csnippets   (@args) { $self->_build_probe_ctx->check_csnippets(@args) }
+    method check_cxxsnippets (@args) { $self->_build_probe_ctx->check_cxxsnippets(@args) }
+    method has_cincludes     (@args) { $self->_build_probe_ctx->has_cincludes(@args) }
+    method has_cxxincludes   (@args) { $self->_build_probe_ctx->has_cxxincludes(@args) }
+    method has_cfuncs        (@args) { $self->_build_probe_ctx->has_cfuncs(@args) }
+    method has_cxxfuncs      (@args) { $self->_build_probe_ctx->has_cxxfuncs(@args) }
+    method has_ctypes        (@args) { $self->_build_probe_ctx->has_ctypes(@args) }
+    method has_cxxtypes      (@args) { $self->_build_probe_ctx->has_cxxtypes(@args) }
     #
     method _source_urls ()          { $source_urls->@* }
     method _source_vers ()          { $source_vers->@* }

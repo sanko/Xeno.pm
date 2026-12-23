@@ -18,10 +18,17 @@ class Xeno::Provider::Conda v0.0.1 : isa(Xeno::Provider) {
         my $os   = $abi->os;
         my $arch = $abi->arch;
         if ( $os eq 'linux' ) {
-            return $arch eq 'a64' ? 'linux-aarch64' : 'linux-64';
+            return
+                $arch eq 'a64'     ? 'linux-aarch64' :
+                $arch eq 'a32'     ? 'linux-armv7l' :
+                $arch eq 'x86'     ? 'linux-32' :
+                $arch eq 'ppc64le' ? 'linux-ppc64le' :
+                $arch eq 'r64'     ? 'linux-riscv64' :
+                $arch eq 's390x'   ? 'linux-s390x' :
+                'linux-64';
         }
         elsif ( $os eq 'windows' ) {
-            return $arch eq 'a64' ? 'win-arm64' : 'win-64';
+            return $arch eq 'a64' ? 'win-arm64' : $arch eq 'x86' ? 'win-32' : 'win-64';
         }
         elsif ( $os =~ /\A(?:macosx|darwin)\z/ ) {
             return $arch eq 'a64' ? 'osx-arm64' : 'osx-64';
@@ -65,9 +72,18 @@ class Xeno::Provider::Conda v0.0.1 : isa(Xeno::Provider) {
         elsif ( ref($data) eq 'ARRAY' ) {
             @records = @$data;
         }
+        my $abi  = $self->normalize_abi( $opts{abi} );
+        my $plat = conda_platform_for($abi);
         my %versions;
         my %rec_by_ver;
         for my $r (@records) {
+            next unless ref($r) eq 'HASH';
+            if ( defined( $r->{name} ) && lc( $r->{name} ) ne lc( $spec->name ) ) {
+                next;
+            }
+            if ( defined( $r->{subdir} ) && $r->{subdir} ne '' && defined $plat ) {
+                next unless $r->{subdir} eq $plat || $r->{subdir} eq 'noarch';
+            }
             my $v = $r->{version};
             next unless defined $v && $v =~ /\S/;
             $versions{$v} = true;
@@ -75,7 +91,6 @@ class Xeno::Provider::Conda v0.0.1 : isa(Xeno::Provider) {
         }
         my $best     = $self->select_best_version( $spec, keys %versions ) // return undef;
         my $best_rec = $rec_by_ver{$best}                                  // {};
-        my $abi      = $self->normalize_abi( $opts{abi} );
         return Xeno::Receipt->new(
             name        => $spec->name,
             version     => $best,

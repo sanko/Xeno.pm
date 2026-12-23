@@ -656,7 +656,7 @@ class Xeno::Build::Context {
     method _has_includes ( $is_cxx, $includes, %opts ) {
         my @incs = ref($includes) eq 'ARRAY' ? @$includes : ($includes);
         my $code = join( '', map {"#include <$_>\n"} @incs ) . "int main(void) { return 0; }\n";
-        return eval { $self->_check_snippets( $is_cxx, $code, %opts, compile_only => 1 ); 1 } ? true : false;
+        return eval { $self->_check_snippets( $is_cxx, $code, %opts, compile_only => 1, strict => ( $opts{strict} // true ) ); 1 } ? true : false;
     }
     method has_cincludes   ( $includes, %opts ) { $self->_has_includes( false, $includes, %opts ) }
     method has_cxxincludes ( $includes, %opts ) { $self->_has_includes( true,  $includes, %opts ) }
@@ -685,7 +685,7 @@ class Xeno::Build::Context {
         delete $call{includes};
 
         # Function checks need linking to confirm the symbol exists.
-        return eval { $self->_check_snippets( $is_cxx, $code, %call, link => 1 ); 1 } ? true : false;
+        return eval { $self->_check_snippets( $is_cxx, $code, %call, link => 1, strict => ( $opts{strict} // true ) ); 1 } ? true : false;
     }
     method has_cfuncs   ( $funcs, %opts ) { $self->_has_funcs( false, $funcs, %opts ) }
     method has_cxxfuncs ( $funcs, %opts ) { $self->_has_funcs( true,  $funcs, %opts ) }
@@ -698,7 +698,7 @@ class Xeno::Build::Context {
         my $code  = $hdr . "int main(void) {\n${body}    return 0;\n}\n";
         my %call  = %opts;
         delete $call{includes};
-        return eval { $self->_check_snippets( $is_cxx, $code, %call, compile_only => 1 ); 1 } ? true : false;
+        return eval { $self->_check_snippets( $is_cxx, $code, %call, compile_only => 1, strict => ( $opts{strict} // true ) ); 1 } ? true : false;
     }
     method has_ctypes   ( $types, %opts ) { $self->_has_types( false, $types, %opts ) }
     method has_cxxtypes ( $types, %opts ) { $self->_has_types( true,  $types, %opts ) }

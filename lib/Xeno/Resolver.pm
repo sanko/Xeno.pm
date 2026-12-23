@@ -1261,7 +1261,16 @@ class Xeno::Resolver v0.0.1 {
             }
             my $check_err;
             if ( defined($recipe) && defined( $recipe->check_hook ) ) {
-                eval { $recipe->check_hook->( $eval->{context} ); 1 } or $check_err = $@;
+                my @resolved_deps = grep {defined}
+                    map { $nodes{ $_->{key} }{receipt} } grep { $_->{role} eq 'target' && exists $nodes{ $_->{key} } } ( $node->{edges} // [] )->@*;
+                my @resolved_tools = grep {defined}
+                    map { $nodes{ $_->{key} }{receipt} } grep { $_->{role} eq 'tool' && exists $nodes{ $_->{key} } } ( $node->{edges} // [] )->@*;
+                my $chk_ctx = $eval->{context}->_with_probe_env(
+                    ( defined($cmd_runner) ? ( cmd_runner => $cmd_runner ) : () ),
+                    deps  => \@resolved_deps,
+                    tools => \@resolved_tools
+                );
+                eval { $recipe->check_hook->($chk_ctx); 1 } or $check_err = $@;
             }
             if ( defined $check_err ) {
                 chomp $check_err;

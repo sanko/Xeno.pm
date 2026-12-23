@@ -549,7 +549,6 @@ class Xeno::Recipe v0.0.1 {
                 ) {
                     unshift @{ $CURRENT_DEF->{$k} }, $b->{$k}->@*;
                 }
-                $CURRENT_DEF->{components}{$_} //= $b->{components}{$_} for $b->{component_order}->@*;
                 my @inherited_comps = grep { !exists $CURRENT_DEF->{components}{$_} } $b->{component_order}->@*;
                 $CURRENT_DEF->{components}{$_} //= $b->{components}{$_} for $b->{component_order}->@*;
                 unshift @{ $CURRENT_DEF->{component_order} }, @inherited_comps;

@@ -65,8 +65,14 @@ class Xeno::Store v0.0.1 {
         for my $from (@$from_list) {
             next unless defined $from && $from ne '';
             ( my $from_fwd = $from ) =~ s{\\}{/}g;
-            $out =~ ( $is_win ? s/\Q$from\E(?=[\\\/:; \t"']|\z)/$to/gi     : s/\Q$from\E(?=[\\\/:; \t"']|\z)/$to/g );
-            $out =~ ( $is_win ? s/\Q$from_fwd\E(?=[\\\/:; \t"']|\z)/$to/gi : s/\Q$from_fwd\E(?=[\\\/:; \t"']|\z)/$to/g ) if $from_fwd ne $from;
+            if ($is_win) {
+                $out =~ s/\Q$from\E(?=[\\\/:; \t"']|\z)/$to/gi;
+                $out =~ s/\Q$from_fwd\E(?=[\\\/:; \t"']|\z)/$to/gi if $from_fwd ne $from;
+            }
+            else {
+                $out =~ s/\Q$from\E(?=[\\\/:; \t"']|\z)/$to/g;
+                $out =~ s/\Q$from_fwd\E(?=[\\\/:; \t"']|\z)/$to/g if $from_fwd ne $from;
+            }
         }
         return $out;
     }
