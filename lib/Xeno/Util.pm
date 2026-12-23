@@ -191,7 +191,8 @@ package Xeno::Util v0.0.1 {
     sub write_bytes ( $path, $bytes ) {
         ensure_parent_dir($path);
         my $mode = -e $path ? ( stat($path) )[2] & 07777 : undef;
-        my $tmp  = "$path.tmp.$$." . ( ++$TMP_SEQ );
+        remove_tree($path) if -d $path;
+        my $tmp = "$path.tmp.$$." . ( ++$TMP_SEQ );
         eval {
             open my $fh, '>:raw', $tmp or die "Failed to open '$tmp' for writing: $!\n";
             print {$fh} ( $bytes // '' ) or die "Failed to write '$tmp': $!\n";

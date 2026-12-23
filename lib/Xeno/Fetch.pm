@@ -312,8 +312,9 @@ class Xeno::Fetch v0.0.1 {
     }
 
     method _extract_tar ( $archive, $dest_dir, $strip, $exclude_res = [] ) {
-        my $tar = Archive::Tar->new;
-        $tar->read($archive) or die "Failed to read tar archive '$archive': " . ( $tar->error // 'unknown error' ) . "\n";
+        my $tar     = Archive::Tar->new;
+        my $read_ok = eval { $tar->read($archive) };
+        return $self->_extract_external( $archive, $dest_dir, 'tar', $strip, $exclude_res ) unless $read_ok;
         my @extracted;
         for my $entry ( $tar->get_files ) {
             next if _is_excluded( $entry->full_path, undef, $exclude_res );
@@ -321,7 +322,7 @@ class Xeno::Fetch v0.0.1 {
             next unless defined $rel;
             next if _is_excluded( $entry->full_path, $rel, $exclude_res );
             my $out = File::Spec->catfile( $dest_dir, $rel );
-            if ( $entry->is_dir ) {
+            if ( $entry->is_dir || ( -d $out && !-f $out ) ) {
                 Xeno::Util::ensure_dir($out);
             }
             elsif ( $entry->is_symlink ) {
@@ -336,6 +337,7 @@ class Xeno::Fetch v0.0.1 {
                 push @extracted, $rel;
             }
             elsif ( $entry->is_file ) {
+                next if -d $out;
                 Xeno::Util::write_bytes( $out, $entry->get_content );
                 if ( !Xeno::Util::is_windows_os($os) && defined $entry->mode ) {
                     chmod( $entry->mode & 0777, $out );
