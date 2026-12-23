@@ -520,6 +520,7 @@ class Xeno::Receipt v0.0.1 {
             dependencies      => $dependencies,
             env               => $env,
             components        => $components,
+            link_groups       => [ map { ref($_) eq 'ARRAY' ? [ $_->@* ] : $_ } $link_groups->@* ],
             active_components => [ sort keys %visited ]
         );
     }
