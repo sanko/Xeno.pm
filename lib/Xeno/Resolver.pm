@@ -874,7 +874,7 @@ class Xeno::Resolver v0.0.1 {
         }
         if ( !defined $prov && @$fallback_providers ) {
             for my $fp (@$fallback_providers) {
-                next if $role eq 'tool' && $fp eq $name;
+                next if defined($name) && defined($fp) && $role eq 'tool' && $fp eq $name;
                 my $cand = $self->_try_provider_node( $fp, $name, $role, $abi, $con, $exp_opts, $req->{key}, $kind, {}, false );
                 return $cand if defined $cand;
             }

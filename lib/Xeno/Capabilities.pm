@@ -46,11 +46,12 @@ class Xeno::Capabilities v0.0.1 {
     }
 
     method find_first (@names) {
-        for my $n (@names) {
+        for my $n ( grep { defined && length } @names ) {
+            ;
             my $hit = $self->find_tool($n);
             return wantarray ? ( $hit, $n ) : $hit if defined $hit;
         }
-        return wantarray ? ( undef, undef ) : undef;
+        return wantarray ? () : undef;
     }
 
     method _cbuilder_probe ($want_cxx) {
