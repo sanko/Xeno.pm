@@ -96,10 +96,10 @@ class Xeno::Repo v0.0.1 {
         elsif ($use_default_paths) {
             $repos = [
                 {   name    => 'default',
-                    url     => $ENV{XENO_REPO_URL}    // 'https://github.com/xenofiles/packages.git',
+                    url     => $ENV{XENO_REPO_URL}    // $DEFAULT_REPO_URL,
                     branch  => $ENV{XENO_REPO_BRANCH} // 'main',
                     rev     => $ENV{XENO_REPO_REV},
-                    raw_url => $ENV{XENO_RAW_URL} // 'https://raw.githubusercontent.com/xenofiles/recipes/refs/heads/main'
+                    raw_url => $ENV{XENO_RAW_URL} // $DEFAULT_RAW_URL
                 }
             ];
         }
