@@ -4,11 +4,11 @@ use experimental qw[class builtin];
 class Xeno::Repo v0.0.1 {
     use File::Basename qw[basename];
     use File::Path qw[make_path remove_tree];
-    use File::Spec ();
+    use File::Spec;
     use Xeno::Fetch;
-    use Xeno::Recipe  ();
-    use Xeno::Util    ();
-    use Xeno::Version ();
+    use Xeno::Recipe;
+    use Xeno::Util;
+    use Xeno::Version;
     #
     my $DEFAULT_REPO_URL = 'https://github.com/xenofiles/packages.git';
     my $DEFAULT_RAW_URL  = 'https://raw.githubusercontent.com/xenofiles/packages/refs/heads/main';
