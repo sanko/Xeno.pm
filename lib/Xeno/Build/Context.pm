@@ -536,11 +536,14 @@ class Xeno::Build::Context {
             my $do_run = $opts->{run} // $opts->{tryrun} // false;
 
             # Default to compile-only: most snippet checks don't define main(); link/run only when requested.
-            my $do_link = $opts->{link} // ( $do_run ? true : !( $opts->{compile_only} // true ) );
+            my $do_link    = $opts->{link} // ( $do_run ? true : !( $opts->{compile_only} // true ) );
+            my @extra_incs = ref( $opts->{includes} ) eq 'ARRAY' ? $opts->{includes}->@* :
+                ( defined( $opts->{includes} ) && $opts->{includes} ne '' ? ( $opts->{includes} ) : () );
+            my $inc_hdr = join( '', map { /\A["<]/ ? "#include $_\n" : "#include <$_>\n" } grep { defined && $_ ne '' } @extra_incs );
             for my $sname ( sort keys $snippets->%* ) {
                 ( my $safe = $sname ) =~ s{[^A-Za-z0-9_.-]}{_}g;
                 my $src_file = File::Spec->catfile( $work, "$safe.$ext" );
-                Xeno::Util::write_bytes( $src_file, $snippets->{$sname} );
+                Xeno::Util::write_bytes( $src_file, $inc_hdr . $snippets->{$sname} );
                 my $obj = $cb->compile(
                     source               => $src_file,
                     'C++'                => ( $is_cxx ? 1 : 0 ),
