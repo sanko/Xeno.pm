@@ -250,6 +250,12 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
                     };
                     my $content_root
                         = ( @top == 1 && -d File::Spec->catdir( $extract, $top[0] ) ) ? File::Spec->catdir( $extract, $top[0] ) : $extract;
+                    if ( !-d File::Spec->catdir( $content_root, 'bin' ) && $abi->is_apple ) {
+                        opendir my $adh, $content_root;
+                        my @apps = $adh ? grep { /\.app\z/i && -d File::Spec->catdir( $content_root, $_, 'Contents', 'bin' ) } readdir($adh) : ();
+                        closedir $adh                                                             if $adh;
+                        $content_root = File::Spec->catdir( $content_root, $apps[0], 'Contents' ) if @apps == 1;
+                    }
                     my $has_bin_dir     = -d File::Spec->catdir( $content_root, 'bin' );
                     my $has_runtime_dir = grep { -d File::Spec->catdir( $content_root, $_ ) } qw[core modules platforms winenv lib share];
                     my $has_root_exe    = -f File::Spec->catfile( $content_root, $short ) || -f File::Spec->catfile( $content_root, "$short.exe" );
