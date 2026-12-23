@@ -315,6 +315,17 @@ class Xeno::Store v0.0.1 {
                 }
                 else {
                     # POSIX scripts: rewrite shebangs pointing to stage_dir
+                    open my $fh, '<:raw', $path or next;
+                    my $magic = '';
+                    my $n     = read( $fh, $magic, 2 );
+                    if ( !$n || $magic ne '#!' ) {
+                        close $fh;
+                        next;
+                    }
+                    local $/ = "\n";
+                    my $rest = <$fh>;
+                    close $fh;
+                    next unless defined $rest && index( $magic . $rest, $stage_dir ) >= 0;
                     my $content = eval { Xeno::Util::read_bytes($path) } // next;
                     if ( $content =~ /\A(#!.+?\r?\n)/ ) {
                         my $line = $1;
