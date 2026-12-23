@@ -914,8 +914,9 @@ class Xeno::CLI v0.0.1 {
         if ( $ux->is_interactive && !$flags->{force} && !$flags->{json} ) {
             $ux->task_reset();
             for my $k ( $plan->{order}->@* ) {
-                my $n = $plan->{nodes}{$k};
-                $ux->task_add( $n->{name}, "$n->{name}\@" . ( $n->{version} // 'latest' ) );
+                my $n   = $plan->{nodes}{$k};
+                my $tag = ( ( $n->{role} // 'target' ) eq 'tool' ) ? ' [tool]' : '';
+                $ux->task_add( $n->{key} // $n->{name}, "$n->{name}\@" . ( $n->{version} // 'latest' ) . $tag );
             }
             $built = $builder->build_plan(
                 $plan,
@@ -924,9 +925,16 @@ class Xeno::CLI v0.0.1 {
                 skip_test => $flags->{skip_test},
                 %plan_extra,
                 on_event => sub ( $event, $node, $detail = '' ) {
-                    if    ( $event eq 'start' ) { $ux->task_update( $node->{name}, 'run',  "[$detail]" ); }
-                    elsif ( $event eq 'pass' )  { $ux->task_update( $node->{name}, 'pass', $detail ); }
-                    elsif ( $event eq 'fail' )  { $ux->task_pause(); $ux->task_update( $node->{name}, 'fail', $detail ); }
+                    my $tid = $node->{key} // $node->{name};
+                    if    ( $event eq 'start' ) { $ux->task_update( $tid, 'run',  "[$detail]" ); }
+                    elsif ( $event eq 'pass' )  { $ux->task_update( $tid, 'pass', $detail ); }
+                    elsif ( $event eq 'fail' ) {
+                        $ux->task_pause();
+                        $ux->task_update( $tid, 'fail', $detail );
+                        $ux->task_render();
+                        $ux->task_finish();
+                        return;
+                    }
                     elsif ( $event eq 'log' ) {
                         $ux->task_log($detail);
                         if ( $detail eq 'building artifacts...' ) {
@@ -1318,14 +1326,10 @@ class Xeno::CLI v0.0.1 {
         my $spec_opts = $parsed{spec_opts};
         my $json      = $parsed{flags}{json};
         die "Usage: xeno env [--shell sh|fish|pwsh|cmd] [--json] [options] <spec>...\n" unless @args;
-
-        if ( @args >= 2 && $args[1] !~ /[\@:\[]/ && $args[1] !~ /\A\+/ && $args[1] !~ /\A-/ ) {
-            my $spec = shift @args;
-            return $self->cmd_exec( $session, $spec, '--', @args );
-        }
         my $eff_ses = $self->_session_for( $session, $spec_opts );
         my ( undef, $merged, $delta ) = $eff_ses->env_for( \@args, $spec_opts->%* );
         my $chosen = $all_vars ? $merged : $delta;
+
         if ($json) {
             $self->_out( json_encode($chosen) );
             return 0;
@@ -1829,13 +1833,13 @@ class Xeno::CLI v0.0.1 {
         if ( -f $out_file && !$force ) {
             die "Recipe file '$out_file' already exists. Pass --force to overwrite.\n";
         }
-        my $code = "use v5.40;\nuse File::Spec ();\nuse Xeno::Recipe;\n\n";
+        my $code = "use File::Spec ();\nuse xenofile;\n\n";
         $code .= "name '$name';\n";
-        $code .= "kind '$kind';\n"                                  if $kind ne 'library';
-        $code .= "description '" . ( $desc =~ s/'/\\'/gr ) . "';\n" if defined $desc;
-        $code .= "license '$license';\n"                            if defined $license;
-        $code .= "github '$github';\n"                              if defined $github;
-        $code .= "driver '$driver';\n"                              if defined $driver && $driver ne 'custom';
+        $code .= "kind '$kind';\n"                                         if $kind ne 'library';
+        $code .= "description '" . ( $desc =~ s/([\\'])/\\$1/gr ) . "';\n" if defined $desc;
+        $code .= "license '$license';\n"                                   if defined $license;
+        $code .= "github '$github';\n"                                     if defined $github;
+        $code .= "driver '$driver';\n"                                     if defined $driver && $driver ne 'custom';
         $code .= "\n";
 
         if ( defined $url ) {
@@ -1934,8 +1938,12 @@ class Xeno::CLI v0.0.1 {
         my @targets = @args;
 
         if ( !@targets ) {
+            my $lib_ak = $eff_ses->target_abi->abi_key('library');
+            my $bin_ak = $eff_ses->target_abi->abi_key('binary');
             my %seen_spec;
             for my $rt ( $eff_ses->store->list_roots ) {
+                my $rak = $rt->{abi_key};
+                next if defined $rak && $rak ne '' && $rak ne 'noarch' && $rak ne $lib_ak && $rak ne $bin_ak;
                 my $sp = $rt->{spec} // $rt->{name} // next;
                 next if $seen_spec{$sp}++;
                 push @targets, $sp;
