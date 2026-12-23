@@ -2,8 +2,9 @@ use v5.40;
 use experimental qw[class builtin];
 #
 class Xeno::Provider v0.0.1 {
-    use File::Spec ();
-    use Xeno::Util ();
+    use File::Basename qw[dirname];
+    use File::Spec;
+    use Xeno::Util;
     #
     field $cmd_runner  : param : reader = undef;
     field $bin_path    : param : reader = undef;

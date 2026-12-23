@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 class Xeno::Tool::Cmake v0.0.1 {
-    use File::Spec ();
+    use File::Spec;
     use Xeno::Util qw[find_in_env_path];
     my sub norm_opt_list ($v) {
         return () unless defined $v;

@@ -194,7 +194,7 @@ class Xeno::Fetch v0.0.1 {
                         }
                         else {
                             my $extra = $is_ssl_gap ? ' (IO::Socket::SSL is missing and no curl/wget/fetch/powershell fallback succeeded)' : '';
-                            die "Failed to download '$url': HTTP " . ( $res->{status} // '?' . ' ' . ( $res->{reason} // '' ) ) . "$extra\n";
+                            die "Failed to download '$url': HTTP " . ( $res->{status} // '?' ) . ' ' . ( $res->{reason} // '' ) . "$extra\n";
                         }
                     }
                 }
