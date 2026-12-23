@@ -1281,7 +1281,7 @@ class Xeno::Recipe v0.0.1 {
             my $t = $pr->{type};
             if    ( $t eq 'requires' )      { $ctx->add_requires( $pr->{spec}, ( $pr->{private} ? ( private => true ) : () ) ) }
             elsif ( $t eq 'requires_tool' ) { $ctx->add_requires_tool( $pr->{spec} ) }
-            elsif ( $t eq 'recommends' )    { $ctx->add_recommends( $pr->{spec} ) }
+            elsif ( $t eq 'recommends' )    { $ctx->add_recommends( $pr->{spec}, ( $pr->{private} ? ( private => true ) : () ) ) }
             elsif ( $t eq 'conflicts' )     { $ctx->add_conflicts( $pr->{spec} ) }
         }
         my $patches  = $self->resolve_patches( $ver, $ctx );

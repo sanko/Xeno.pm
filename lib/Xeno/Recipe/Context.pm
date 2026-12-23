@@ -228,12 +228,19 @@ class Xeno::Recipe::Context v0.0.1 {
     }
     method add_tool (@args) { $self->add_requires_tool(@args) }
 
-    method add_recommends (@specs) {
-        push @$recommends, map { $_ isa Xeno::Spec ? $_ : Xeno::Spec->parse($_) } @specs;
+    method add_recommends (@args) {
+        my ( $specs, $private ) = parse_dep_args(@args);
+        push @$recommends, @$specs;
+        if ($private) {
+            $private_deps->{ $_->name } = true for @$specs;
+        }
+        return $self;
     }
 
-    method add_conflicts (@specs) {
-        push @$conflicts, map { $_ isa Xeno::Spec ? $_ : Xeno::Spec->parse($_) } @specs;
+    method add_conflicts (@args) {
+        my ($specs) = parse_dep_args(@args);
+        push @$conflicts, @$specs;
+        return $self;
     }
     method add_cflags       (@v)       { push @$cflags,       @v; $self }
     method add_cxxflags     (@v)       { push @$cxxflags,     @v; $self }
