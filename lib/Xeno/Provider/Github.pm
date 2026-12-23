@@ -204,7 +204,10 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
             my $dst = File::Spec->catfile( $stage_bin, $e );
             next if $seen->{$dst}++;
             copy( $p, $dst ) or die "Failed to copy '$p' to '$dst': $!\n";
-            chmod 0755, $dst if $^O ne 'MSWin32' && $is_exec;
+
+            if ( $^O ne 'MSWin32' && $is_exec ) {
+                chmod( 0755, $dst ) == 1 or die "Failed to chmod '$dst': $!\n";
+            }
         }
         return;
     }

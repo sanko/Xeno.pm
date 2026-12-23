@@ -125,7 +125,9 @@ package Xeno::Util v0.0.1 {
             elsif ( -f $sp ) {
                 copy( $sp, $dp ) or die "Cannot copy '$sp' to '$dp': $!\n";
                 my $mode = ( stat($sp) )[2];
-                chmod( $mode & 0777, $dp ) if defined $mode && !is_windows_os($^O);
+                if ( defined $mode && !is_windows_os($^O) ) {
+                    chmod( $mode & 0777, $dp ) == 1 or die "Cannot chmod '$dp': $!\n";
+                }
             }
         }
     }
