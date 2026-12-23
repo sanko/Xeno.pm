@@ -510,8 +510,9 @@ class Xeno::Build::Context {
                     return 1;
                 }
             }
-            my $ext     = $is_cxx ? 'cpp' : 'c';
-            my $do_run  = $opts->{run}  // $opts->{tryrun} // false;
+            my $ext    = $is_cxx ? 'cpp' : 'c';
+            my $do_run = $opts->{run} // $opts->{tryrun} // false;
+
             # Default to compile-only: most snippet checks don't define main(); link/run only when requested.
             my $do_link = $opts->{link} // ( $do_run ? true : !( $opts->{compile_only} // true ) );
             for my $sname ( sort keys $snippets->%* ) {
@@ -569,7 +570,10 @@ class Xeno::Build::Context {
             1;
         };
         my $err = $@;
-        chdir($orig_cwd);
+        if ( !chdir($orig_cwd) ) {
+            die $err unless $ok;
+            die "Cannot restore cwd '$orig_cwd': $!\n";
+        }
         die $err unless $ok;
         die "Failed to execute '$exe': $!\n" if $rc == -1;
         die 'Command failed (exit ' . ( $rc >> 8 ) . "): @cmd\n" unless $rc == 0;
@@ -679,6 +683,7 @@ class Xeno::Build::Context {
         my $code = $hdr . "int main(void) {\n${body}    return 0;\n}\n";
         my %call = %opts;
         delete $call{includes};
+
         # Function checks need linking to confirm the symbol exists.
         return eval { $self->_check_snippets( $is_cxx, $code, %call, link => 1 ); 1 } ? true : false;
     }
