@@ -45,11 +45,6 @@ class Xeno v0.0.1 {
         $class->Exporter::export_to_level( 1, $class, @args );
     }
 
-    sub export {
-        require Exporter;
-        goto &Exporter::export;
-    }
-
     sub default ($class) {
         state $inst;
         return $inst //= $class->new;
