@@ -405,9 +405,17 @@ class Xeno::Build {
                 $make_val = ( defined($found) && lc($found) eq lc($make) ) ? $b : ( $make =~ s{\\}{/}gr );
             }
             $ctx->set_env( 'MAKE', $make_val ) if defined($make_val) && $make_val ne '';
+            my $run_dir = ( $opts{in_source} // $src_meta->{in_source} ) ? $src_root : $ctx->build_dir;
+            make_path($run_dir) unless -d $run_dir;
+            my $configure_arg = $configure;
+            if ( $ctx->host_abi->is_windows ) {
+                my $rel = File::Spec->abs2rel( $configure, $run_dir );
+                $rel =~ s{\\}{/}g;
+                $configure_arg = $rel;
+            }
             my @cfg = (
                 $sh_arg,
-                $configure,
+                $configure_arg,
                 '--prefix=' . $stage_sh,
                 '--libdir=' . $libdir_sh,
                 ( $ctx->is_shared ? ( '--enable-shared', '--disable-static' ) : ( '--disable-shared', '--enable-static' ) ),
@@ -417,8 +425,6 @@ class Xeno::Build {
                 $self->_eval_driver_args( $driver_args, $ctx ),
                 norm_opt_list( $opts{configs} )
             );
-            my $run_dir = ( $opts{in_source} // $src_meta->{in_source} ) ? $src_root : $ctx->build_dir;
-            make_path($run_dir) unless -d $run_dir;
             $ctx->run_in( $run_dir, @cfg );
             my @mk_vars = ( ( defined($make_val) && $make_val ne '' ) ? ("MAKE=$make_val") : () );
             push @mk_vars, "SHELL=$sh_arg" if $ctx->host_abi->is_windows && $has_win_sh;
