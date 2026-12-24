@@ -114,6 +114,35 @@ Defaults to C<[]>.
 
 =back
 
+=head2 C<run_all( $ctx, $driver_args, %opts )>
+
+    $mk->run_all( $ctx, { OPTIM => '-O2' }, no_install => false );
+
+Applies compiler/linker environment flags (plus C<MSVC> / C<zig cc> environments when needed) and runs C<build()>,
+followed by C<install()> unless C<no_install> is true (in C<%opts> or on C<< $ctx->source >>). Returns true on
+success.
+
+Expected parameters:
+
+=over
+
+=item C<$ctx> - Required L<Xeno::Build::Context>.
+
+=item C<$driver_args> - Optional extra arguments/variables (arrayref, hashref of C<KEY =E<gt> value> pairs, coderef
+receiving C<$ctx>, or single scalar).
+
+=item C<configs> - Optional extra flag string or arrayref appended after C<$driver_args>.
+
+=item C<no_install> - Optional boolean skipping the C<install()> step. Defaults to false.
+
+=item C<cflags>, C<cxxflags>, C<cxflags>, C<ldflags> - Optional extra compiler/linker flags (string or arrayref)
+merged into environment vars alongside flags already on C<$ctx>.
+
+=item C<%opts> - Optional flags forwarded to C<build()> and C<install()> (C<dir>, C<subdir>, C<makefile>, C<verbose>,
+C<jobs>, C<no_prefix>).
+
+=back
+
 =head1 SEE ALSO
 
 L<Xeno::Build>, L<Xeno::Build::Context>, L<Xeno::Tool::Cmake>, L<Xeno::Capabilities>

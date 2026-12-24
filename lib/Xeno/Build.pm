@@ -351,6 +351,7 @@ class Xeno::Build {
         return Xeno::Tool::Autotools->new->run_all( $ctx, $driver_args, %opts ) if $d eq 'autotools';
         return Xeno::Tool::Cargo->new->run_all( $ctx, $driver_args, %opts )     if $d eq 'cargo';
         return Xeno::Tool::Cmake->new->run_all( $ctx, $driver_args, %opts )     if $d eq 'cmake';
+        return Xeno::Tool::Make->new->run_all( $ctx, $driver_args, %opts )      if $d eq 'make';
         return Xeno::Tool::Meson->new->run_all( $ctx, $driver_args, %opts )     if $d eq 'meson';
         return Xeno::Tool::Msbuild->new->run_all( $ctx, $driver_args, %opts )   if $d eq 'msbuild';
         return Xeno::Tool::Ninja->new->run_all( $ctx, $driver_args, %opts )     if $d eq 'ninja';

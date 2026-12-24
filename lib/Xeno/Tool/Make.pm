@@ -56,6 +56,17 @@ class Xeno::Tool::Make v0.0.1 {
         }
         return $self->make( $ctx, \@argv, %opts );
     }
+
+    method run_all ( $ctx, $driver_args = undef, %opts ) {
+        $ctx = ctx_with_env_flags( $ctx, %opts );
+        $ctx = $ctx->_with_msvc_env() unless $ctx->cmd_runner;
+        $ctx = $ctx->_with_zig_cc()   unless $ctx->cmd_runner;
+        my $src_meta = ref( $ctx->source ) eq 'HASH' ? $ctx->source : {};
+        my @extra    = ( eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
+        $self->build( $ctx, \@extra, %opts );
+        $self->install( $ctx, \@extra, %opts ) unless $src_meta->{no_install} || $opts{no_install};
+        return true;
+    }
 };
 #
 1;
