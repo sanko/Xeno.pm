@@ -14,8 +14,15 @@ class Xeno::Build {
     use Xeno::Patch;
     use Xeno::Receipt;
     use Xeno::Store;
+    use Xeno::Tool::Autotools;
+    use Xeno::Tool::Cargo;
     use Xeno::Tool::Cmake;
     use Xeno::Tool::Make;
+    use Xeno::Tool::Meson;
+    use Xeno::Tool::Msbuild;
+    use Xeno::Tool::Ninja;
+    use Xeno::Tool::Xmake;
+    use Xeno::Tool::Zig;
     use Xeno::Util qw[:file detect_jobs find_in_env_path];
     #
     field $store              : param : reader = undef;
@@ -341,6 +348,16 @@ class Xeno::Build {
             copy_tree $src_inc, File::Spec->catdir( $ctx->stage_dir, 'include' );
             return true;
         }
+        return Xeno::Tool::Autotools->new->run_all( $ctx, $driver_args, %opts ) if $d eq 'autotools';
+        return Xeno::Tool::Cargo->new->run_all( $ctx, $driver_args, %opts )     if $d eq 'cargo';
+        return Xeno::Tool::Cmake->new->run_all( $ctx, $driver_args, %opts )     if $d eq 'cmake';
+        return Xeno::Tool::Meson->new->run_all( $ctx, $driver_args, %opts )     if $d eq 'meson';
+        return Xeno::Tool::Msbuild->new->run_all( $ctx, $driver_args, %opts )   if $d eq 'msbuild';
+        return Xeno::Tool::Ninja->new->run_all( $ctx, $driver_args, %opts )     if $d eq 'ninja';
+        return Xeno::Tool::Xmake->new->run_all( $ctx, $driver_args, %opts )     if $d eq 'xmake';
+        return Xeno::Tool::Zig->new->run_all( $ctx, $driver_args, %opts )       if $d eq 'zig';
+
+=fdsafds
         if ( $d eq 'autotools' ) {
             $ctx = ctx_with_env_flags( $ctx, %opts );
             my $caps;
@@ -578,6 +595,8 @@ class Xeno::Build {
             $ctx->run_in( $src_root, @cmd );
             return true;
         }
+=cut
+
         die "Unknown build driver '$driver_name'\n";
     }
 

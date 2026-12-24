@@ -301,50 +301,8 @@ class Xeno::Build::Context {
     }
 
     method _with_zig_cc ( $caps = undef, %opts ) {
-        return $self if defined($cmd_runner) && !defined($caps);
-        if ( !defined $caps ) {
-            require Xeno::Capabilities;
-            $caps = Xeno::Capabilities->new( host_abi => $host_abi, env => $env );
-        }
-        my $cc_info     = $caps->c_compiler;
-        my $cxx_info    = $caps->cxx_compiler;
-        my $use_zig_c   = !$opts{skip_c}   && ( ( $cc_info->{via}  // '' ) eq 'zig-cc' );
-        my $use_zig_cxx = !$opts{skip_cxx} && ( ( $cxx_info->{via} // '' ) eq 'zig-c++' );
-        return $self unless $use_zig_c || $use_zig_cxx;
-        my $shimdir = File::Spec->catdir( $build_dir, '.xeno-zig-cc' );
-        my %env_ov;
-
-        if ( $host_abi->is_windows ) {
-            if ($use_zig_c) {
-                my $zig = $cc_info->{tool};
-                my $bat = File::Spec->catfile( $shimdir, 'zig-cc.bat' );
-                Xeno::Util::write_bytes( $bat, "\@echo off\r\n\"$zig\" cc %*\r\n" );
-                $env_ov{CC} = $bat;
-            }
-            if ($use_zig_cxx) {
-                my $zig = $cxx_info->{tool};
-                my $bat = File::Spec->catfile( $shimdir, 'zig-cxx.bat' );
-                Xeno::Util::write_bytes( $bat, "\@echo off\r\n\"$zig\" c++ %*\r\n" );
-                $env_ov{CXX} = $bat;
-            }
-        }
-        else {
-            if ($use_zig_c) {
-                my $zig = $cc_info->{tool};
-                my $sh  = File::Spec->catfile( $shimdir, 'zig-cc' );
-                Xeno::Util::write_bytes( $sh, "#!/bin/sh\nexec \"$zig\" cc \"\$@\"\n" );
-                chmod 0755, $sh;
-                $env_ov{CC} = $sh;
-            }
-            if ($use_zig_cxx) {
-                my $zig = $cxx_info->{tool};
-                my $sh  = File::Spec->catfile( $shimdir, 'zig-cxx' );
-                Xeno::Util::write_bytes( $sh, qq[#!/bin/sh\nexec "$zig" c++ "\$@"\n] );
-                chmod 0755, $sh;
-                $env_ov{CXX} = $sh;
-            }
-        }
-        return %env_ov ? $self->_with_driver_opts( env => \%env_ov ) : $self;
+        require Xeno::Tool::Zig;
+        return Xeno::Tool::Zig->new->with_zig_cc( $self, $caps, %opts );
     }
 
     method cmake_install ( $configs = [], %opts ) {
