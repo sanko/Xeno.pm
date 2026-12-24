@@ -19,9 +19,9 @@ class Xeno::Resolver v0.0.1 {
     field $target_abi           : param : reader //= $host_abi;
     field $no_system            : param : reader //= ( $ENV{XENO_NO_SYSTEM} ? true : false );
     field $dist_dirs            : param = undef;
-    field $recipe_dirs          : param = undef;
+    field $xeno_dirs            : param = undef;
     field $repo_dir             : param = undef;
-    field $dist_recipe_dirs     : param = undef;
+    field $dist_xeno_dirs       : param = undef;
     field $repo                 : param = undef;
     field $probe_opts           : param = {};
     field $provider_resolver    : param = undef;
@@ -78,15 +78,15 @@ class Xeno::Resolver v0.0.1 {
         my $ak = $role eq 'tool' ? $abi->abi_key('binary') : $abi->abi_key('library');
         return "$name\0$role\0$ak";
     }
-    my sub req_is_explicit_recipe ($req) { defined $req->{provider} && ( $req->{provider} eq 'xeno' || $req->{provider} eq 'dist' ) }
+    my sub req_is_explicit_xenofile ($req) { defined $req->{provider} && ( $req->{provider} eq 'xeno' || $req->{provider} eq 'dist' ) }
 
     method repo () {
         return $repo if defined $repo;
         if ( defined $repo_dir && $repo_dir eq '' ) {
-            return undef unless defined $recipe_dirs;
-            return $repo = Xeno::Repo->new( local_dirs => $recipe_dirs, use_default_paths => false );
+            return undef unless defined $xeno_dirs;
+            return $repo = Xeno::Repo->new( local_dirs => $xeno_dirs, use_default_paths => false );
         }
-        return $repo = Xeno::Repo->new( ( defined $recipe_dirs ? ( local_dirs => $recipe_dirs ) : () ) );
+        return $repo = Xeno::Repo->new( ( defined $xeno_dirs ? ( local_dirs => $xeno_dirs ) : () ) );
     }
 
     method known_providers () {
@@ -146,19 +146,19 @@ class Xeno::Resolver v0.0.1 {
         return Xeno::Probe->new( target_abi => $abi, host_abi => $host_abi, $probe_opts->%* );
     }
 
-    method _find_recipe ( $name, $provider ) {
+    method _find_xenofile ( $name, $provider ) {
         my %find_opts = (
-            ( defined $dist_dirs        ? ( dist_dirs        => $dist_dirs )        : () ),
-            ( defined $dist_recipe_dirs ? ( dist_recipe_dirs => $dist_recipe_dirs ) : () ),
-            ( defined $recipe_dirs      ? ( recipe_dirs      => $recipe_dirs )      : () ),
-            ( defined $repo_dir         ? ( repo_dir         => $repo_dir )         : ( defined $repo ? ( repo_dir => '' ) : () ) )
+            ( defined $dist_dirs      ? ( dist_dirs      => $dist_dirs )      : () ),
+            ( defined $dist_xeno_dirs ? ( dist_xeno_dirs => $dist_xeno_dirs ) : () ),
+            ( defined $xeno_dirs      ? ( xeno_dirs      => $xeno_dirs )      : () ),
+            ( defined $repo_dir       ? ( repo_dir       => $repo_dir )       : ( defined $repo ? ( repo_dir => '' ) : () ) )
         );
-        return Xeno::Recipe->find_recipe( $name, %find_opts, dist => true ) if defined $provider && $provider eq 'dist';
-        my $found = Xeno::Recipe->find_recipe( $name, %find_opts );
+        return Xeno::Recipe->find_xenofile( $name, %find_opts, dist => true ) if defined $provider && $provider eq 'dist';
+        my $found = Xeno::Recipe->find_xenofile( $name, %find_opts );
         return $found if defined $found;
         return undef  if defined $repo_dir && $repo_dir eq '' && !defined $repo;
         my $rp = $self->repo;
-        return $rp ? $rp->find_recipe_file($name) : undef;
+        return $rp ? $rp->find_xenofile($name) : undef;
     }
 
     method _find_store_match ( $name, $abi, $constraint, $explicit_opts = {}, $provider_filter = undef ) {
@@ -197,16 +197,21 @@ class Xeno::Resolver v0.0.1 {
         return $matches[0];
     }
 
-    method _probe_recipe_fetch_hook ( $recipe, $abi, $spec, $options = {}, $kind = undef ) {
-        return undef unless defined $recipe && defined $recipe->fetch_hook;
+    method _probe_xenofile_fetch_hook ( $xenofile, $abi, $spec, $options = {}, $kind = undef ) {
+        return undef unless defined $xenofile && defined $xenofile->fetch_hook;
         return undef if $abi->is_cross($host_abi) && !( defined $abi->sysroot && $abi->sysroot ne '' );
-        my ( $coerced, $explicit ) = eval { $recipe->coerce_options( $options // {}, $abi, $host_abi ) };
+        my ( $coerced, $explicit ) = eval { $xenofile->coerce_options( $options // {}, $abi, $host_abi ) };
         return undef unless defined $coerced;
-        my $ctx
-            = Xeno::Recipe::Context->new( recipe => $recipe, abi => $abi, host_abi => $host_abi, options => $coerced, explicit_options => $explicit );
-        my $res = eval { $recipe->fetch_hook->( $ctx, { spec => $spec } ) };
+        my $ctx = Xeno::Recipe::Context->new(
+            xenofile         => $xenofile,
+            abi              => $abi,
+            host_abi         => $host_abi,
+            options          => $coerced,
+            explicit_options => $explicit
+        );
+        my $res = eval { $xenofile->fetch_hook->( $ctx, { spec => $spec } ) };
         return undef unless ref($res) eq 'HASH';
-        my $k = $res->{kind} // $kind // $recipe->kind;
+        my $k = $res->{kind} // $kind // $xenofile->kind;
         my $r = Xeno::Receipt->new(
             name              => $spec->name,
             version           => $res->{version},
@@ -232,17 +237,17 @@ class Xeno::Resolver v0.0.1 {
         return $probe->_receipt_satisfies( $r, $spec, allow_unverified_options => true ) ? $r : undef;
     }
 
-    method _probe_readonly_extsources ( $recipe, $abi, $spec, $options = {} ) {
-        return undef unless defined $recipe;
+    method _probe_readonly_extsources ( $xenofile, $abi, $spec, $options = {} ) {
+        return undef unless defined $xenofile;
         my @exts;
-        eval { @exts = $recipe->resolve_extsources( $abi, host_abi => $host_abi, options => $options ); 1 } or return undef;
+        eval { @exts = $xenofile->resolve_extsources( $abi, host_abi => $host_abi, options => $options ); 1 } or return undef;
         my %readonly = map { $_ => true } qw[pkgconfig cmake alien system];
         my $probe    = $self->_make_probe($abi);
         for my $ext (@exts) {
             my $ep = $ext->provider // '';
             next unless $readonly{$ep};
             my $q   = ( defined($spec) && $spec->has_version && !$ext->has_version ) ? $ext->with_overrides( version => $spec->version ) : $ext;
-            my $hit = eval { $probe->probe( $q, kind => $recipe->kind, allow_unverified_options => true ) };
+            my $hit = eval { $probe->probe( $q, kind => $xenofile->kind, allow_unverified_options => true ) };
             return $hit if defined $hit;
         }
         return undef;
@@ -253,28 +258,28 @@ class Xeno::Resolver v0.0.1 {
             return $cached;
         }
         return undef if $no_system;
-        my $recipe = $opts{recipe};
-        if ( !defined $recipe && !$spec->has_provider ) {
-            my $rp = $self->_find_recipe( $spec->name, undef );
-            $recipe = defined $rp ? eval { Xeno::Recipe->load_file($rp) } : undef;
+        my $xenofile = $opts{xenofile};
+        if ( !defined $xenofile && !$spec->has_provider ) {
+            my $rp = $self->_find_xenofile( $spec->name, undef );
+            $xenofile = defined $rp ? eval { Xeno::Recipe->load_file($rp) } : undef;
         }
-        my $kind  = $opts{kind} // ( defined($recipe) ? $recipe->kind : 'library' );
+        my $kind  = $opts{kind} // ( defined($xenofile) ? $xenofile->kind : 'library' );
         my $probe = $self->_make_probe($abi);
         if ( my $direct = eval { $probe->probe( $spec, kind => $kind ) } ) {
             return $direct;
         }
-        if ( defined $recipe && !$spec->has_provider ) {
-            my $hit = $self->_probe_readonly_extsources( $recipe, $abi, $spec, $spec->options )
-                // $self->_probe_recipe_fetch_hook( $recipe, $abi, $spec, $spec->options, $kind );
+        if ( defined $xenofile && !$spec->has_provider ) {
+            my $hit = $self->_probe_readonly_extsources( $xenofile, $abi, $spec, $spec->options )
+                // $self->_probe_xenofile_fetch_hook( $xenofile, $abi, $spec, $spec->options, $kind );
             return $hit if defined $hit;
         }
         return undef;
     }
 
-    method _evaluate_recipe_auto ( $recipe, $abi, $chosen_ver, $con, $exp_opts = {} ) {
+    method _evaluate_xenofile_auto ( $xenofile, $abi, $chosen_ver, $con, $exp_opts = {} ) {
         $exp_opts //= {};
-        my $eval  = $recipe->evaluate( $abi, host_abi => $host_abi, version => $chosen_ver, constraint => $con, options => $exp_opts );
-        my $ospec = $recipe->options_spec // {};
+        my $eval  = $xenofile->evaluate( $abi, host_abi => $host_abi, version => $chosen_ver, constraint => $con, options => $exp_opts );
+        my $ospec = $xenofile->options_spec // {};
         my $cur   = ( ref($eval) eq 'HASH' ? $eval->{options}          : undef ) // {};
         my $exp   = ( ref($eval) eq 'HASH' ? $eval->{explicit_options} : undef ) // {};
         my %auto_ov;
@@ -286,7 +291,7 @@ class Xeno::Resolver v0.0.1 {
             $auto_ov{$k} = $found ? 'on' : 'off';
         }
         return %auto_ov ?
-            $recipe->evaluate( $abi, host_abi => $host_abi, version => $chosen_ver, constraint => $con, options => { %$exp_opts, %auto_ov } ) :
+            $xenofile->evaluate( $abi, host_abi => $host_abi, version => $chosen_ver, constraint => $con, options => { %$exp_opts, %auto_ov } ) :
             $eval;
     }
 
@@ -375,40 +380,44 @@ class Xeno::Resolver v0.0.1 {
             };
         }
 
-        # Check for a recipe file
-        my $recipe_path = $self->_find_recipe( $name, $prov );
-        my $recipe      = defined $recipe_path ? eval { Xeno::Recipe->load_file($recipe_path) } : undef;
-        if ( defined $recipe ) {
+        # Check for a xenofile
+        my $xenofile_path = $self->_find_xenofile( $name, $prov );
+        my $xenofile      = defined $xenofile_path ? eval { Xeno::Recipe->load_file($xenofile_path) } : undef;
+        if ( defined $xenofile ) {
             my $con          = $spec->version;
-            my @all_versions = $recipe->available_versions;
-            my ( $coerced_probe, $exp_probe ) = eval { $recipe->coerce_options( $spec->options, $abi, $host_abi ) };
+            my @all_versions = $xenofile->available_versions;
+            my ( $coerced_probe, $exp_probe ) = eval { $xenofile->coerce_options( $spec->options, $abi, $host_abi ) };
             my $probe_ctx = $coerced_probe ?
                 Xeno::Recipe::Context->new(
-                recipe           => $recipe,
+                xenofile         => $xenofile,
                 abi              => $abi,
                 host_abi         => $host_abi,
                 options          => $coerced_probe,
                 explicit_options => $exp_probe
                 ) :
                 undef;
-            my $chosen_ver = eval                        { $recipe->select_version( $con, $probe_ctx ) };
-            my $eval       = defined($chosen_ver) ? eval { $self->_evaluate_recipe_auto( $recipe, $abi, $chosen_ver, $con, $spec->options ) } : undef;
+            my $chosen_ver = eval                  { $xenofile->select_version( $con, $probe_ctx ) };
+            my $eval = defined($chosen_ver) ? eval { $self->_evaluate_xenofile_auto( $xenofile, $abi, $chosen_ver, $con, $spec->options ) } : undef;
             my $slot_dir;
             my $is_installed = false;
             my $receipt_hash;
 
             if ( defined $eval ) {
                 my $dig = $store->compute_digest(
-                    name         => $recipe->name,
+                    name         => $xenofile->name,
                     version      => $eval->{version},
-                    kind         => $recipe->kind,
-                    recipe_hash  => $eval->{recipe_hash} // $recipe->recipe_hash,
+                    kind         => $xenofile->kind,
+                    xeno_hash    => $eval->{xeno_hash} // $xenofile->xeno_hash,
                     abi          => $abi,
                     options      => $eval->{options},
                     dependencies => []
                 );
-                my $cand_slot = $store->slot_dir( name => $recipe->name, version => $eval->{version}, abi_key => $abi->abi_key( $recipe->kind ),
-                    digest => $dig );
+                my $cand_slot = $store->slot_dir(
+                    name    => $xenofile->name,
+                    version => $eval->{version},
+                    abi_key => $abi->abi_key( $xenofile->kind ),
+                    digest  => $dig
+                );
                 if ( $store->has_slot($cand_slot) ) {
                     $is_installed = true;
                     $slot_dir     = $cand_slot;
@@ -427,23 +436,23 @@ class Xeno::Resolver v0.0.1 {
             }
             my $src = $eval ? ( ( $eval->{sources} // [] )->[0] // {} ) : {};
             return {
-                name               => $recipe->name,
-                description        => $recipe->description,
-                homepage           => $recipe->homepage,
-                license            => $recipe->license,
-                authors            => [ $recipe->authors ],
-                kind               => $recipe->kind,
+                name               => $xenofile->name,
+                description        => $xenofile->description,
+                homepage           => $xenofile->homepage,
+                license            => $xenofile->license,
+                authors            => [ $xenofile->authors ],
+                kind               => $xenofile->kind,
                 provider           => ( $prov // 'xeno' ),
-                installed          => $is_installed ? true                                               : false,
-                driver             => $eval         ? ( $eval->{driver} // $recipe->driver // 'custom' ) : ( $recipe->driver // 'custom' ),
-                file               => $recipe_path,
-                recipe_hash        => $eval ? ( $eval->{recipe_hash} // $recipe->recipe_hash ) : $recipe->recipe_hash,
-                git_url            => $recipe->git_url,
+                installed          => $is_installed ? true                                                 : false,
+                driver             => $eval         ? ( $eval->{driver} // $xenofile->driver // 'custom' ) : ( $xenofile->driver // 'custom' ),
+                file               => $xenofile_path,
+                xeno_hash          => $eval ? ( $eval->{xeno_hash} // $xenofile->xeno_hash ) : $xenofile->xeno_hash,
+                git_url            => $xenofile->git_url,
                 version            => $chosen_ver // ( @all_versions ? $all_versions[0] : undef ),
                 versions           => \@all_versions,
                 abi                => $abi->to_hash,
                 source_info        => $src,
-                option_schema      => $recipe->options_spec,
+                option_schema      => $xenofile->options_spec,
                 options            => $eval ? $eval->{options} : {},
                 requires           => [ map { $_->to_string } ( $eval ? $eval->{requires}->@*      : () ) ],
                 requires_tool      => [ map { $_->to_string } ( $eval ? $eval->{requires_tool}->@* : () ) ],
@@ -451,8 +460,8 @@ class Xeno::Resolver v0.0.1 {
                 syslinks           => $eval ? $eval->{libs}       : [],
                 frameworks         => $eval ? $eval->{frameworks} : [],
                 policies           => $eval ? $eval->{policies}   : {},
-                components         => [ $recipe->declared_components ],
-                default_components => [ $recipe->default_components ],
+                components         => [ $xenofile->declared_components ],
+                default_components => [ $xenofile->default_components ],
                 installdir         => $slot_dir,
                 receipt            => $receipt_hash
             };
@@ -516,7 +525,7 @@ class Xeno::Resolver v0.0.1 {
                 }
             }
         }
-        die "Package '" . $spec->to_string . "' not found (checked recipes, store, system, and providers)\n";
+        die "Package '" . $spec->to_string . "' not found (checked xenofiles, store, system, and providers)\n";
     }
 
     method search ( $queries, %opts ) {
@@ -717,22 +726,22 @@ class Xeno::Resolver v0.0.1 {
             };
         }
         die "Unknown package provider '$prov'\n" if defined $canon_prov && $canon_prov ne 'dist' && $canon_prov ne 'xeno';
-        my $recipe_path = $self->_find_recipe( $name, $prov );
-        my $recipe      = defined $recipe_path ? Xeno::Recipe->load_file($recipe_path) : undef;
-        die "No ${prov} recipe found for '$name'\n" if defined $prov && ( $prov eq 'dist' || $prov eq 'xeno' ) && !defined $recipe;
-        if ( defined $recipe ) {
-            my ( $coerced_probe, $exp_probe ) = eval { $recipe->coerce_options( $exp_opts, $abi, $host_abi ) };
+        my $xenofile_path = $self->_find_xenofile( $name, $prov );
+        my $xenofile      = defined $xenofile_path ? Xeno::Recipe->load_file($xenofile_path) : undef;
+        die "No ${prov} xenofile found for '$name'\n" if defined $prov && ( $prov eq 'dist' || $prov eq 'xeno' ) && !defined $xenofile;
+        if ( defined $xenofile ) {
+            my ( $coerced_probe, $exp_probe ) = eval { $xenofile->coerce_options( $exp_opts, $abi, $host_abi ) };
             my $probe_ctx = $coerced_probe ?
                 Xeno::Recipe::Context->new(
-                recipe           => $recipe,
+                xenofile         => $xenofile,
                 abi              => $abi,
                 host_abi         => $host_abi,
                 options          => $coerced_probe,
                 explicit_options => $exp_probe
                 ) :
                 undef;
-            my @cands = $recipe->matching_versions( $con, $probe_ctx );
-            die "No matching version found in recipe '$name'" . ( defined($con) ? " for constraint '$con'" : '' ) . "\n" unless @cands;
+            my @cands = $xenofile->matching_versions( $con, $probe_ctx );
+            die "No matching version found in xenofile '$name'" . ( defined($con) ? " for constraint '$con'" : '' ) . "\n" unless @cands;
             my $chosen_ver;
             if ( defined( my $pin_v = $pinned_versions->{ $req->{key} } ) ) {
                 if ( defined($con) && !$con->satisfies($pin_v) ) {
@@ -747,16 +756,16 @@ class Xeno::Resolver v0.0.1 {
                 }
             }
             try {
-                my $eval  = $self->_evaluate_recipe_auto( $recipe, $abi, $chosen_ver, $con, $exp_opts );
-                my $rkind = $role eq 'tool' ? ( $recipe->kind eq 'toolchain' ? 'toolchain' : 'binary' ) : $recipe->kind;
+                my $eval  = $self->_evaluate_xenofile_auto( $xenofile, $abi, $chosen_ver, $con, $exp_opts );
+                my $rkind = $role eq 'tool' ? ( $xenofile->kind eq 'toolchain' ? 'toolchain' : 'binary' ) : $xenofile->kind;
                 if ( !$no_system &&
-                    !req_is_explicit_recipe($req) &&
+                    !req_is_explicit_xenofile($req) &&
                     !( $force_roots && $req->{is_root} ) &&
                     !defined( $self->_find_store_match( $name, $abi, $con, $exp_opts ) ) ) {
                     my $probe   = $self->_make_probe($abi);
                     my $receipt = $probe->probe( $merged_spec, kind => $rkind )
-                        // $self->_probe_readonly_extsources( $recipe, $abi, $merged_spec, $eval->{options} )
-                        // $self->_probe_recipe_fetch_hook( $recipe, $abi, $merged_spec, $eval->{options}, $rkind );
+                        // $self->_probe_readonly_extsources( $xenofile, $abi, $merged_spec, $eval->{options} )
+                        // $self->_probe_xenofile_fetch_hook( $xenofile, $abi, $merged_spec, $eval->{options}, $rkind );
                     if ( defined $receipt ) {
                         return {
                             key           => $req->{key},
@@ -788,9 +797,9 @@ class Xeno::Resolver v0.0.1 {
                     abi_key            => $abi->abi_key($rkind),
                     kind               => $rkind,
                     provider           => ( $prov // 'xeno' ),
-                    action             => 'recipe_pending',
-                    recipe             => $recipe,
-                    recipe_hash        => $eval->{recipe_hash} // $recipe->recipe_hash,
+                    action             => 'xeno_pending',
+                    xenofile           => $xenofile,
+                    xeno_hash          => $eval->{xeno_hash} // $xenofile->xeno_hash,
                     evaluation         => $eval,
                     spec               => $merged_spec,
                     version            => $eval->{version},
@@ -811,7 +820,7 @@ class Xeno::Resolver v0.0.1 {
                 };
             }
             catch ($e) {
-                die "Failed evaluating recipe '$name' for '$abi': $e";
+                die "Failed evaluating xenofile '$name' for '$abi': $e";
             };
         }
         if ( my $stored = $self->_find_store_match( $name, $abi, $con, $exp_opts ) ) {
@@ -879,7 +888,7 @@ class Xeno::Resolver v0.0.1 {
                 return $cand if defined $cand;
             }
         }
-        die "Could not resolve '$merged_spec' for ABI '$abi' (not in store, system, or recipes)\n";
+        die "Could not resolve '$merged_spec' for ABI '$abi' (not in store, system, or xenofiles)\n";
     }
 
     method _merge_request ( $reqs, $spec, $role, $abi, $is_root = false ) {
@@ -1047,7 +1056,7 @@ class Xeno::Resolver v0.0.1 {
                                 next;
                             }
                         }
-                        elsif ( $crole eq 'tool' && ( $node->{action} // '' ) eq 'recipe_pending' ) {
+                        elsif ( $crole eq 'tool' && ( $node->{action} // '' ) eq 'xeno_pending' ) {
                             my $tok = eval {
                                 my ( $added_k, $changed ) = $self->_merge_request( \%reqs, $cspec, $crole, $cabi );
                                 if ( $reqs{$added_k}{dirty} ) {
@@ -1189,7 +1198,7 @@ class Xeno::Resolver v0.0.1 {
         %nodes = map { $_ => $nodes{$_} } @order;
         for my $k (@order) {
             my $node = $nodes{$k};
-            next unless $node->{action} eq 'recipe_pending';
+            next unless $node->{action} eq 'xeno_pending';
             my @dep_digests = grep { defined $_ && $_ ne '' } map {
                 my $ek = $_->{key};
                 $_->{role} eq 'target' ? ( $nodes{$ek}{digest} ) : ();
@@ -1198,7 +1207,7 @@ class Xeno::Resolver v0.0.1 {
                 name         => $node->{name},
                 version      => $node->{version},
                 kind         => $node->{kind},
-                recipe_hash  => $node->{recipe_hash},
+                xeno_hash    => $node->{xeno_hash},
                 abi          => $node->{abi},
                 options      => $node->{options},
                 dependencies => \@dep_digests
@@ -1211,11 +1220,11 @@ class Xeno::Resolver v0.0.1 {
                 $node->{action}  = 'reuse_store';
                 $node->{receipt} = $store->load_receipt($slot);
             }
-            elsif ( !$no_system && !req_is_explicit_recipe( $reqs{$k} ) && !( $force_roots && $reqs{$k}{is_root} ) ) {
+            elsif ( !$no_system && !req_is_explicit_xenofile( $reqs{$k} ) && !( $force_roots && $reqs{$k}{is_root} ) ) {
                 my $probe   = $self->_make_probe( $node->{abi} );
                 my $receipt = $probe->probe( $node->{spec}, kind => $node->{kind} )
-                    // $self->_probe_readonly_extsources( $node->{recipe}, $node->{abi}, $node->{spec}, $node->{options} )
-                    // $self->_probe_recipe_fetch_hook( $node->{recipe}, $node->{abi}, $node->{spec}, $node->{options}, $node->{kind} );
+                    // $self->_probe_readonly_extsources( $node->{xenofile}, $node->{abi}, $node->{spec}, $node->{options} )
+                    // $self->_probe_xenofile_fetch_hook( $node->{xenofile}, $node->{abi}, $node->{spec}, $node->{options}, $node->{kind} );
                 if ( defined $receipt ) {
                     $node->{action}  = 'reuse_system';
                     $node->{receipt} = $receipt;
@@ -1245,10 +1254,10 @@ class Xeno::Resolver v0.0.1 {
             my $node = $nodes{$k};
             next unless $node->{action} eq 'build';
             my $eval       = $node->{evaluation} // {};
-            my $recipe     = $node->{recipe};
+            my $xenofile   = $node->{xenofile};
             my $first_src  = ( $node->{sources} // [] )->[0];
             my $eff_driver = ( ref($first_src) eq 'HASH' && defined $first_src->{driver} && $first_src->{driver} ne '' ) ? $first_src->{driver} :
-                ( $eval->{driver} // ( defined($recipe) ? $recipe->driver : undef ) );
+                ( $eval->{driver} // ( defined($xenofile) ? $xenofile->driver : undef ) );
             if ( !defined($eff_driver) || $eff_driver eq '' ) {
                 $eff_driver = ( $node->{kind} eq 'header_only' || $node->{kind} eq 'meta' ) ? 'header_only' : 'custom';
             }
@@ -1260,7 +1269,7 @@ class Xeno::Resolver v0.0.1 {
                 $drv_check = $caps->can_run_driver( $eff_driver, kind => $node->{kind}, available_tools => \@avail_tools );
             }
             my $check_err;
-            if ( defined($recipe) && defined( $recipe->check_hook ) ) {
+            if ( defined($xenofile) && defined( $xenofile->check_hook ) ) {
                 my @resolved_deps = grep {defined}
                     map { $nodes{ $_->{key} }{receipt} } grep { $_->{role} eq 'target' && exists $nodes{ $_->{key} } } ( $node->{edges} // [] )->@*;
                 my @resolved_tools = grep {defined}
@@ -1270,7 +1279,7 @@ class Xeno::Resolver v0.0.1 {
                     deps  => \@resolved_deps,
                     tools => \@resolved_tools
                 );
-                eval { $recipe->check_hook->($chk_ctx); 1 } or $check_err = $@;
+                eval { $xenofile->check_hook->($chk_ctx); 1 } or $check_err = $@;
             }
             if ( defined $check_err ) {
                 chomp $check_err;
@@ -1329,10 +1338,10 @@ class Xeno::Resolver v0.0.1 {
         $build_node = sub ($k) {
             my $n = $nodes{$k} // return undef;
             return { name => $n->{name}, version => $n->{version} // '', status => 'installed', deps => [] } if $visited{$k}++;
-            my $status = $n->{action} eq 'reuse_store'  ? 'installed' : $n->{action} eq 'reuse_system' ? 'system' : 'install';
-            my $type   = $n->{action} eq 'reuse_system' ? 'system'    : 'local';
-            my $recipe = $n->{recipe};
-            my $lic    = defined($recipe) ? $recipe->license : undef;
+            my $status   = $n->{action} eq 'reuse_store'  ? 'installed' : $n->{action} eq 'reuse_system' ? 'system' : 'install';
+            my $type     = $n->{action} eq 'reuse_system' ? 'system'    : 'local';
+            my $xenofile = $n->{xenofile};
+            my $lic      = defined($xenofile) ? $xenofile->license : undef;
             my @deps;
             for my $edge ( ( $n->{edges} // [] )->@* ) {
                 my $sub = $build_node->( $edge->{key} );
@@ -1463,8 +1472,8 @@ class Xeno::Resolver v0.0.1 {
     }
 
     method _fallback_prebuilt_for_node ( $node, $warnings ) {
-        my $recipe = $node->{recipe};
-        if ( defined $recipe ) {
+        my $xenofile = $node->{xenofile};
+        if ( defined $xenofile ) {
             for my $ext ( ( $node->{extsources} // [] )->@* ) {
                 my $ep = $ext->provider // next;
                 next if $PROBE_PROVS{$ep} || $SYSTEM_MUTATING_PROVS{$ep};

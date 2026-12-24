@@ -441,21 +441,21 @@ class Xeno::Provider v0.0.1 {
     method install_staged (%args) {
         require Xeno::ABI;
         require Xeno::Receipt;
-        my $name        = $args{name}        // die "install_staged requires 'name'\n";
-        my $version     = $args{version}     // '0.0.0';
-        my $kind        = $args{kind}        // 'library';
-        my $abi         = $args{abi}         // Xeno::ABI->host_abi;
-        my $provider    = $args{provider}    // $self->id;
-        my $options     = $args{options}     // {};
-        my $recipe_hash = $args{recipe_hash} // "provider:$provider";
-        my $builder     = $args{builder}     // die "install_staged requires a 'builder' callback\n";
-        my $digest      = $self->store->compute_digest(
-            name        => $name,
-            version     => $version,
-            kind        => $kind,
-            recipe_hash => $recipe_hash,
-            abi         => $abi,
-            options     => $options
+        my $name      = $args{name}      // die "install_staged requires 'name'\n";
+        my $version   = $args{version}   // '0.0.0';
+        my $kind      = $args{kind}      // 'library';
+        my $abi       = $args{abi}       // Xeno::ABI->host_abi;
+        my $provider  = $args{provider}  // $self->id;
+        my $options   = $args{options}   // {};
+        my $xeno_hash = $args{xeno_hash} // "provider:$provider";
+        my $builder   = $args{builder}   // die "install_staged requires a 'builder' callback\n";
+        my $digest    = $self->store->compute_digest(
+            name      => $name,
+            version   => $version,
+            kind      => $kind,
+            xeno_hash => $xeno_hash,
+            abi       => $abi,
+            options   => $options
         );
         my $slot = $self->store->slot_dir( name => $name, version => $version, abi_key => $abi->abi_key($kind), digest => $digest );
         return $self->store->load_receipt($slot) if $self->store->has_slot($slot);
@@ -464,16 +464,16 @@ class Xeno::Provider v0.0.1 {
         my $fields = $builder->($work);
         die "install_staged builder must return a HASH ref\n" unless ref($fields) eq 'HASH';
         my $receipt = Xeno::Receipt->new(
-            name        => $name,
-            version     => $version,
-            kind        => $kind,
-            source      => 'sandbox',
-            provider    => $provider,
-            abi_key     => $abi->abi_key($kind),
-            digest      => $digest,
-            prefix      => $stage,
-            recipe_hash => $recipe_hash,
-            options     => $options,
+            name      => $name,
+            version   => $version,
+            kind      => $kind,
+            source    => 'sandbox',
+            provider  => $provider,
+            abi_key   => $abi->abi_key($kind),
+            digest    => $digest,
+            prefix    => $stage,
+            xeno_hash => $xeno_hash,
+            options   => $options,
             ( defined $args{description} ? ( description => $args{description} ) : () ),
             ( defined $args{homepage}    ? ( homepage    => $args{homepage} ) : () ), ( defined $args{license} ? ( license => $args{license} ) : () ),
             ( ref( $args{authors} ) eq 'ARRAY' ? ( authors  => $args{authors} )  : () ),

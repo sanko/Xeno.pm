@@ -23,7 +23,7 @@ subtest 'Defaults, layout, and compute_digest determinism' => sub {
         name         => 'openssl',
         version      => '3.2.1',
         kind         => 'library',
-        recipe_hash  => 'rhash1',
+        xeno_hash    => 'rhash1',
         abi          => $abi,
         options      => { shared => true, threads => true },
         dependencies => [ 'dep_b', 'dep_a' ]
@@ -32,7 +32,7 @@ subtest 'Defaults, layout, and compute_digest determinism' => sub {
         name         => 'openssl',
         version      => '3.2.1',
         kind         => 'library',
-        recipe_hash  => 'rhash1',
+        xeno_hash    => 'rhash1',
         abi          => $abi->abi_key,
         options      => { threads => true, shared => true },
         dependencies => [ { digest => 'dep_a' }, { digest => 'dep_b' } ]
@@ -43,7 +43,7 @@ subtest 'Defaults, layout, and compute_digest determinism' => sub {
         name         => 'openssl',
         version      => '3.2.1',
         kind         => 'library',
-        recipe_hash  => 'rhash1',
+        xeno_hash    => 'rhash1',
         abi          => $abi,
         options      => { shared => false, threads => true },
         dependencies => [ 'dep_a', 'dep_b' ]
@@ -55,7 +55,7 @@ subtest 'prepare_work, promote, and ${prefix} relocation' => sub {
     my $store_path = File::Spec->catdir( $tmp, 'store_a' );
     my $store      = Xeno::Store->new( root_dir => $store_path );
     my $abi        = Xeno::ABI->parse('linux-x64-gnu');
-    my $dig        = $store->compute_digest( name => 'zlib', version => '1.3.1', recipe_hash => 'rz1', abi => $abi );
+    my $dig        = $store->compute_digest( name => 'zlib', version => '1.3.1', xeno_hash => 'rz1', abi => $abi );
     my $work       = $store->prepare_work($dig);
     ok -d $work->{src} && -d $work->{bld} && -d $work->{stage}, 'work directories created';
     like $work->{root}, qr/\Q@{[ substr($dig, 0, 12) ]}\E\z/, 'work_dir uses short 12-char digest';
@@ -144,7 +144,7 @@ subtest 'Pinning, remove, and mark-and-sweep gc()' => sub {
 };
 subtest 'Binary bottle cache: push_cache, digest verification, local & file:// fetch_from_cache, and build_plan bypass' => sub {
     my $tmp    = tempdir( CLEANUP => 1 );
-    my $rdir   = File::Spec->catdir( $tmp, 'recipes' );
+    my $rdir   = File::Spec->catdir( $tmp, 'xenofiles' );
     my $sdir1  = File::Spec->catdir( $tmp, 'store1' );
     my $sdir2  = File::Spec->catdir( $tmp, 'store2' );
     my $bcache = File::Spec->catdir( $tmp, 'bincache' );
@@ -163,13 +163,13 @@ subtest 'Binary bottle cache: push_cache, digest verification, local & file:// f
         PL
     my $abi    = Xeno::ABI->host_abi;
     my $store1 = Xeno::Store->new( root_dir => $sdir1 );
-    my $x1     = Xeno->new( store => $store1, target_abi => $abi, host_abi => $abi, recipe_dirs => [$rdir], repo_dir => '', no_system => true );
+    my $x1     = Xeno->new( store => $store1, target_abi => $abi, host_abi => $abi, xeno_dirs => [$rdir], repo_dir => '', no_system => true );
     my $r1     = $x1->install('bottle');
     my $pushed = $store1->push_cache( $r1, $bcache );
     ok -f $pushed,          'push_cache created binary bottle tarball';
     ok -f "$pushed.sha256", 'push_cache wrote .sha256 sidecar';
 
-    # Store 2 has binary_caches configured, and recipe build hook fails if executed!
+    # Store 2 has binary_caches configured, and xenofile build hook fails if executed!
     write_text( File::Spec->catfile( $rdir, 'bottle.pl' ), <<~'PL' );
         name 'bottle';
         kind 'header_only';
@@ -177,7 +177,7 @@ subtest 'Binary bottle cache: push_cache, digest verification, local & file:// f
         on_install sub ($ctx) { die "MUST_NOT_REBUILD_FROM_SOURCE\n"; };
         PL
 
-    # Keep original digest so bottle matches: compute using original recipe_hash by testing build_plan with original recipe
+    # Keep original digest so bottle matches: compute using original xeno_hash by testing build_plan with original xenofile
     # Instead, let's make bottle2 whose on_install checks an env var or counter:
     write_text( File::Spec->catfile( $rdir, 'bottle2.pl' ), <<~'PL' );
         use File::Spec::Functions ();
@@ -194,8 +194,7 @@ subtest 'Binary bottle cache: push_cache, digest verification, local & file:// f
     my $r2 = $x1->install('bottle2');
     $store1->push_cache( $r2, $bcache );
     my $store2 = Xeno::Store->new( root_dir => $sdir2, binary_caches => [$bcache] );
-    my $res2
-        = Xeno::Resolver->new( store => $store2, target_abi => $abi, host_abi => $abi, recipe_dirs => [$rdir], repo_dir => '', no_system => true );
+    my $res2 = Xeno::Resolver->new( store => $store2, target_abi => $abi, host_abi => $abi, xeno_dirs => [$rdir], repo_dir => '', no_system => true );
     my $bld2 = Xeno::Build->new( store => $store2 );
     my @events;
     {

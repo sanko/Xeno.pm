@@ -106,8 +106,8 @@ package xenofile v0.0.1 {
         }
         return;
     }
-    sub load_file   ( $class, $path ) { return Xeno::Recipe->load_file($path) }
-    sub find_recipe ( $class, @args ) { return Xeno::Recipe->find_recipe(@args) }
+    sub load_file     ( $class, $path ) { return Xeno::Recipe->load_file($path) }
+    sub find_xenofile ( $class, @args ) { return Xeno::Recipe->find_xenofile(@args) }
 
     END {
         return if $^C || !$DSL_RAN || !$STANDALONE || $?;
@@ -139,21 +139,21 @@ package xenofile v0.0.1 {
         return if $no_install;
         my $def = $state->{def};
         return unless defined $def->{name} && $def->{name} =~ /\S/;
-        my $path   = $state->{path};
-        my $hash   = -f $path ? sha256_hex( Xeno::Util::read_bytes($path) ) : '';
-        my $recipe = Xeno::Recipe->from_def( $def, $path, $hash );
+        my $path     = $state->{path};
+        my $hash     = -f $path ? sha256_hex( Xeno::Util::read_bytes($path) ) : '';
+        my $xenofile = Xeno::Recipe->from_def( $def, $path, $hash );
         require Xeno::CLI;
-        local $Xeno::Recipe::_PRELOADED{ $recipe->name } = $recipe;
+        local $Xeno::Recipe::_PRELOADED{ $xenofile->name } = $xenofile;
 
         if ($skip_unsupported) {
             open my $err_fh, '>', \my $err_buf;
-            my $rc = Xeno::CLI->new( stderr => $err_fh )->run( @$global, $subcmd, @$cmd, $recipe->name );
+            my $rc = Xeno::CLI->new( stderr => $err_fh )->run( @$global, $subcmd, @$cmd, $xenofile->name );
             close $err_fh;
             if ( $rc != 0 &&
                 $err_buf
-                =~ /Cannot build '[^']+' on host '[^']+' \(unsupported\):|No matching version found in recipe '[^']+'|Version '[^']+' \(alias '[^']+'\) in recipe '[^']+' has no matching urls/
+                =~ /Cannot build '[^']+' on host '[^']+' \(unsupported\):|No matching version found in xenofile '[^']+'|Version '[^']+' \(alias '[^']+'\) in xenofile '[^']+' has no matching urls/
             ) {
-                print "SKIP: " . $recipe->name . " (unsupported on this platform)\n";
+                print "SKIP: " . $xenofile->name . " (unsupported on this platform)\n";
                 $? = 0;
                 return;
             }
@@ -161,7 +161,7 @@ package xenofile v0.0.1 {
             $? = $rc              if $rc;
             return;
         }
-        my $rc = Xeno::CLI->new->run( @$global, $subcmd, @$cmd, $recipe->name );
+        my $rc = Xeno::CLI->new->run( @$global, $subcmd, @$cmd, $xenofile->name );
         $? = $rc if $rc;
     }
 };

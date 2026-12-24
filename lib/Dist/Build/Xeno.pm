@@ -95,9 +95,9 @@ package Dist::Build::Xeno v0.0.1 {
                     push @specs,      @{ $resolved->{requires}      // [] };
                     push @tool_specs, @{ $resolved->{requires_tool} // [] };
                     $meta_ov{dist_dirs} = [ $xeno_meta->base_dir ];
-                    if ( defined( $resolved->{recipes_dir} ) && $resolved->{recipes_dir} ne '' ) {
-                        $meta_ov{dist_recipe_dirs} = [ $resolved->{recipes_dir} ];
-                        $meta_ov{recipe_dirs}      = [ $resolved->{recipes_dir} ];
+                    if ( defined( $resolved->{xeno_dir} ) && $resolved->{xeno_dir} ne '' ) {
+                        $meta_ov{dist_xeno_dirs} = [ $resolved->{xeno_dir} ];
+                        $meta_ov{xeno_dirs}      = [ $resolved->{xeno_dir} ];
                     }
                 }
 

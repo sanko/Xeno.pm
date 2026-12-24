@@ -118,9 +118,9 @@ class Xeno::Provider::Conda v0.0.1 : isa(Xeno::Provider) {
             ( defined($info) && defined( $info->description ) ? ( description => $info->description ) : () ),
             ( defined($info) && defined( $info->homepage )    ? ( homepage    => $info->homepage )    : () ),
             ( defined($info) && defined( $info->license )     ? ( license     => $info->license )     : () ),
-            options     => $spec->options,
-            recipe_hash => "conda:" . ( $ver // 'latest' ),
-            builder     => sub ($work) {
+            options   => $spec->options,
+            xeno_hash => "conda:" . ( $ver // 'latest' ),
+            builder   => sub ($work) {
                 my $stage_dir = $work->{stage};
                 my @cmd       = ( $bin, 'create', '-y', '-c', 'conda-forge', '-p', $stage_dir );
                 my $plat      = conda_platform_for($abi);

@@ -27,7 +27,7 @@ class Xeno::Recipe v0.0.1 {
     field $sourcedir          : param : reader = undef;
     field $base_name          : param : reader = undef;
     field $file_path          : param : reader = undef;
-    field $recipe_hash        : param : reader = undef;
+    field $xeno_hash          : param : reader = undef;
     field $schemes            : param = [];
     field $policies_spec      : param = {};
     field $options_spec       : param = {};
@@ -72,7 +72,7 @@ class Xeno::Recipe v0.0.1 {
     my %BUILTIN_OPT_TYPES = ( pic => 'bool', lto => 'bool', asan => 'bool', vs_runtime => 'string', runtimes => 'string' );
     ADJUST {
         die "Recipe 'name' must be a non-empty string\n" unless defined $name && $name =~ /\S/;
-        die "Invalid recipe kind '$kind'\n"              unless defined $kind && $VALID_KINDS{$kind};
+        die "Invalid xenofile kind '$kind'\n"            unless defined $kind && $VALID_KINDS{$kind};
         if ( defined $github && $github ne '' ) {
             $homepage //= "https://github.com/$github";
             $git_url  //= "https://github.com/$github.git";
@@ -209,11 +209,11 @@ class Xeno::Recipe v0.0.1 {
         }
         return @out;
     }
-    my sub _finalize_patch_meta ( $p, $recipe_name = '?' ) {
+    my sub _finalize_patch_meta ( $p, $xenofile_name = '?' ) {
         return if defined $p->{sha256};
         if ( defined $p->{path} ) {
             my $path = $p->{path};
-            die "Patch path '$path' does not exist (recipe '$recipe_name')\n" unless -e $path;
+            die "Patch path '$path' does not exist (xenofile '$xenofile_name')\n" unless -e $path;
             $p->{sha256} = -d $path ? _patch_dir_digest($path) : sha256_hex( Xeno::Util::read_bytes($path) );
         }
         elsif ( defined $p->{content} ) {
@@ -344,7 +344,7 @@ class Xeno::Recipe v0.0.1 {
         return $repo_dir;
     }
 
-    sub find_recipe ( $class, $pkg_name, %opts ) {
+    sub find_xenofile ( $class, $pkg_name, %opts ) {
         if ( exists $_PRELOADED{$pkg_name} && defined( my $p = $_PRELOADED{$pkg_name}->file_path ) ) {
             return $p if -f $p;
         }
@@ -365,26 +365,26 @@ class Xeno::Recipe v0.0.1 {
         if ( $opts{dist} ) {
             my @dist_roots = $opts{dist_dirs} ? $opts{dist_dirs}->@* : grep { defined $_ && $_ ne '' } ( $ENV{XENO_DIST_DIR}, '.' );
             for my $root (@dist_roots) {
-                $push_base->( File::Spec->catdir( $root, 'recipes' ) );
-                $push_base->( File::Spec->catdir( $root, 'share', 'recipes' ) );
+                $push_base->( File::Spec->catdir( $root, 'xenofiles' ) );
+                $push_base->( File::Spec->catdir( $root, 'share', 'xenofiles' ) );
             }
-            if ( $opts{dist_recipe_dirs} ) {
-                for my $base ( $opts{dist_recipe_dirs}->@* ) { $push_base->($base) }
+            if ( $opts{dist_xeno_dirs} ) {
+                for my $base ( $opts{dist_xeno_dirs}->@* ) { $push_base->($base) }
             }
         }
         else {
-            my @local_dirs = $opts{recipe_dirs} ? $opts{recipe_dirs}->@* : ();
+            my @local_dirs = $opts{xeno_dirs} ? $opts{xeno_dirs}->@* : ();
             if ( !@local_dirs ) {
                 if ( defined $ENV{XENO_RECIPES} && $ENV{XENO_RECIPES} ne '' ) {
                     my $sep = Xeno::Util::is_windows_os($^O) ? ';' : ':';
                     push @local_dirs, grep { $_ ne '' } split /\Q$sep\E/, $ENV{XENO_RECIPES};
                 }
-                push @local_dirs, File::Spec->catdir( '.', 'recipes' );
+                push @local_dirs, File::Spec->catdir( '.', 'xenofiles' );
             }
             for my $dir (@local_dirs) { $push_base->($dir) }
             my $repo_dir = exists $opts{repo_dir} ? $opts{repo_dir} : $class->default_repo_dir;
             if ( defined $repo_dir && $repo_dir ne '' ) {
-                $push_base->( File::Spec->catdir( $repo_dir, 'recipes' ) );
+                $push_base->( File::Spec->catdir( $repo_dir, 'xenofiles' ) );
                 $push_base->($repo_dir);
             }
         }
@@ -483,7 +483,7 @@ class Xeno::Recipe v0.0.1 {
         };
     }
 
-    sub install_dsl ( $class, $pkg, $recipe_base_dir ) {
+    sub install_dsl ( $class, $pkg, $xenofile_base_dir ) {
         my $add_version;
         {
             no strict 'refs';
@@ -517,8 +517,9 @@ class Xeno::Recipe v0.0.1 {
             };
             *{"${pkg}::set_base"} = sub ($base_pkg) {
                 die "set_base expects a package name\n" unless defined $base_pkg && $base_pkg =~ /\S/;
-                my $base_path = $class->find_recipe( $base_pkg, recipe_dirs => [$recipe_base_dir], repo_dir => '' ) // $class->find_recipe($base_pkg);
-                die "Base recipe '$base_pkg' not found for '" . ( $CURRENT_DEF->{name} // '?' ) . "'\n" unless defined $base_path;
+                my $base_path = $class->find_xenofile( $base_pkg, xeno_dirs => [$xenofile_base_dir], repo_dir => '' )
+                    // $class->find_xenofile($base_pkg);
+                die "Base xenofile '$base_pkg' not found for '" . ( $CURRENT_DEF->{name} // '?' ) . "'\n" unless defined $base_path;
                 my $b = $class->load_file($base_path)->_clone_def;
                 $CURRENT_DEF->{base_name} = $base_pkg;
                 $CURRENT_DEF->{description} ||= $b->{description};
@@ -595,8 +596,8 @@ class Xeno::Recipe v0.0.1 {
                     pop @args;
                 }
                 for my $vf (@args) {
-                    my $vpath = File::Spec->file_name_is_absolute($vf) ? $vf : File::Spec->catfile( $recipe_base_dir, $vf );
-                    die "Version file '$vpath' does not exist (recipe '" . ( $CURRENT_DEF->{name} // '?' ) . "')\n" unless -f $vpath;
+                    my $vpath = File::Spec->file_name_is_absolute($vf) ? $vf : File::Spec->catfile( $xenofile_base_dir, $vf );
+                    die "Version file '$vpath' does not exist (xenofile '" . ( $CURRENT_DEF->{name} // '?' ) . "')\n" unless -f $vpath;
                     my $txt = Xeno::Util::read_text($vpath);
                     for my $line ( split /\r?\n/, $txt ) {
                         $line =~ s/#.*\z//;
@@ -775,7 +776,7 @@ class Xeno::Recipe v0.0.1 {
             sourcedir          => $def->{sourcedir},
             base_name          => $def->{base_name},
             file_path          => $path,
-            recipe_hash        => $hash,
+            xeno_hash          => $hash,
             schemes            => $def->{schemes},
             policies_spec      => $def->{policies},
             options_spec       => $def->{options},
@@ -827,16 +828,16 @@ class Xeno::Recipe v0.0.1 {
             my $dir = basename( dirname($path) );
             $default_name = $dir if defined $dir && $dir ne '' && $dir ne '.';
         }
-        my $recipe_base_dir = dirname($path);
-        my $def             = $class->new_default_def($default_name);
-        my $seq             = ++$EVAL_SEQ;
-        my $pkg             = "Xeno::Recipe::_Eval::R$seq";
-        $class->install_dsl( $pkg, $recipe_base_dir );
+        my $xenofile_base_dir = dirname($path);
+        my $def               = $class->new_default_def($default_name);
+        my $seq               = ++$EVAL_SEQ;
+        my $pkg               = "Xeno::Recipe::_Eval::R$seq";
+        $class->install_dsl( $pkg, $xenofile_base_dir );
         local $CURRENT_DEF = $def;
         ( my $esc_path = $path ) =~ s/(["\\])/\\$1/g;
         my $wrapped = "package $pkg;\nuse v5.40;\nuse experimental qw[builtin];\n#line 1 \"$esc_path\"\n$src\n;1;\n";
         my $ok      = eval $wrapped;
-        die "Failed to load recipe '$path': $@" unless $ok;
+        die "Failed to load xenofile '$path': $@" unless $ok;
         return $class->from_def( $def, $path, $hash );
     }
 
@@ -995,7 +996,7 @@ class Xeno::Recipe v0.0.1 {
             my $t = $meta->{type};
             my $d = $meta->{default};
             if ( ref($d) eq 'CODE' ) {
-                $tmp_ctx //= Xeno::Recipe::Context->new( recipe => $self, abi => $abi // Xeno::ABI->host_abi,
+                $tmp_ctx //= Xeno::Recipe::Context->new( xenofile => $self, abi => $abi // Xeno::ABI->host_abi,
                     host_abi => $host_abi // Xeno::ABI->host_abi );
                 $d = $d->($tmp_ctx);
             }
@@ -1018,7 +1019,7 @@ class Xeno::Recipe v0.0.1 {
                     $explicit{$k} = true;
                     next;
                 }
-                die "Unknown option '$k' for recipe '$name'\n";
+                die "Unknown option '$k' for xenofile '$name'\n";
             }
             my $meta = $options_spec->{$k};
             my $t    = $meta->{type};
@@ -1038,7 +1039,7 @@ class Xeno::Recipe v0.0.1 {
                 $val = $v;
             }
             if ( $meta->{readonly} && exists $coerced{$k} && !Xeno::Util::values_equal( $coerced{$k}, $val ) ) {
-                die "Option '$k' is readonly for recipe '$name'\n";
+                die "Option '$k' is readonly for xenofile '$name'\n";
             }
             $coerced{$k}  = $val;
             $explicit{$k} = true;
@@ -1077,8 +1078,8 @@ class Xeno::Recipe v0.0.1 {
                     @templates  = @non_git_t if @non_git_t;
                 }
             }
-            die "Version '$ver' (alias '$alias') in recipe '$name' has no matching urls(...)\n" unless @unfiltered;
-            return ()                                                                           unless @templates;
+            die "Version '$ver' (alias '$alias') in xenofile '$name' has no matching urls(...)\n" unless @unfiltered;
+            return ()                                                                             unless @templates;
             my @expanded;
             for my $tpl (@templates) {
                 my ( $u, $vfn, $ex, $sc )
@@ -1173,7 +1174,7 @@ class Xeno::Recipe v0.0.1 {
         my $host_abi = $opts{host_abi} // Xeno::ABI->host_abi;
         my ( $coerced, $explicit ) = $self->coerce_options( $opts{options} // {}, $abi, $host_abi );
         my $ctx
-            = Xeno::Recipe::Context->new( recipe => $self, abi => $abi, host_abi => $host_abi, options => $coerced, explicit_options => $explicit );
+            = Xeno::Recipe::Context->new( xenofile => $self, abi => $abi, host_abi => $host_abi, options => $coerced, explicit_options => $explicit );
         my @out;
         for my $entry ( $extsources_spec->@* ) {
             next unless eval_when( $entry->{when}, $ctx );
@@ -1195,10 +1196,10 @@ class Xeno::Recipe v0.0.1 {
             if ( defined $ps{path} ) {
                 my $path = $ps{path};
                 if ( defined $base_dir && !File::Spec->file_name_is_absolute($path) ) {
-                    my $rel_recipe = File::Spec->catfile( $base_dir, $path );
-                    my $has_rel    = ( $rel_recipe =~ /[*?\[]/ ) ? scalar( bsd_glob($rel_recipe) ) : -e $rel_recipe;
-                    my $has_cwd    = ( $path       =~ /[*?\[]/ ) ? scalar( bsd_glob($path) )       : -e $path;
-                    $path = $rel_recipe if $has_rel || !$has_cwd;
+                    my $rel_xenofile = File::Spec->catfile( $base_dir, $path );
+                    my $has_rel      = ( $rel_xenofile =~ /[*?\[]/ ) ? scalar( bsd_glob($rel_xenofile) ) : -e $rel_xenofile;
+                    my $has_cwd      = ( $path         =~ /[*?\[]/ ) ? scalar( bsd_glob($path) )         : -e $path;
+                    $path = $rel_xenofile if $has_rel || !$has_cwd;
                 }
                 $path = File::Spec->canonpath($path);
                 if ( $path =~ /[*?\[]/ ) {
@@ -1245,13 +1246,13 @@ class Xeno::Recipe v0.0.1 {
         my $host_abi = $opts{host_abi} // Xeno::ABI->host_abi;
         my ( $coerced, $explicit ) = $self->coerce_options( $opts{options} // {}, $abi, $host_abi );
         my $probe_ctx
-            = Xeno::Recipe::Context->new( recipe => $self, abi => $abi, host_abi => $host_abi, options => $coerced, explicit_options => $explicit );
+            = Xeno::Recipe::Context->new( xenofile => $self, abi => $abi, host_abi => $host_abi, options => $coerced, explicit_options => $explicit );
         my $state = $self->_effective_source_state($probe_ctx);
         my $ver   = $opts{version} // $self->select_version( $opts{constraint}, $probe_ctx, $state );
         $ver //= '0.0.0' if !defined($ver) && !$state->{version_order}->@*;
-        die "No matching version found in recipe '$name'\n" unless defined $ver;
+        die "No matching version found in xenofile '$name'\n" unless defined $ver;
         my $ctx = Xeno::Recipe::Context->new(
-            recipe           => $self,
+            xenofile         => $self,
             abi              => $abi,
             host_abi         => $host_abi,
             version          => $ver,
@@ -1287,7 +1288,7 @@ class Xeno::Recipe v0.0.1 {
             elsif ( $t eq 'conflicts' )     { $ctx->add_conflicts( $pr->{spec} ) }
         }
         my $patches  = $self->resolve_patches( $ver, $ctx );
-        my $eff_hash = $recipe_hash // '';
+        my $eff_hash = $xeno_hash // '';
         if ( $patches->@* ) {
             my @ids = map {
                 join( ':',
@@ -1320,11 +1321,11 @@ class Xeno::Recipe v0.0.1 {
         my @exts         = map { $_->{spec} } grep { eval_when( $_->{when}, $ctx ) } $extsources_spec->@*;
         my %merged_pol   = ( $policies_spec->%*, $ctx->policies->%* );
         return {
-            recipe             => $self,
+            xenofile           => $self,
             context            => $ctx,
             version            => $ver,
             authors            => [ $self->authors ],
-            recipe_hash        => $eff_hash,
+            xeno_hash          => $eff_hash,
             driver             => $eff_driver,
             driver_args        => $eff_drv_args,
             sources            => $sources,

@@ -228,7 +228,7 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
             kind        => 'binary',
             abi         => $abi,
             options     => $spec->options,
-            recipe_hash => "github:$url",
+            xeno_hash   => "github:$url",
             description => $info->description,
             homepage    => $info->homepage,
             license     => $info->license,

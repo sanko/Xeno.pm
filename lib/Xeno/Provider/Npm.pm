@@ -79,7 +79,7 @@ class Xeno::Provider::Npm v0.0.1 : isa(Xeno::Provider) {
             kind        => 'binary',
             abi         => $abi,
             options     => $spec->options,
-            recipe_hash => "npm:$ver",
+            xeno_hash   => "npm:$ver",
             description => $info->description,
             homepage    => $info->homepage,
             license     => $info->license,

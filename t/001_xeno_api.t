@@ -20,11 +20,11 @@ subtest 'Namespace hygiene & caller(0) -e one-liner auto-export' => sub {
     is $suppressed, 'CLEAN', 'use Xeno () suppresses auto-export even inside -e';
 };
 subtest 'Xeno->install, receipt with /components, xs_args, and activate_env' => sub {
-    my $tmp        = tempdir( CLEANUP => 1 );
-    my $recipe_dir = File::Spec->catdir( $tmp, 'recipes' );
-    my $store_dir  = File::Spec->catdir( $tmp, 'store' );
-    ensure_dir($recipe_dir);
-    write_text( File::Spec->catfile( $recipe_dir, 'boost.pl' ), <<~'END' );
+    my $tmp       = tempdir( CLEANUP => 1 );
+    my $xeno_dir  = File::Spec->catdir( $tmp, 'xenofile' );
+    my $store_dir = File::Spec->catdir( $tmp, 'store' );
+    ensure_dir($xeno_dir);
+    write_text( File::Spec->catfile( $xeno_dir, 'boost.pl' ), <<~'END' );
         use File::Spec::Functions;
         name 'boost';
         add_version '1.84.0' => {};
@@ -40,12 +40,12 @@ subtest 'Xeno->install, receipt with /components, xs_args, and activate_env' => 
         };
         END
     my $xeno = Xeno->new(
-        store       => Xeno::Store->new( root_dir => $store_dir ),
-        target_abi  => Xeno::ABI->perl_abi,
-        host_abi    => Xeno::ABI->perl_abi,
-        no_system   => true,
-        recipe_dirs => [$recipe_dir],
-        repo_dir    => ''
+        store      => Xeno::Store->new( root_dir => $store_dir ),
+        target_abi => Xeno::ABI->perl_abi,
+        host_abi   => Xeno::ABI->perl_abi,
+        no_system  => true,
+        xeno_dirs  => [$xeno_dir],
+        repo_dir   => ''
     );
     my $r = $xeno->install('boost@^1.80');
     isa_ok( $r, 'Xeno::Receipt' );
@@ -80,7 +80,7 @@ subtest 'Xeno->install, receipt with /components, xs_args, and activate_env' => 
 subtest 'xs_args_from_meta (META.json x_xeno) & providers()' => sub {
     my $tmp       = tempdir( CLEANUP => 1 );
     my $dist_dir  = File::Spec->catdir( $tmp,      'mydist' );
-    my $rec_dir   = File::Spec->catdir( $dist_dir, 'recipes', 'd' );
+    my $rec_dir   = File::Spec->catdir( $dist_dir, 'xenofiles', 'd' );
     my $store_dir = File::Spec->catdir( $tmp,      'store' );
     ensure_dir($rec_dir);
     write_text( File::Spec->catfile( $rec_dir, 'demolib.pl' ), <<~'END' );
@@ -96,7 +96,7 @@ subtest 'xs_args_from_meta (META.json x_xeno) & providers()' => sub {
         END
     my $meta_path = File::Spec->catfile( $dist_dir, 'META.json' );
     write_json( $meta_path,
-        { name => 'My-Demo', version => '0.01', x_xeno => { schema_version => 1, recipes_dir => 'recipes', requires => ['dist::demolib@^1.0'] } } );
+        { name => 'My-Demo', version => '0.01', x_xeno => { schema_version => 1, xeno_dir => 'xenofiles', requires => ['dist::demolib@^1.0'] } } );
     my $xeno = Xeno->new(
         store      => Xeno::Store->new( root_dir => $store_dir ),
         target_abi => Xeno::ABI->perl_abi,
@@ -105,8 +105,8 @@ subtest 'xs_args_from_meta (META.json x_xeno) & providers()' => sub {
         repo_dir   => ''
     );
     my %xs = $xeno->xs_args_from_meta($meta_path);
-    like $xs{INC},     qr[include], 'xs_args_from_meta resolved dist:: recipe include dir';
-    like $xs{LIBS}[0], qr[demo],    'xs_args_from_meta resolved dist:: recipe lib';
+    like $xs{INC},     qr[include], 'xs_args_from_meta resolved dist:: xenofile include dir';
+    like $xs{LIBS}[0], qr[demo],    'xs_args_from_meta resolved dist:: xenofile lib';
     my @win_provs = Xeno->providers( abi => Xeno::ABI->parse('windows-x64-msvc') );
     ok( ( grep { $_->{name} eq 'scoop' } @win_provs ), 'windows providers include scoop' );
     ok( !( grep { $_->{name} eq 'apt' } @win_provs ),  'windows providers exclude apt' );

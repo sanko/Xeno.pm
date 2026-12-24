@@ -15,13 +15,13 @@ BEGIN {
     my $cb = ExtUtils::CBuilder->new( quiet => 1 );
     plan skip_all => 'No working C compiler detected' unless $cb->have_compiler;
 }
-my $tmp        = tempdir( CLEANUP => 1 );
-my $store_dir  = File::Spec->catdir( $tmp, 'store' );
-my $recipe_dir = File::Spec->catdir( $tmp, 'recipes' );
-make_path($recipe_dir);
+my $tmp       = tempdir( CLEANUP => 1 );
+my $store_dir = File::Spec->catdir( $tmp, 'store' );
+my $xeno_dir  = File::Spec->catdir( $tmp, 'xenofiles' );
+make_path($xeno_dir);
 
-# Base C shared library recipe (tinymath)
-my $tinymath_pl = File::Spec->catfile( $recipe_dir, 'tinymath.pl' );
+# Base C shared library xenofile (tinymath)
+my $tinymath_pl = File::Spec->catfile( $xeno_dir, 'tinymath.pl' );
 open my $fh1, '>:raw', $tinymath_pl or die $!;
 print {$fh1} <<~'RECIPE';
         use v5.40;
@@ -89,8 +89,8 @@ print {$fh1} <<~'RECIPE';
         RECIPE
 close $fh1;
 
-# Consumer shared library recipe (tinycalc) dynamically linked to tinymath
-my $tinycalc_pl = File::Spec->catfile( $recipe_dir, 'tinycalc.pl' );
+# Consumer shared library xenofile (tinycalc) dynamically linked to tinymath
+my $tinycalc_pl = File::Spec->catfile( $xeno_dir, 'tinycalc.pl' );
 open my $fh2, '>:raw', $tinycalc_pl or die $!;
 print {$fh2} <<~'RECIPE';
         use v5.40;
@@ -159,12 +159,12 @@ close $fh2;
 
 # Install via Xeno, activate runtime env, and call via Affix
 my $xeno = Xeno->new(
-    store       => Xeno::Store->new( root_dir => $store_dir ),
-    target_abi  => Xeno->perl_abi,
-    host_abi    => Xeno->perl_abi,
-    recipe_dirs => [$recipe_dir],
-    repo_dir    => '',
-    no_system   => true
+    store      => Xeno::Store->new( root_dir => $store_dir ),
+    target_abi => Xeno->perl_abi,
+    host_abi   => Xeno->perl_abi,
+    xeno_dirs  => [$xeno_dir],
+    repo_dir   => '',
+    no_system  => true
 );
 my $receipt = $xeno->install('tinycalc');
 ok $receipt isa Xeno::Receipt, 'Installed tinycalc receipt';

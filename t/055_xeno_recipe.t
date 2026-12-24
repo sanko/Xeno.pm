@@ -31,22 +31,22 @@ subtest 'Sharding, repository lookup, and dist:: isolation' => sub {
     my $dist_dir = File::Spec->catdir( $tmp, 'mydist' );
     my $repo_dir = File::Spec->catdir( $tmp, 'repo' );
     my $ov_dir   = File::Spec->catdir( $tmp, 'override' );
-    ensure_dir File::Spec->catdir( $dist_dir, 'recipes', 'z' );
-    ensure_dir File::Spec->catdir( $repo_dir, 'recipes', 'z' );
+    ensure_dir File::Spec->catdir( $dist_dir, 'xenofiles', 'z' );
+    ensure_dir File::Spec->catdir( $repo_dir, 'xenofiles', 'z' );
     ensure_dir $ov_dir;
-    my $dist_z = File::Spec->catfile( $dist_dir, 'recipes', 'z', 'zlib.pl' );
-    my $repo_z = File::Spec->catfile( $repo_dir, 'recipes', 'z', 'zlib.pl' );
-    my $repo_c = File::Spec->catfile( $repo_dir, 'recipes', 'c', 'curl.pl' );
+    my $dist_z = File::Spec->catfile( $dist_dir, 'xenofiles', 'z', 'zlib.pl' );
+    my $repo_z = File::Spec->catfile( $repo_dir, 'xenofiles', 'z', 'zlib.pl' );
+    my $repo_c = File::Spec->catfile( $repo_dir, 'xenofiles', 'c', 'curl.pl' );
     my $ov_z   = File::Spec->catfile( $ov_dir, 'zlib.pl' );
     write_text $dist_z, "name 'zlib';\n";
     write_text $repo_z, "name 'zlib';\n";
-    ensure_dir File::Spec->catdir( $repo_dir, 'recipes', 'c' );
+    ensure_dir File::Spec->catdir( $repo_dir, 'xenofiles', 'c' );
     write_text $repo_c, "name 'curl';\n";
     write_text $ov_z,   "name 'zlib';\n";
-    is Xeno::Recipe->find_recipe( 'zlib', recipe_dirs => [$ov_dir], repo_dir  => $repo_dir ),   $ov_z,   'local override takes precedence over repo';
-    is Xeno::Recipe->find_recipe( 'curl', recipe_dirs => [$ov_dir], repo_dir  => $repo_dir ),   $repo_c, 'falls back to sharded repo';
-    is Xeno::Recipe->find_recipe( 'zlib', dist        => true,      dist_dirs => [$dist_dir] ), $dist_z, 'dist => true resolves inside dist_dirs';
-    is Xeno::Recipe->find_recipe( 'curl', dist        => true,      dist_dirs => [$dist_dir] ), U(), 'dist => true never falls back to external repo';
+    is Xeno::Recipe->find_xenofile( 'zlib', xeno_dirs => [$ov_dir], repo_dir  => $repo_dir ),   $ov_z,   'local override takes precedence over repo';
+    is Xeno::Recipe->find_xenofile( 'curl', xeno_dirs => [$ov_dir], repo_dir  => $repo_dir ),   $repo_c, 'falls back to sharded repo';
+    is Xeno::Recipe->find_xenofile( 'zlib', dist      => true,      dist_dirs => [$dist_dir] ), $dist_z, 'dist => true resolves inside dist_dirs';
+    is Xeno::Recipe->find_xenofile( 'curl', dist      => true,      dist_dirs => [$dist_dir] ), U(), 'dist => true never falls back to external repo';
 };
 subtest 'Isolated DSL loading, GitHub sugar, options, and lazy evaluation' => sub {
     my $tmp   = tempdir( CLEANUP => 1 );
@@ -93,23 +93,24 @@ subtest 'Isolated DSL loading, GitHub sugar, options, and lazy evaluation' => su
         on_test sub ($ctx) { $built++ };
         END_RECIPE
     write_text( $rfile, $body );
-    my $recipe = Xeno::Recipe->load_file($rfile);
-    isa_ok $recipe, 'Xeno::Recipe';
-    is $recipe->name,                   'libsdl3',                               'name parsed';
-    is $recipe->recipe_hash,            sha256_hex($body),                       'recipe_hash matches SHA-256 of file';
-    is $recipe->homepage,               'https://github.com/libsdl-org/SDL',     'github sugar defaulted homepage';
-    is $recipe->git_url,                'https://github.com/libsdl-org/SDL.git', 'github sugar defaulted git_url';
-    is [ $recipe->available_versions ], [ '3.4.20', '3.2.0' ],                   'versions recorded';
+    my $xenofile = Xeno::Recipe->load_file($rfile);
+    isa_ok $xenofile, 'Xeno::Recipe';
+    is $xenofile->name,                   'libsdl3',                               'name parsed';
+    is $xenofile->xeno_hash,              sha256_hex($body),                       'xeno_hash matches SHA-256 of file';
+    is $xenofile->homepage,               'https://github.com/libsdl-org/SDL',     'github sugar defaulted homepage';
+    is $xenofile->git_url,                'https://github.com/libsdl-org/SDL.git', 'github sugar defaulted git_url';
+    is [ $xenofile->available_versions ], [ '3.4.20', '3.2.0' ],                   'versions recorded';
 
     # Unknown option / bad enum / bad bool fail fast
-    like dies { $recipe->coerce_options( { bogus   => 1 } ) },          qr[Unknown option],  'unknown option rejected';
-    like dies { $recipe->coerce_options( { backend => 'directfb' } ) }, qr[Invalid value],   'invalid enum rejected';
-    like dies { $recipe->coerce_options( { shared  => 'maybe' } ) },    qr[Invalid boolean], 'invalid bool rejected';
+    like dies { $xenofile->coerce_options( { bogus   => 1 } ) },          qr[Unknown option],  'unknown option rejected';
+    like dies { $xenofile->coerce_options( { backend => 'directfb' } ) }, qr[Invalid value],   'invalid enum rejected';
+    like dies { $xenofile->coerce_options( { shared  => 'maybe' } ) },    qr[Invalid boolean], 'invalid bool rejected';
 
     # Evaluate on Linux arm64 cross-target (from any host OS!)
     my $host_x64  = Xeno::ABI->parse('linux-x64-gnu');
     my $linux_a64 = Xeno::ABI->parse('linux-a64-gnu');
-    my $lin_plan = $recipe->evaluate( $linux_a64, host_abi => $host_x64, constraint => '^3.2', options => { wayland => true, backend => 'wayland' } );
+    my $lin_plan
+        = $xenofile->evaluate( $linux_a64, host_abi => $host_x64, constraint => '^3.2', options => { wayland => true, backend => 'wayland' } );
     is $lin_plan->{version},                   '3.4.20', 'selected highest matching version';
     is $lin_plan->{options}{wayland},          'on',     'tristate true coerced to on';
     is $lin_plan->{explicit_options}{wayland}, T(),      'explicit_options tracks user-provided keys';
@@ -123,7 +124,7 @@ subtest 'Isolated DSL loading, GitHub sugar, options, and lazy evaluation' => su
 
     # Evaluate on Windows static target
     my $win_static = Xeno::ABI->parse('windows-x64-msvc-msvc-static');
-    my $win_plan   = $recipe->evaluate( $win_static, options => { shared => 'no' } );
+    my $win_plan   = $xenofile->evaluate( $win_static, options => { shared => 'no' } );
     is [ map {"$_"} $win_plan->{requires}->@* ],      [],                          'wayland skipped on windows';
     is [ map {"$_"} $win_plan->{requires_tool}->@* ], [ 'cmake@>=3.25', 'ninja' ], 'ninja included for windows';
     is $win_plan->{defines},                          ['SDL_STATIC'],              'on_load hook injected SDL_STATIC for static build';
@@ -131,12 +132,12 @@ subtest 'Isolated DSL loading, GitHub sugar, options, and lazy evaluation' => su
         'windows resolved github_release candidate first';
 
     # Git ref version evaluation
-    my $git_plan = $recipe->evaluate( $linux_a64, constraint => '#main' );
+    my $git_plan = $xenofile->evaluate( $linux_a64, constraint => '#main' );
     is $git_plan->{sources}, [ { git_url => 'https://github.com/libsdl-org/SDL.git', ref => 'main' } ], '#ref resolves git_url';
 };
 subtest 'Repo xenofile.pl discovery in list_names and load_from_dirs' => sub {
     my $tmp = tempdir( CLEANUP => 1 );
-    my $rd  = File::Spec->catdir( $tmp, 'recipes' );
+    my $rd  = File::Spec->catdir( $tmp, 'xenofiles' );
 
     # Canonical sharded package-dir xenofile.pl (omits name => derives from parent dir)
     my $em_dir = File::Spec->catdir( $rd, 'e', 'emscripten' );
@@ -164,7 +165,7 @@ subtest 'Repo xenofile.pl discovery in list_names and load_from_dirs' => sub {
 };
 subtest 'add_versionfiles, dynamic URL version transform, and gated add_urls/add_versions' => sub {
     my $tmp     = tempdir( CLEANUP => 1 );
-    my $pkg_dir = File::Spec->catdir( $tmp, 'recipes', 'g', 'gatedpkg' );
+    my $pkg_dir = File::Spec->catdir( $tmp, 'xenofiles', 'g', 'gatedpkg' );
     ensure_dir($pkg_dir);
     write_text( File::Spec->catfile( $pkg_dir, 'versions.txt' ), <<~'TXT' );
         # Comment and blank lines should be ignored
@@ -184,36 +185,36 @@ subtest 'add_versionfiles, dynamic URL version transform, and gated add_urls/add
             sha256 => '3333333333333333333333333333333333333333333333333333333333333333',
         }, when => { plat => 'windows', host => 'windows' };
         PL
-    my $recipe    = Xeno::Recipe->load_file( File::Spec->catfile( $pkg_dir, 'xenofile.pl' ) );
+    my $xenofile  = Xeno::Recipe->load_file( File::Spec->catfile( $pkg_dir, 'xenofile.pl' ) );
     my $linux_x64 = Xeno::ABI->parse('linux-x64-gnu');
     my $linux_a64 = Xeno::ABI->parse('linux-a64-gnu');
     my $win_x64   = Xeno::ABI->parse('windows-x64-msvc');
 
     # Linux x64 target: gets 1.2.4 from versions.txt with underscore transform; 2.0.0 is gated to windows
-    my $l_ctx = Xeno::Recipe::Context->new( recipe => $recipe, abi => $linux_x64, host_abi => $linux_x64 );
-    is [ $recipe->matching_versions( undef, $l_ctx ) ], [ '1.2.4', '1.2.3' ], 'linux-x64 sees only versions.txt entries';
-    my $l_eval = $recipe->evaluate( $linux_x64, host_abi => $linux_x64 );
+    my $l_ctx = Xeno::Recipe::Context->new( xenofile => $xenofile, abi => $linux_x64, host_abi => $linux_x64 );
+    is [ $xenofile->matching_versions( undef, $l_ctx ) ], [ '1.2.4', '1.2.3' ], 'linux-x64 sees only versions.txt entries';
+    my $l_eval = $xenofile->evaluate( $linux_x64, host_abi => $linux_x64 );
     is $l_eval->{version},         '1.2.4',                                          'latest matching linux version selected';
     is $l_eval->{sources}[0]{url}, 'https://example.invalid/pkg-1_2_4-linux.tar.gz', 'version => sub transformed $(version)';
 
     # Windows host + target: versions.txt URLs are gated to linux-x64, so 2.0.0 wins
-    my $w_ctx = Xeno::Recipe::Context->new( recipe => $recipe, abi => $win_x64, host_abi => $win_x64 );
-    is [ $recipe->matching_versions( undef, $w_ctx ) ], ['2.0.0'], 'windows sees only windows-gated version';
-    my $w_eval = $recipe->evaluate( $win_x64, host_abi => $win_x64 );
+    my $w_ctx = Xeno::Recipe::Context->new( xenofile => $xenofile, abi => $win_x64, host_abi => $win_x64 );
+    is [ $xenofile->matching_versions( undef, $w_ctx ) ], ['2.0.0'], 'windows sees only windows-gated version';
+    my $w_eval = $xenofile->evaluate( $win_x64, host_abi => $win_x64 );
     is $w_eval->{sources}[0]{url}, 'https://example.invalid/pkg-2.0.0-win.zip', 'windows URL selected and expanded';
 
     # Windows target evaluated from Linux host: 2.0.0 has host => 'windows' so nothing matches
-    my $cross_w_ctx = Xeno::Recipe::Context->new( recipe => $recipe, abi => $win_x64, host_abi => $linux_x64 );
-    is [ $recipe->matching_versions( undef, $cross_w_ctx ) ], [], 'host gate excludes windows-host version from linux host';
+    my $cross_w_ctx = Xeno::Recipe::Context->new( xenofile => $xenofile, abi => $win_x64, host_abi => $linux_x64 );
+    is [ $xenofile->matching_versions( undef, $cross_w_ctx ) ], [], 'host gate excludes windows-host version from linux host';
 
     # Linux a64 target: all URLs gated out
-    my $a_ctx = Xeno::Recipe::Context->new( recipe => $recipe, abi => $linux_a64, host_abi => $linux_x64 );
-    is [ $recipe->matching_versions( undef, $a_ctx ) ], [], 'linux-a64 has no matching gated versions';
+    my $a_ctx = Xeno::Recipe::Context->new( xenofile => $xenofile, abi => $linux_a64, host_abi => $linux_x64 );
+    is [ $xenofile->matching_versions( undef, $a_ctx ) ], [], 'linux-a64 has no matching gated versions';
 };
 subtest 'Recipe-relative add_patches, copy_port, asset_path, and patch hash invalidation' => sub {
     my $tmp       = tempdir( CLEANUP => 1 );
     my $src_cache = File::Spec->catdir( $tmp,     'archives' );
-    my $pkg_dir   = File::Spec->catdir( $tmp,     'recipes', 'p', 'patchpkg' );
+    my $pkg_dir   = File::Spec->catdir( $tmp,     'xenofiles', 'p', 'patchpkg' );
     my $patch_dir = File::Spec->catdir( $pkg_dir, 'patches' );
     my $port_dir  = File::Spec->catdir( $pkg_dir, 'port' );
     my $store_dir = File::Spec->catdir( $tmp,     'store' );
@@ -240,7 +241,7 @@ subtest 'Recipe-relative add_patches, copy_port, asset_path, and patch hash inva
         add_patches '*', 'patches/*.patch';
 
         on_install sub (\$ctx) {
-            die 'missing recipe_dir' unless defined \$ctx->recipe_dir && -d \$ctx->recipe_dir;
+            die 'missing xeno_dir' unless defined \$ctx->xeno_dir && -d \$ctx->xeno_dir;
             die 'missing asset_path' unless -f \$ctx->asset_path('port_header.h');
             my \$inc = File::Spec::Functions::catdir( \$ctx->stage_dir, 'include' );
             Xeno::Util::ensure_dir(\$inc);
@@ -257,21 +258,21 @@ subtest 'Recipe-relative add_patches, copy_port, asset_path, and patch hash inva
     my $store   = Xeno::Store->new( root_dir     => $store_dir );
     my $fetcher = Xeno::Fetch->new( download_dir => File::Spec->catdir( $tmp, 'dl' ), offline => true );
     my $res     = Xeno::Resolver->new(
-        store       => $store,
-        target_abi  => $abi,
-        host_abi    => $abi,
-        no_system   => true,
-        recipe_dirs => [ File::Spec->catdir( $tmp, 'recipes' ) ],
-        repo_dir    => ''
+        store      => $store,
+        target_abi => $abi,
+        host_abi   => $abi,
+        no_system  => true,
+        xeno_dirs  => [ File::Spec->catdir( $tmp, 'xenofiles' ) ],
+        repo_dir   => ''
     );
     my $builder = Xeno::Build->new( store => $store, fetcher => $fetcher );
     my $plan1   = $res->plan('patchpkg');
     my $built1  = $builder->build_plan($plan1);
     my $r1      = $built1->{roots}[0];
-    is read_bytes( File::Spec->catfile( $r1->prefix, 'include', 'hello.txt' ) ),     "patched\n",             'recipe-relative patch glob applied';
+    is read_bytes( File::Spec->catfile( $r1->prefix, 'include', 'hello.txt' ) ),     "patched\n",             'xenofile-relative patch glob applied';
     is read_bytes( File::Spec->catfile( $r1->prefix, 'include', 'port_header.h' ) ), "#define FROM_PORT 1\n", 'copy_port copied port asset';
 
-    # Editing patch content changes effective recipe_hash and invalidates cached slot
+    # Editing patch content changes effective xeno_hash and invalidates cached slot
     write_bytes( $patch_file, <<~'DIFF' );
         --- a/hello.txt
         +++ b/hello.txt
@@ -280,18 +281,18 @@ subtest 'Recipe-relative add_patches, copy_port, asset_path, and patch hash inva
         +patched_v2
         DIFF
     my $plan2 = $res->plan('patchpkg');
-    is $plan2->{nodes}{ $plan2->{roots}[0] }{action},   'build',     'modified recipe-relative patch invalidates store cache';
+    is $plan2->{nodes}{ $plan2->{roots}[0] }{action},   'build',     'modified xenofile-relative patch invalidates store cache';
     isnt $plan2->{nodes}{ $plan2->{roots}[0] }{digest}, $r1->digest, 'digest changed after patch edit';
 
-    # Missing patch reports real recipe name
+    # Missing patch reports real xenofile name
     write_text( File::Spec->catfile( $pkg_dir, 'badpatch.pl' ),
         "name 'badpatch';\nadd_version '1.0' => {};\nadd_patches '*', 'patches/missing.patch';\n" );
     my $bad_r = Xeno::Recipe->load_file( File::Spec->catfile( $pkg_dir, 'badpatch.pl' ) );
-    like dies { $bad_r->evaluate($abi) }, qr/\(recipe 'badpatch'\)/, 'missing patch error names the recipe';
+    like dies { $bad_r->evaluate($abi) }, qr/\(xenofile 'badpatch'\)/, 'missing patch error names the xenofile';
 };
 subtest 'mark_as_pathenv, list add_env, Build::Context parity, and Store ${prefix} relocation' => sub {
     my $tmp  = tempdir( CLEANUP => 1 );
-    my $rdir = File::Spec->catdir( $tmp, 'recipes' );
+    my $rdir = File::Spec->catdir( $tmp, 'xenofiles' );
     my $sdir = File::Spec->catdir( $tmp, 'store' );
     ensure_dir($rdir);
     write_text( File::Spec->catfile( $rdir, 'emfake.pl' ), <<~'PL' );
@@ -328,7 +329,7 @@ subtest 'mark_as_pathenv, list add_env, Build::Context parity, and Store ${prefi
         PL
     my $abi       = Xeno::ABI->host_abi;
     my $store     = Xeno::Store->new( root_dir => $sdir );
-    my $xeno      = Xeno->new( store => $store, target_abi => $abi, host_abi => $abi, recipe_dirs => [$rdir], repo_dir => '', no_system => true );
+    my $xeno      = Xeno->new( store => $store, target_abi => $abi, host_abi => $abi, xeno_dirs => [$rdir], repo_dir => '', no_system => true );
     my $r         = $xeno->install('emfake');
     my $slot      = $r->prefix;
     my $want_em   = File::Spec->catdir( $slot, 'upstream', 'emscripten' );
@@ -349,7 +350,7 @@ subtest 'mark_as_pathenv, list add_env, Build::Context parity, and Store ${prefi
 };
 subtest 'on_component dynamic configuration and slice projection' => sub {
     my $tmp  = tempdir( CLEANUP => 1 );
-    my $rdir = File::Spec->catdir( $tmp, 'recipes' );
+    my $rdir = File::Spec->catdir( $tmp, 'xenofiles' );
     my $sdir = File::Spec->catdir( $tmp, 'store' );
     ensure_dir($rdir);
     write_text( File::Spec->catfile( $rdir, 'comppkg.pl' ), <<~'PL' );
@@ -365,12 +366,12 @@ subtest 'on_component dynamic configuration and slice projection' => sub {
         PL
     my $abi  = Xeno::ABI->host_abi;
     my $xeno = Xeno->new(
-        store       => Xeno::Store->new( root_dir => $sdir ),
-        target_abi  => $abi,
-        host_abi    => $abi,
-        recipe_dirs => [$rdir],
-        repo_dir    => '',
-        no_system   => true
+        store      => Xeno::Store->new( root_dir => $sdir ),
+        target_abi => $abi,
+        host_abi   => $abi,
+        xeno_dirs  => [$rdir],
+        repo_dir   => '',
+        no_system  => true
     );
     my $r = $xeno->install('comppkg/extra');
     is [ $r->libs ],              [ 'compextra',    'compcore' ],    'on_component links + requires topological order preserved';
@@ -379,7 +380,7 @@ subtest 'on_component dynamic configuration and slice projection' => sub {
 };
 subtest 'on_check failure, fallback rescue, and info() non-execution' => sub {
     my $tmp  = tempdir( CLEANUP => 1 );
-    my $rdir = File::Spec->catdir( $tmp, 'recipes' );
+    my $rdir = File::Spec->catdir( $tmp, 'xenofiles' );
     my $sdir = File::Spec->catdir( $tmp, 'store' );
     ensure_dir($rdir);
     write_text( File::Spec->catfile( $rdir, 'chkpkg.pl' ), <<~'PL' );
@@ -392,7 +393,7 @@ subtest 'on_check failure, fallback rescue, and info() non-execution' => sub {
     my $linux = Xeno::ABI->parse('linux-x64-gnu');
     my $store = Xeno::Store->new( root_dir => $sdir );
     my $res
-        = Xeno::Resolver->new( store => $store, target_abi => $linux, host_abi => $linux, recipe_dirs => [$rdir], repo_dir => '', no_system => true );
+        = Xeno::Resolver->new( store => $store, target_abi => $linux, host_abi => $linux, xeno_dirs => [$rdir], repo_dir => '', no_system => true );
     my $info = $res->info('chkpkg');
     is $info->{version}, '1.0.0', 'info() does not fail on on_check';
     like dies { $res->plan('chkpkg') }, qr[Cannot build 'chkpkg'.*unsupported combo]s, 'plan() enforces on_check and surfaces its reason';
@@ -413,7 +414,7 @@ subtest 'on_check failure, fallback rescue, and info() non-execution' => sub {
         store              => $store,
         target_abi         => $linux,
         host_abi           => $linux,
-        recipe_dirs        => [$rdir],
+        xeno_dirs          => [$rdir],
         repo_dir           => '',
         no_system          => true,
         fallback_providers => ['mockfb'],
@@ -426,7 +427,7 @@ subtest 'on_check failure, fallback rescue, and info() non-execution' => sub {
 };
 subtest 'on_fetch custom discovery honors version constraints, no_system, xeno::, and cross isolation' => sub {
     my $tmp  = tempdir( CLEANUP => 1 );
-    my $rdir = File::Spec->catdir( $tmp, 'recipes' );
+    my $rdir = File::Spec->catdir( $tmp, 'xenofiles' );
     my $sdir = File::Spec->catdir( $tmp, 'store' );
     ensure_dir($rdir);
     write_text( File::Spec->catfile( $rdir, 'fetchpkg.pl' ), <<~'PL' );
@@ -445,13 +446,13 @@ subtest 'on_fetch custom discovery honors version constraints, no_system, xeno::
     my $cross = Xeno::ABI->parse('linux-a64-gnu');
     my $store = Xeno::Store->new( root_dir => $sdir );
     my $res   = Xeno::Resolver->new(
-        store       => $store,
-        target_abi  => $host,
-        host_abi    => $host,
-        recipe_dirs => [$rdir],
-        repo_dir    => '',
-        no_system   => false,
-        probe_opts  => { pkgconfig_dirs => [], cmake_dirs => [], include_dirs => [], lib_dirs => [] }
+        store      => $store,
+        target_abi => $host,
+        host_abi   => $host,
+        xeno_dirs  => [$rdir],
+        repo_dir   => '',
+        no_system  => false,
+        probe_opts => { pkgconfig_dirs => [], cmake_dirs => [], include_dirs => [], lib_dirs => [] }
     );
     my $p_hit = $res->plan('fetchpkg@^4.0');
     my $n_hit = $p_hit->{nodes}{ $p_hit->{roots}[0] };
@@ -470,18 +471,18 @@ subtest 'on_fetch custom discovery honors version constraints, no_system, xeno::
 
     # no_system bypasses on_fetch
     my $res_nosys
-        = Xeno::Resolver->new( store => $store, target_abi => $host, host_abi => $host, recipe_dirs => [$rdir], repo_dir => '', no_system => true );
+        = Xeno::Resolver->new( store => $store, target_abi => $host, host_abi => $host, xeno_dirs => [$rdir], repo_dir => '', no_system => true );
     is $res_nosys->plan('fetchpkg@^4.0')->{nodes}{ $res_nosys->plan('fetchpkg@^4.0')->{roots}[0] }{action}, 'build', 'no_system bypasses on_fetch';
 
     # Cross-target without sysroot bypasses on_fetch
     my $res_cross = Xeno::Resolver->new(
-        store       => $store,
-        target_abi  => $cross,
-        host_abi    => $host,
-        recipe_dirs => [$rdir],
-        repo_dir    => '',
-        no_system   => false,
-        probe_opts  => { pkgconfig_dirs => [], cmake_dirs => [], include_dirs => [], lib_dirs => [] }
+        store      => $store,
+        target_abi => $cross,
+        host_abi   => $host,
+        xeno_dirs  => [$rdir],
+        repo_dir   => '',
+        no_system  => false,
+        probe_opts => { pkgconfig_dirs => [], cmake_dirs => [], include_dirs => [], lib_dirs => [] }
     );
     my $p_cross = $res_cross->plan('fetchpkg@^4.0');
     is $p_cross->{nodes}{ $p_cross->{roots}[0] }{action}, 'build', 'cross-target without sysroot skips host on_fetch';

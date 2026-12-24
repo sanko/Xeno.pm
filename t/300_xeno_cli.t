@@ -8,11 +8,11 @@ use Xeno::CLI;
 use Xeno::Store;
 use Xeno::Util qw[ensure_dir write_text write_bytes];
 #
-my $tmp        = tempdir( CLEANUP => 1 );
-my $recipe_dir = File::Spec->catdir( $tmp, 'recipes' );
-my $cache_dir  = File::Spec->catdir( $tmp, 'cache' );
-ensure_dir( File::Spec->catdir( $recipe_dir, 'z' ) );
-write_text( File::Spec->catfile( $recipe_dir, 'z', 'zlib.pl' ), <<~'END' );
+my $tmp       = tempdir( CLEANUP => 1 );
+my $xeno_dir  = File::Spec->catdir( $tmp, 'xenofiles' );
+my $cache_dir = File::Spec->catdir( $tmp, 'cache' );
+ensure_dir( File::Spec->catdir( $xeno_dir, 'z' ) );
+write_text( File::Spec->catfile( $xeno_dir, 'z', 'zlib.pl' ), <<~'END' );
         use File::Spec::Functions ();
         name 'zlib';
         description 'zlib compression library';
@@ -28,16 +28,16 @@ write_text( File::Spec->catfile( $recipe_dir, 'z', 'zlib.pl' ), <<~'END' );
         }
         END
 local $ENV{XENO_CACHE} = $cache_dir;
-my $repo  = Xeno::Repo->new( cache_dir => $cache_dir, local_dirs => [$recipe_dir], repos => [], offline => 1 );
+my $repo  = Xeno::Repo->new( cache_dir => $cache_dir, local_dirs => [$xeno_dir], repos => [], offline => 1 );
 my $store = Xeno::Store->new( root_dir => File::Spec->catdir( $tmp, 'store' ) );
 my $xeno  = Xeno->new(
-    store       => $store,
-    target_abi  => Xeno::ABI->host_abi,
-    host_abi    => Xeno::ABI->host_abi,
-    no_system   => true,
-    recipe_dirs => [$recipe_dir],
-    repo_dir    => '',
-    repo        => $repo
+    store      => $store,
+    target_abi => Xeno::ABI->host_abi,
+    host_abi   => Xeno::ABI->host_abi,
+    no_system  => true,
+    xeno_dirs  => [$xeno_dir],
+    repo_dir   => '',
+    repo       => $repo
 );
 my $out = '';
 my $err = '';
@@ -62,18 +62,18 @@ subtest 'help, version, providers, and unknown command' => sub {
     #
     reset_out();
     is $cli->run('providers'), 0, 'xeno providers exit 0';
-    like $out, qr[recipe\s+available\s+\(sandbox, cross\)], 'providers table printed';
+    like $out, qr[xeno\s+available\s+\(sandbox, cross\)], 'providers table printed';
     #
     reset_err();
     is $cli->run('nonexistent_command'), 2, 'unknown command exits 2';
     like $err, qr[Unknown command], 'unknown command error printed';
 };
 subtest 'install, info, env, lock, remove, and gc' => sub {
-    my $tmp        = tempdir( CLEANUP => 1 );
-    my $recipe_dir = File::Spec->catdir( $tmp, 'recipes' );
-    my $store_dir  = File::Spec->catdir( $tmp, 'store' );
-    ensure_dir($recipe_dir);
-    write_text( File::Spec->catfile( $recipe_dir, 'zlib.pl' ), <<~'END' );
+    my $tmp       = tempdir( CLEANUP => 1 );
+    my $xeno_dir  = File::Spec->catdir( $tmp, 'xenofiles' );
+    my $store_dir = File::Spec->catdir( $tmp, 'store' );
+    ensure_dir($xeno_dir);
+    write_text( File::Spec->catfile( $xeno_dir, 'zlib.pl' ), <<~'END' );
         use File::Spec::Functions ();
         name 'zlib';
         add_version '1.3.1' => {};
@@ -89,12 +89,12 @@ subtest 'install, info, env, lock, remove, and gc' => sub {
         END
     #
     my $xeno = Xeno->new(
-        store       => Xeno::Store->new( root_dir => $store_dir ),
-        target_abi  => Xeno::ABI->host_abi,
-        host_abi    => Xeno::ABI->host_abi,
-        no_system   => true,
-        recipe_dirs => [$recipe_dir],
-        repo_dir    => ''
+        store      => Xeno::Store->new( root_dir => $store_dir ),
+        target_abi => Xeno::ABI->host_abi,
+        host_abi   => Xeno::ABI->host_abi,
+        no_system  => true,
+        xeno_dirs  => [$xeno_dir],
+        repo_dir   => ''
     );
     #
     my $cli = Xeno::CLI->new( stdout => $out_fh, stderr => $err_fh, xeno => $xeno );
@@ -108,7 +108,7 @@ subtest 'install, info, env, lock, remove, and gc' => sub {
     # real install
     reset_out();
     is $cli->run( 'install', 'zlib@^1.3' ), 0, 'xeno install exit 0';
-    like $out, qr[\[recipe\] zlib\@\d\.\d\.\d], 'install confirmation printed';
+    like $out, qr[\[xeno\] zlib\@\d\.\d\.\d], 'install confirmation printed';
 
     # info projections
     reset_out();
@@ -158,33 +158,33 @@ subtest 'xeno doctor' => sub {
         like $out, qr[Xeno Doctor System Report], 'doctor output contains header';
         like $out, qr[Store Location],            'doctor output contains store check';
     };
-    subtest 'xeno new recipe template generation and loading' => sub {
+    subtest 'xeno new xenofile template generation and loading' => sub {
         reset_out();
-        my $recipe_dest = File::Spec->catfile( $tmp, 'recipes', 't', 'testpkg.pl' );
-        my $rc          = $cli->run(
+        my $xenofile_dest = File::Spec->catfile( $tmp, 'xenofiles', 't', 'testpkg.pl' );
+        my $rc            = $cli->run(
             'new',       'testpkg', '--github', 'example/testpkg',          '--version', '2.4.0',
-            '--license', 'MIT',     '--desc',   'Test package description', '--out',     $recipe_dest
+            '--license', 'MIT',     '--desc',   'Test package description', '--out',     $xenofile_dest
         );
-        is $rc,             0,   'xeno new exited 0';
-        is -f $recipe_dest, T(), 'created recipe file at requested path';
-        my $recipe = eval { Xeno::Recipe->load_file($recipe_dest) };
-        is $recipe,                         D(),               'generated recipe is valid syntax and loads cleanly';
-        is $recipe->name,                   'testpkg',         'recipe name matches';
-        is $recipe->github,                 'example/testpkg', 'github repo matches';
-        is $recipe->license,                'MIT',             'license matches';
-        is [ $recipe->available_versions ], ['2.4.0'],         'declared version matches';
-        is [ $recipe->declared_versions ],  ['2.4.0'],         'declared version matches';
+        is $rc,               0,   'xeno new exited 0';
+        is -f $xenofile_dest, T(), 'created xenofile file at requested path';
+        my $xenofile = eval { Xeno::Recipe->load_file($xenofile_dest) };
+        is $xenofile,                         D(),               'generated xenofile is valid syntax and loads cleanly';
+        is $xenofile->name,                   'testpkg',         'recipe name matches';
+        is $xenofile->github,                 'example/testpkg', 'github repo matches';
+        is $xenofile->license,                'MIT',             'license matches';
+        is [ $xenofile->available_versions ], ['2.4.0'],         'declared version matches';
+        is [ $xenofile->declared_versions ],  ['2.4.0'],         'declared version matches';
 
         # Refuse overwrite without --force (captured via stderr and exit code)
-        my $rc_refused = $cli->run( 'new', 'testpkg', '--out', $recipe_dest );
+        my $rc_refused = $cli->run( 'new', 'testpkg', '--out', $xenofile_dest );
         is $rc_refused, 1, 'xeno new without --force returns exit code 1';
         like $err, qr[already exists]i, 'refuses to overwrite without --force and prints error to stderr';
 
         # Overwrite with --force
-        my $rc_force = $cli->run( 'new', 'testpkg', '--out', $recipe_dest, '--version', '3.0.0', '--force' );
+        my $rc_force = $cli->run( 'new', 'testpkg', '--out', $xenofile_dest, '--version', '3.0.0', '--force' );
         is $rc_force, 0, 'xeno new --force overwrites cleanly';
-        my $reloaded = Xeno::Recipe->load_file($recipe_dest);
-        is [ $reloaded->available_versions ], ['3.0.0'], 'reloaded recipe has new version';
+        my $reloaded = Xeno::Recipe->load_file($xenofile_dest);
+        is [ $reloaded->available_versions ], ['3.0.0'], 'reloaded xenofile has new version';
     };
 };
 subtest 'search and list output' => sub {
@@ -246,13 +246,13 @@ subtest 'export and import via CLI' => sub {
     is -f $bundle, T(), 'bundle created';
     my $store2 = Xeno::Store->new( root_dir => File::Spec->catdir( $tmp, 'store2' ) );
     my $xeno2  = Xeno->new(
-        store       => $store2,
-        target_abi  => Xeno::ABI->host_abi,
-        host_abi    => Xeno::ABI->host_abi,
-        no_system   => true,
-        recipe_dirs => [$recipe_dir],
-        repo_dir    => '',
-        repo        => $repo
+        store      => $store2,
+        target_abi => Xeno::ABI->host_abi,
+        host_abi   => Xeno::ABI->host_abi,
+        no_system  => true,
+        xeno_dirs  => [$xeno_dir],
+        repo_dir   => '',
+        repo       => $repo
     );
     my $cli2 = Xeno::CLI->new( stdout => $out_fh, stderr => $err_fh, xeno => $xeno2 );
     reset_out();
@@ -299,21 +299,21 @@ subtest 'Provider alias store lookup (pip:: vs uv::) and META.json zero-arg inst
     my $abi   = Xeno::ABI->host_abi;
 
     # Pre-populate uv-installed package in store and query via pip:: alias
-    my $dig = $store->compute_digest( name => 'mytool', version => '1.2.3', kind => 'binary', recipe_hash => 'uv:1.2.3', abi => $abi, options => {} );
+    my $dig  = $store->compute_digest( name => 'mytool', version => '1.2.3', kind => 'binary', xeno_hash => 'uv:1.2.3', abi => $abi, options => {} );
     my $work = $store->prepare_work($dig);
     ensure_dir( File::Spec->catdir( $work->{stage}, 'bin' ) );
     $store->promote(
         $work->{stage},
         Xeno::Receipt->new(
-            name        => 'mytool',
-            version     => '1.2.3',
-            kind        => 'binary',
-            source      => 'sandbox',
-            provider    => 'uv',
-            abi_key     => $abi->abi_key('binary'),
-            digest      => $dig,
-            prefix      => $work->{stage},
-            recipe_hash => 'uv:1.2.3'
+            name      => 'mytool',
+            version   => '1.2.3',
+            kind      => 'binary',
+            source    => 'sandbox',
+            provider  => 'uv',
+            abi_key   => $abi->abi_key('binary'),
+            digest    => $dig,
+            prefix    => $work->{stage},
+            xeno_hash => 'uv:1.2.3'
         )
     );
     my $res  = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true );
@@ -324,7 +324,7 @@ subtest 'Provider alias store lookup (pip:: vs uv::) and META.json zero-arg inst
 
     # Zero-arg CLI install and lock from META.json with custom recipes_dir + dist:: + requires_tool
     my $proj = File::Spec->catdir( $tmp,  'proj' );
-    my $rdir = File::Spec->catdir( $proj, 'share', 'recipes', 'd' );
+    my $rdir = File::Spec->catdir( $proj, 'share', 'xenofiles', 'd' );
     ensure_dir( File::Spec->catdir( $rdir, 'demo' ) );
     ensure_dir( File::Spec->catdir( $rdir, 'demotool' ) );
     write_text( File::Spec->catfile( $rdir, 'demo',     'xenofile.pl' ), "kind 'header_only';\nadd_version '1.0.0' => {};\n" );
@@ -357,7 +357,7 @@ subtest 'Provider alias store lookup (pip:: vs uv::) and META.json zero-arg inst
 };
 subtest 'xeno shell, xeno upgrade, xeno cache push' => sub {
     my $tmp    = tempdir( CLEANUP => 1 );
-    my $rdir   = File::Spec->catdir( $tmp, 'recipes' );
+    my $rdir   = File::Spec->catdir( $tmp, 'xenofiles' );
     my $sdir   = File::Spec->catdir( $tmp, 'store' );
     my $bcache = File::Spec->catdir( $tmp, 'bcache' );
     ensure_dir($rdir);
@@ -375,7 +375,7 @@ subtest 'xeno shell, xeno upgrade, xeno cache push' => sub {
         PL
     my $abi   = Xeno::ABI->host_abi;
     my $store = Xeno::Store->new( root_dir => $sdir );
-    my $xeno  = Xeno->new( store => $store, target_abi => $abi, host_abi => $abi, recipe_dirs => [$rdir], repo_dir => '', no_system => true );
+    my $xeno  = Xeno->new( store => $store, target_abi => $abi, host_abi => $abi, xeno_dirs => [$rdir], repo_dir => '', no_system => true );
     my ( $out, $err ) = ( '', '' );
     open my $out_fh, '>', \$out;
     open my $err_fh, '>', \$err;
@@ -398,7 +398,7 @@ subtest 'xeno shell, xeno upgrade, xeno cache push' => sub {
     is $cli->run( 'cache', 'push', 'upgpkg', $bcache ), 0, 'xeno cache push exited 0';
     like $out, qr/Pushed upgpkg/, 'cache push printed confirmation';
 
-    # Add version 2.0.0 to recipe -> xeno upgrade upgrades pinned root
+    # Add version 2.0.0 to xenofile -> xeno upgrade upgrades pinned root
     write_text( File::Spec->catfile( $rdir, 'upgpkg.pl' ), <<~'PL' );
         use File::Spec::Functions ();
         name 'upgpkg';
@@ -437,14 +437,14 @@ subtest 'per-command --help, -h, help <cmd>, and exec -- --help passthrough' => 
 
     # Ensure '--help' after '--' in exec is NOT swallowed by CLI help
     my $tmp  = tempdir( CLEANUP => 1 );
-    my $rdir = File::Spec->catdir( $tmp, 'recipes' );
+    my $rdir = File::Spec->catdir( $tmp, 'xenofiles' );
     ensure_dir($rdir);
     write_text( File::Spec->catfile( $rdir, 'dummy.pl' ), "name 'dummy';\nkind 'header_only';\nadd_version '1.0' => {};\n" );
     my $x = Xeno->new(
-        store       => Xeno::Store->new( root_dir => File::Spec->catdir( $tmp, 'store' ) ),
-        recipe_dirs => [$rdir],
-        repo_dir    => '',
-        no_system   => true
+        store     => Xeno::Store->new( root_dir => File::Spec->catdir( $tmp, 'store' ) ),
+        xeno_dirs => [$rdir],
+        repo_dir  => '',
+        no_system => true
     );
     my $ec     = Xeno::CLI->new( stdout => $out_fh, stderr => $err_fh, xeno => $x );
     my $script = File::Spec->catfile( $tmp, 'check_help.pl' );

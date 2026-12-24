@@ -18,16 +18,16 @@ class Xeno v0.0.1 {
     our @EXPORT_OK   = qw[install resolve receipt xs_args xs_args_from_meta mb_args mb_args_from_meta env activate_env ffi_libs];
     our %EXPORT_TAGS = ( dsl => \@EXPORT_OK );
     #
-    field $store       : param : reader = undef;
-    field $target_abi  : param : reader = undef;
-    field $host_abi    : param : reader = undef;
-    field $no_system   : param : reader = undef;
-    field $dist_dirs   : param : reader = undef;
-    field $recipe_dirs : param : reader = undef;
-    field $repo_dir    : param : reader = undef;
-    field $repo        : param = undef;
-    field $probe_opts  : param : reader = {};
-    field $cmd_runner  : param : reader = undef;
+    field $store      : param : reader = undef;
+    field $target_abi : param : reader = undef;
+    field $host_abi   : param : reader = undef;
+    field $no_system  : param : reader = undef;
+    field $dist_dirs  : param : reader = undef;
+    field $xeno_dirs  : param : reader = undef;
+    field $repo_dir   : param : reader = undef;
+    field $repo       : param = undef;
+    field $probe_opts : param : reader = {};
+    field $cmd_runner : param : reader = undef;
     #
     ADJUST {
         $host_abi   //= Xeno::ABI->host_abi;
@@ -56,7 +56,7 @@ class Xeno v0.0.1 {
     }
 
     method repo () {
-        return $repo //= Xeno::Repo->new( ( defined $recipe_dirs ? ( local_dirs => $recipe_dirs ) : () ) );
+        return $repo //= Xeno::Repo->new( ( defined $xeno_dirs ? ( local_dirs => $xeno_dirs ) : () ) );
     }
 
     sub _dispatch ( $class_or_self, @args ) {
@@ -98,8 +98,8 @@ class Xeno v0.0.1 {
             host_abi   => $ov{host_abi}  // $host_abi,
             no_system  => $ov{no_system} // $no_system,
             dist_dirs  => $ov{dist_dirs} // $dist_dirs,
-            ( defined( $ov{dist_recipe_dirs} ) ? ( dist_recipe_dirs => $ov{dist_recipe_dirs} ) : () ),
-            recipe_dirs        => $ov{recipe_dirs} // $recipe_dirs,
+            ( defined( $ov{dist_xeno_dirs} ) ? ( dist_xeno_dirs => $ov{dist_xeno_dirs} ) : () ),
+            xeno_dirs          => $ov{xeno_dirs} // $xeno_dirs,
             repo_dir           => $effective_repo_dir,
             repo               => $repo_obj,
             probe_opts         => $ov{probe_opts}         // $probe_opts,
@@ -143,7 +143,7 @@ class Xeno v0.0.1 {
             if ( !ref($a) &&
                 defined($a) &&
                 $a
-                =~ /\A(?:abi|target_abi|host_abi|target|plat|arch|linkage|sysroot|no_system|dist_dirs|recipe_dirs|repo_dir|pin_roots|with|without|opts|version|provider|components|msvc|external|static|rpath|os|locked|strict|lockfile|force|skip_test|base_env|dist_recipe_dirs)\z/
+                =~ /\A(?:abi|target_abi|host_abi|target|plat|arch|linkage|sysroot|no_system|dist_dirs|xeno_dirs|repo_dir|pin_roots|with|without|opts|version|provider|components|msvc|external|static|rpath|os|locked|strict|lockfile|force|skip_test|base_env|dist_xeno_dirs)\z/
                 && @args ) {
                 $opts{$a} = shift @args;
             }
@@ -292,7 +292,7 @@ class Xeno v0.0.1 {
         my $plan     = $resolver->plan(@specs);
         for my $key ( $plan->{order}->@* ) {
             my $node = $plan->{nodes}{$key};
-            $node->{action} = 'build' if $node->{action} eq 'reuse_store' && defined $node->{recipe};
+            $node->{action} = 'build' if $node->{action} eq 'reuse_store' && defined $node->{xenofile};
         }
         my $builder = $self->_make_builder(%$opts);
         my $built   = $builder->build_plan(
@@ -380,16 +380,16 @@ class Xeno v0.0.1 {
         return () unless @all_specs;
         my @dist_dirs  = ( $meta->base_dir, ( $opts{dist_dirs} ? $opts{dist_dirs}->@* : () ) );
         my @dist_rdirs = (
-            ( defined( $specs->{recipes_dir} ) && $specs->{recipes_dir} ne '' ? ( $specs->{recipes_dir} )   : () ),
-            ( $opts{dist_recipe_dirs}                                         ? $opts{dist_recipe_dirs}->@* : () )
+            ( defined( $specs->{xeno_dir} ) && $specs->{xeno_dir} ne '' ? ( $specs->{xeno_dir} )    : () ),
+            ( $opts{dist_xeno_dirs}                                     ? $opts{dist_xeno_dirs}->@* : () )
         );
         my @rdirs = (
-            ( defined( $specs->{recipes_dir} ) && $specs->{recipes_dir} ne '' ? ( $specs->{recipes_dir} ) : () ),
-            ( $opts{recipe_dirs}                                              ? $opts{recipe_dirs}->@*    : () ),
-            ( defined( $self->recipe_dirs )                                   ? $self->recipe_dirs->@*    : () )
+            ( defined( $specs->{xeno_dir} ) && $specs->{xeno_dir} ne '' ? ( $specs->{xeno_dir} ) : () ),
+            ( $opts{xeno_dirs}                                          ? $opts{xeno_dirs}->@*   : () ),
+            ( defined( $self->xeno_dirs )                               ? $self->xeno_dirs->@*   : () )
         );
         my %meta_ov
-            = ( dist_dirs => \@dist_dirs, ( @dist_rdirs ? ( dist_recipe_dirs => \@dist_rdirs ) : () ), ( @rdirs ? ( recipe_dirs => \@rdirs ) : () ) );
+            = ( dist_dirs => \@dist_dirs, ( @dist_rdirs ? ( dist_xeno_dirs => \@dist_rdirs ) : () ), ( @rdirs ? ( xeno_dirs => \@rdirs ) : () ) );
         my @lib_specs = $specs->{requires}->@*;
         $self->resolve( $specs->{requires_tool}->@*, %opts, abi => $self->host_abi, \%meta_ov ) if $specs->{requires_tool}->@*;
         return () unless @lib_specs;
@@ -417,16 +417,16 @@ class Xeno v0.0.1 {
         return () unless @all_specs;
         my @dist_dirs  = ( $meta->base_dir, ( $opts{dist_dirs} ? $opts{dist_dirs}->@* : () ) );
         my @dist_rdirs = (
-            ( defined( $specs->{recipes_dir} ) && $specs->{recipes_dir} ne '' ? ( $specs->{recipes_dir} )   : () ),
-            ( $opts{dist_recipe_dirs}                                         ? $opts{dist_recipe_dirs}->@* : () )
+            ( defined( $specs->{xeno_dir} ) && $specs->{xeno_dir} ne '' ? ( $specs->{xeno_dir} )    : () ),
+            ( $opts{dist_xeno_dirs}                                     ? $opts{dist_xeno_dirs}->@* : () )
         );
         my @rdirs = (
-            ( defined( $specs->{recipes_dir} ) && $specs->{recipes_dir} ne '' ? ( $specs->{recipes_dir} ) : () ),
-            ( $opts{recipe_dirs}                                              ? $opts{recipe_dirs}->@*    : () ),
-            ( defined( $self->recipe_dirs )                                   ? $self->recipe_dirs->@*    : () )
+            ( defined( $specs->{xeno_dir} ) && $specs->{xeno_dir} ne '' ? ( $specs->{xeno_dir} ) : () ),
+            ( $opts{xeno_dirs}                                          ? $opts{xeno_dirs}->@*   : () ),
+            ( defined( $self->xeno_dirs )                               ? $self->xeno_dirs->@*   : () )
         );
         my %meta_ov
-            = ( dist_dirs => \@dist_dirs, ( @dist_rdirs ? ( dist_recipe_dirs => \@dist_rdirs ) : () ), ( @rdirs ? ( recipe_dirs => \@rdirs ) : () ) );
+            = ( dist_dirs => \@dist_dirs, ( @dist_rdirs ? ( dist_xeno_dirs => \@dist_rdirs ) : () ), ( @rdirs ? ( xeno_dirs => \@rdirs ) : () ) );
         my @lib_specs = $specs->{requires}->@*;
         $self->resolve( $specs->{requires_tool}->@*, %opts, abi => $self->host_abi, \%meta_ov ) if $specs->{requires_tool}->@*;
         return () unless @lib_specs;
@@ -519,16 +519,16 @@ class Xeno v0.0.1 {
 
     method clone_with (%ov) {
         return __CLASS__->new(
-            store       => exists $ov{store}       ? $ov{store}       : $store,
-            target_abi  => exists $ov{target_abi}  ? $ov{target_abi}  : $target_abi,
-            host_abi    => exists $ov{host_abi}    ? $ov{host_abi}    : $host_abi,
-            no_system   => exists $ov{no_system}   ? $ov{no_system}   : $no_system,
-            dist_dirs   => exists $ov{dist_dirs}   ? $ov{dist_dirs}   : $dist_dirs,
-            recipe_dirs => exists $ov{recipe_dirs} ? $ov{recipe_dirs} : $recipe_dirs,
-            repo_dir    => exists $ov{repo_dir}    ? $ov{repo_dir}    : $repo_dir,
-            repo        => exists $ov{repo}        ? $ov{repo}        : $repo,
-            probe_opts  => exists $ov{probe_opts}  ? $ov{probe_opts}  : $probe_opts,
-            cmd_runner  => exists $ov{cmd_runner}  ? $ov{cmd_runner}  : $cmd_runner
+            store      => exists $ov{store}      ? $ov{store}      : $store,
+            target_abi => exists $ov{target_abi} ? $ov{target_abi} : $target_abi,
+            host_abi   => exists $ov{host_abi}   ? $ov{host_abi}   : $host_abi,
+            no_system  => exists $ov{no_system}  ? $ov{no_system}  : $no_system,
+            dist_dirs  => exists $ov{dist_dirs}  ? $ov{dist_dirs}  : $dist_dirs,
+            xeno_dirs  => exists $ov{xeno_dirs}  ? $ov{xeno_dirs}  : $xeno_dirs,
+            repo_dir   => exists $ov{repo_dir}   ? $ov{repo_dir}   : $repo_dir,
+            repo       => exists $ov{repo}       ? $ov{repo}       : $repo,
+            probe_opts => exists $ov{probe_opts} ? $ov{probe_opts} : $probe_opts,
+            cmd_runner => exists $ov{cmd_runner} ? $ov{cmd_runner} : $cmd_runner
         );
     }
 };

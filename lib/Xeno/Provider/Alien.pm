@@ -400,12 +400,12 @@ class Xeno::Provider::Alien v0.0.1 : isa(Xeno::Provider) {
         my $ver     = defined($info)                                        ? $info->version                  : undef;
         my $pkg_arg = defined($ver)                                         ? "$mod\@$ver"                    : $mod;
         return $self->install_staged(
-            name        => $spec->name,
-            version     => ( $ver // '0.0.0' ),
-            kind        => 'library',
-            abi         => $abi,
-            options     => $spec->options,
-            recipe_hash => "alien:$mod:" . ( $ver // 'latest' ),
+            name      => $spec->name,
+            version   => ( $ver // '0.0.0' ),
+            kind      => 'library',
+            abi       => $abi,
+            options   => $spec->options,
+            xeno_hash => "alien:$mod:" . ( $ver // 'latest' ),
             ( defined($info) && defined( $info->description ) ? ( description => $info->description ) : () ),
             ( defined($info) && defined( $info->homepage )    ? ( homepage    => $info->homepage )    : () ),
             ( defined($info) && defined( $info->license )     ? ( license     => $info->license )     : () ),

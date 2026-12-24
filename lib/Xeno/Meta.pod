@@ -61,7 +61,7 @@ C<'bsd'> work too).
 
     my $meta = Xeno::Meta->new(
         schema_version => 1,
-        xeno_dir    => 'recipes',
+        xeno_dir       => 'xenofiles',
         base_dir       => '/path/to/dist',
         requires       => ['zlib@^1.3'],
         requires_tool  => ['cmake@>=3.20'],

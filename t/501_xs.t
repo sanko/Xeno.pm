@@ -17,15 +17,15 @@ BEGIN {
     my $cb = ExtUtils::CBuilder->new( quiet => 1 );
     plan skip_all => 'No working C compiler detected' unless $cb->have_compiler;
 }
-my $tmp        = tempdir( CLEANUP => 1 );
-my $store_dir  = File::Spec->catdir( $tmp, 'store' );
-my $recipe_dir = File::Spec->catdir( $tmp, 'recipes' );
-my $xs_work    = File::Spec->catdir( $tmp, 'xs_ext' );
-make_path( $recipe_dir, $xs_work );
+my $tmp       = tempdir( CLEANUP => 1 );
+my $store_dir = File::Spec->catdir( $tmp, 'store' );
+my $xeno_dir  = File::Spec->catdir( $tmp, 'xenofiles' );
+my $xs_work   = File::Spec->catdir( $tmp, 'xs_ext' );
+make_path( $xeno_dir, $xs_work );
 
-# Create a tiny C shared library recipe
-my $recipe_pl = File::Spec->catfile( $recipe_dir, 'xsmath.pl' );
-open my $rfh, '>:raw', $recipe_pl or die $!;
+# Create a tiny C shared library xenofile
+my $xenofile_pl = File::Spec->catfile( $xeno_dir, 'xsmath.pl' );
+open my $rfh, '>:raw', $xenofile_pl or die $!;
 print {$rfh} <<~'RECIPE';
     use v5.40;
     use Config     qw[%Config];
@@ -94,12 +94,12 @@ print {$rfh} <<~'RECIPE';
     RECIPE
 close $rfh;
 my $xeno = Xeno->new(
-    store       => Xeno::Store->new( root_dir => $store_dir ),
-    target_abi  => Xeno->perl_abi,
-    host_abi    => Xeno->perl_abi,
-    recipe_dirs => [$recipe_dir],
-    repo_dir    => '',
-    no_system   => true
+    store      => Xeno::Store->new( root_dir => $store_dir ),
+    target_abi => Xeno->perl_abi,
+    host_abi   => Xeno->perl_abi,
+    xeno_dirs  => [$xeno_dir],
+    repo_dir   => '',
+    no_system  => true
 );
 
 # Verify xs_args & xs_args_from_meta

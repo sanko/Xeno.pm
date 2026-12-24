@@ -12,20 +12,20 @@ class Xeno::Build::Context {
     #
     my $SNIPPET_SEQ = 0;
     #
-    field $abi        : param : reader;
-    field $host_abi   : param : reader //= Xeno::ABI->host_abi;
-    field $name       : param : reader;
-    field $version    : param : reader;
-    field $kind       : param : reader = 'library';
-    field $src_dir    : param : reader;
-    field $build_dir  : param : reader;
-    field $recipe_dir : param : reader = undef;
-    field $stage_dir  : param : reader;
-    field $prefix     : param : reader //= $stage_dir;
-    field $options    : param = {};
-    field $deps       : param = [];
-    field $tools      : param = [];
-    field $env        : param = {};
+    field $abi       : param : reader;
+    field $host_abi  : param : reader //= Xeno::ABI->host_abi;
+    field $name      : param : reader;
+    field $version   : param : reader;
+    field $kind      : param : reader = 'library';
+    field $src_dir   : param : reader;
+    field $build_dir : param : reader;
+    field $xeno_dir  : param : reader = undef;
+    field $stage_dir : param : reader;
+    field $prefix    : param : reader //= $stage_dir;
+    field $options   : param = {};
+    field $deps      : param = [];
+    field $tools     : param = [];
+    field $env       : param = {};
     field $syslinks = [];
     field $jobs       : param : reader = 1;
     field $cmd_runner : param : reader = undef;
@@ -265,10 +265,10 @@ class Xeno::Build::Context {
             version     => $version,
             kind        => $kind,
             src_dir     => $src_dir,
-            build_dir   => $opts{build_dir}  // $build_dir,
-            recipe_dir  => $opts{recipe_dir} // $recipe_dir,
-            stage_dir   => $opts{stage_dir}  // $stage_dir,
-            prefix      => $opts{prefix}     // $prefix,
+            build_dir   => $opts{build_dir} // $build_dir,
+            xeno_dir    => $opts{xeno_dir}  // $xeno_dir,
+            stage_dir   => $opts{stage_dir} // $stage_dir,
+            prefix      => $opts{prefix}    // $prefix,
             options     => $options,
             deps        => $deps,
             tools       => $tools,
@@ -570,25 +570,25 @@ class Xeno::Build::Context {
     method run_src (@cmd) {
         return $self->run_in( $src_dir, @cmd );
     }
-    method scriptdir () {$recipe_dir}
+    method scriptdir () {$xeno_dir}
 
     method port_dir ( $sub = 'port' ) {
-        return undef unless defined $recipe_dir && $recipe_dir ne '';
-        my $d = File::Spec->catdir( $recipe_dir, $sub );
+        return undef unless defined $xeno_dir && $xeno_dir ne '';
+        my $d = File::Spec->catdir( $xeno_dir, $sub );
         return -d $d ? $d : undef;
     }
 
     method asset_path ($rel) {
-        return $rel unless defined $recipe_dir && $recipe_dir ne '' && !File::Spec->file_name_is_absolute($rel);
-        my $direct = File::Spec->catfile( $recipe_dir, $rel );
+        return $rel unless defined $xeno_dir && $xeno_dir ne '' && !File::Spec->file_name_is_absolute($rel);
+        my $direct = File::Spec->catfile( $xeno_dir, $rel );
         return $direct if -e $direct;
-        my $port = File::Spec->catfile( $recipe_dir, 'port', $rel );
+        my $port = File::Spec->catfile( $xeno_dir, 'port', $rel );
         return $port if -e $port;
         return $direct;
     }
 
     method copy_port ( $sub = 'port', $dest = $src_dir ) {
-        my $pdir = $self->port_dir($sub) // die "Port directory '$sub' not found next to recipe '$name'\n";
+        my $pdir = $self->port_dir($sub) // die "Port directory '$sub' not found next to xenofile '$name'\n";
         Xeno::Util::copy_tree( $pdir, $dest );
         return $dest;
     }

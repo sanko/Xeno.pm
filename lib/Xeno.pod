@@ -26,10 +26,10 @@ Xeno - Cross-ecosystem C/C++ package resolver, sandboxed builder, and FFI/XS met
     # Grab shared library paths for Affix or even FFI::Platypus
     my @shared = ffi_libs( 'sqlite3' );
 
-    # Or spin up an isolated session with your own store, recipes, or cross-ABI target
+    # Or spin up an isolated session with your own store, xenofiles, or cross-ABI target
     my $xeno = Xeno->new(
         target_abi  => Xeno::ABI->parse('linux-a64-gnu-libstdcxx-static'),
-        recipe_dirs => ['./xenofiles'],
+        xeno_dirs => ['./xenofiles'],
         no_system   => true
     );
 
@@ -41,7 +41,7 @@ Xeno - Cross-ecosystem C/C++ package resolver, sandboxed builder, and FFI/XS met
 C<Xeno> is the front door to a pure perl package manager.
 
 It finds, builds, and tracks libraries, headers, and build
-tools across local recipes, cached store slots, your host OS, and external ecosystems (C<xrepo>, C<vcpkg>, C<conan>,
+tools across local xenofiles, cached store slots, your host OS, and external ecosystems (C<xrepo>, C<vcpkg>, C<conan>,
 C<conda>, C<github>, C<nuget>, C<cargo>, C<go>, C<uv>, C<npm>, C<nix>, C<scoop>, C<alien>, and OS managers like C<apt>,
 C<brew>, C<dnf>, C<pacman>, C<apk>, C<zypper>, C<pkg>, and C<winget>). When something needs to be built, the work is done in
 an isolated sandbox and gives you back a L<Xeno::Receipt> with all the include dirs, linker flags, shared libraries,
@@ -54,7 +54,7 @@ I've included a cli wrapper in C<xeno> but there are two ways to call into C<Xen
 =item B<Object-oriented> from your own code
 
 Make your own session with C<< Xeno->new(...) >> when you want a separate L<Xeno::Store>, a different target ABI,
-custom recipe directories, or a mocked C<cmd_runner> for tests.
+custom xenofile directories, or a mocked C<cmd_runner> for tests.
 
 Call C<< Xeno->install(...) >>, C<< Xeno->resolve(...) >>, and friends directly. They automatically delegate to the
 lazy singleton returned by C<< Xeno->default >>.
@@ -84,7 +84,7 @@ Xeno ships the C<xeno> command-line tool (see L<Xeno::CLI>) with an interactive 
     xeno info curl                        # Read-only metadata, options, and install status
     xeno info --depgraph --format dot curl
     xeno fetch --cflags --libs fmt        # Compiler & linker flags
-    xeno search xrepo::ffmpeg             # Search recipes and external providers
+    xeno search xrepo::ffmpeg             # Search xenofiles and external providers
     xeno exec ninja -- --version          # Run inside package environment
     xeno env --shell pwsh libsdl3         # Print shell environment delta
     xeno lock -f xeno.lock zlib fmt       # Generate cross-target lockfile
@@ -96,7 +96,7 @@ Xeno ships the C<xeno> command-line tool (see L<Xeno::CLI>) with an interactive 
     xeno gc --dry-run                     # Mark-and-sweep unreferenced store slots
     xeno providers --all                  # List available package providers
     xeno doctor                           # Diagnose compilers, tools, FFI, and store health
-    xeno new mylib --github owner/mylib   # Scaffold a new recipe
+    xeno new mylib --github owner/mylib   # Scaffold a new xenofile
 
 =head1 PACKAGE SPECS & VERSIONS
 
@@ -167,16 +167,16 @@ own module if you ever want the full story:
 
 =item B<Resolution & Conflicts> (L<Xeno::Resolver>)
 
-When you ask for a package without naming a provider, Xeno checks local and synced recipes first (still reusing a
+When you ask for a package without naming a provider, Xeno checks local and synced xenofiles first (still reusing a
 matching system package or store slot when allowed, unless C<no_system> is set or you asked for C<xeno::>/C<dist::>).
-If there's no recipe, it checks your store, then probes the host system, and finally tries C<fallback_providers> (which
+If there's no xenofile, it checks your store, then probes the host system, and finally tries C<fallback_providers> (which
 defaults to C<['xrepo']>). Build-time tools (C<requires_tool>) always resolve for C<host_abi>, even when you're
 cross-compiling libraries for C<target_abi>, and Xeno can auto-bootstrap missing tools like C<cmake>, C<ninja>, C<uv>,
 C<micromamba>, or C<xmake> if needed.
 
 If two packages in the dependency graph ask for the same library, their version constraints are intersected and their
 explicit options are checked. Incompatible constraints, clashing providers, conflicting feature flags, dependency
-cycles, or declared C<conflicts> die with a clear message—and when multiple recipe versions exist, the resolver
+cycles, or declared C<conflicts> die with a clear message—and when multiple xenofile versions exist, the resolver
 backtracks to find a combination that actually works.
 
 =item B<ABIs> (L<Xeno::ABI>)
@@ -203,7 +203,7 @@ accidentally link against the wrong architecture.
 =item B<Sandboxed Builds & the Store> (L<Xeno::Build>, L<Xeno::Store>)
 
 Every build runs in a fresh C<.work/> staging directory and gets promoted atomically into a content-addressed slot
-under the store (keyed by package name, version, ABI, and a SHA-256 digest of the recipe hash, options, and dependency
+under the store (keyed by package name, version, ABI, and a SHA-256 digest of the xenofile hash, options, and dependency
 digests). Stored receipts rewrite their install prefix to C<${prefix}>, which makes slots relocatable for
 C<export_package()>, C<import_package()>, and binary caches. Roots installed with C<install()> get pinned in C<.roots/>
 so C<xeno gc> keeps them and everything they depend on while sweeping orphaned builds.
@@ -217,7 +217,7 @@ projected into compiler flags, C<ExtUtils::MakeMaker> / C<Module::Build> argumen
 
 =item B<Lockfiles & Metadata> (L<Xeno::Lockfile>, L<Xeno::Meta>)
 
-L<Xeno::Lockfile> captures exact versions, digests, recipe hashes, and dependency edges in C<xeno.lock> so CI and
+L<Xeno::Lockfile> captures exact versions, digests, xenofile hashes, and dependency edges in C<xeno.lock> so CI and
 teammates get reproducible installs (even across multiple target ABIs using C<merge>). For CPAN distributions,
 L<Xeno::Meta> reads the C<x_xeno> section of C<META.json> or C<MYMETA.json>, including platform-conditional C<when>
 rules.
@@ -241,11 +241,11 @@ sources, and already-synced repositories.
 =item C<XENO_DATA_HOME> - Moves the store root to C<$XENO_DATA_HOME/store> (otherwise Xeno follows XDG/AppData
 defaults).
 
-=item C<XENO_CACHE> - Changes where downloaded archives, raw recipes, and cloned recipe repos are cached.
+=item C<XENO_CACHE> - Changes where downloaded archives, raw xenofiles, and cloned xenofile repos are cached.
 
-=item C<XENO_RECIPES> - A C<:> (or C<;> on Windows) separated list of local recipe directories to check first.
+=item C<XENO_RECIPES> - A C<:> (or C<;> on Windows) separated list of local xenofile directories to check first.
 
-=item C<XENO_REPO_URL>, C<XENO_REPO_BRANCH>, C<XENO_REPO_REV>, C<XENO_RAW_URL> - Point the default recipe repository
+=item C<XENO_REPO_URL>, C<XENO_REPO_BRANCH>, C<XENO_REPO_REV>, C<XENO_RAW_URL> - Point the default xenofile repository
 at your own fork, branch, pinned revision, or raw mirror.
 
 =item C<XENO_BINARY_CACHE> - A comma- or semicolon-separated list of local directories or HTTP/file URLs checked for
@@ -255,7 +255,7 @@ prebuilt store bundles before compiling from source.
 
 =item C<XENO_PARALLEL_PACKAGES> - How many independent dependency branches to build concurrently on POSIX systems.
 
-=item C<XENO_DIST_DIR> - Default distribution directory searched when resolving C<dist::> recipes.
+=item C<XENO_DIST_DIR> - Default distribution directory searched when resolving C<dist::> xenofiles.
 
 =item C<XENO_ASCII>, C<XENO_NONINTERACTIVE>, C<NO_COLOR>, C<FORCE_COLOR> - Tweak terminal UI output, colors, and
 interactive prompts.
@@ -282,7 +282,7 @@ receipt in scalar context.
 
 When parsing mixed argument lists, these named keys are treated as options instead of package specs: C<abi>,
 C<target_abi>, C<host_abi>, C<target>, C<plat>, C<arch>, C<linkage>, C<sysroot>, C<no_system>, C<dist_dirs>,
-C<dist_recipe_dirs>, C<recipe_dirs>, C<repo_dir>, C<pin_roots>, C<with>, C<without>, C<opts>, C<version>, C<provider>,
+C<dist_xeno_dirs>, C<xeno_dirs>, C<repo_dir>, C<pin_roots>, C<with>, C<without>, C<opts>, C<version>, C<provider>,
 C<components>, C<msvc>, C<external>, C<static>, C<rpath>, C<os>, C<locked>, C<strict>, C<lockfile>, C<force>,
 C<skip_test>, and C<base_env>.
 
@@ -294,7 +294,7 @@ C<skip_test>, and C<base_env>.
         host_abi    => $host_abi,
         no_system   => false,
         dist_dirs   => ['./'],
-        recipe_dirs => ['./xenofiles'],
+        xeno_dirs => ['./xenofiles'],
         repo_dir    => $repo_dir,
         repo        => $repo,
         probe_opts  => \%probe_opts,
@@ -320,12 +320,12 @@ defaults to C<< Xeno::ABI->host_abi >>.
 =item C<no_system> - A boolean flag to skip probing and reusing host OS packages. Optional; defaults to true when
 C<$ENV{XENO_NO_SYSTEM}> is set, and false otherwise.
 
-=item C<dist_dirs> - An optional arrayref of distribution root paths searched for bundled C<recipes/> and
+=item C<dist_dirs> - An optional arrayref of distribution root paths searched for bundled C<xenofiles/> and
 C<share/xenofiles/> directories.
 
-=item C<recipe_dirs> - An optional arrayref of local recipe directory paths checked ahead of remote repositories.
+=item C<xeno_dirs> - An optional arrayref of local xenofile directory paths checked ahead of remote repositories.
 
-=item C<repo_dir> - A string path to a recipe repository directory. Optional; pass an empty string (C<''>) if you
+=item C<repo_dir> - A string path to a xenofile repository directory. Optional; pass an empty string (C<''>) if you
 want to turn off default repository lookup completely.
 
 =item C<repo> - You can pass your own L<Xeno::Repo> instance here if you want to manage it directly. Otherwise it's
@@ -370,11 +370,11 @@ Read-only accessor indicating whether host system probing is turned off for this
 
 Read-only accessor returning the configured C<dist_dirs> arrayref, or C<undef> if none was set. Takes no parameters.
 
-=head2 C<recipe_dirs()>
+=head2 C<xeno_dirs()>
 
-    my $dirs = $xeno->recipe_dirs;
+    my $dirs = $xeno->xeno_dirs;
 
-Read-only accessor returning the configured C<recipe_dirs> arrayref, or C<undef>. Takes no parameters.
+Read-only accessor returning the configured C<xeno_dirs> arrayref, or C<undef>. Takes no parameters.
 
 =head2 C<repo_dir()>
 
@@ -399,7 +399,7 @@ Read-only accessor returning the custom command runner coderef, or C<undef>. Tak
     my $repo = $xeno->repo;
 
 Returns the session's L<Xeno::Repo>. If you didn't hand one to C<new()>, this lazily creates and caches it (passing C<<
-local_dirs => $recipe_dirs >> if C<recipe_dirs> was defined). Takes no parameters.
+local_dirs => $xeno_dirs >> if C<$xeno_dirs> was defined). Takes no parameters.
 
 =head2 C<default()>
 
@@ -489,19 +489,19 @@ you're running with C<< locked => true >>.
 
 =item C<no_system> - Optional boolean override to skip (or allow) host system probing just for this call.
 
-=item C<dist_dirs> - An optional arrayref of distribution directories to search for C<dist::> recipes.
+=item C<dist_dirs> - An optional arrayref of distribution directories to search for C<dist::> xenofiles.
 
-=item C<dist_recipe_dirs> - An optional arrayref of distribution-scoped recipe directories.
+=item C<dist_xeno_dirs> - An optional arrayref of distribution-scoped xenofile directories.
 
-=item C<recipe_dirs> - An optional arrayref of local recipe directories checked before repositories.
+=item C<xeno_dirs> - An optional arrayref of local xenofile directories checked before repositories.
 
-=item C<repo_dir> - Optional string path overriding the session's recipe repository directory.
+=item C<repo_dir> - Optional string path overriding the session's xenofile repository directory.
 
 =item C<repo> - You can pass a L<Xeno::Repo> override via an option hashref if needed (optional).
 
 =item C<probe_opts> - Optional hashref of L<Xeno::Probe> options (passed via an option hashref).
 
-=item C<fallback_providers> - Optional arrayref of fallback provider IDs to try when no recipe or system package
+=item C<fallback_providers> - Optional arrayref of fallback provider IDs to try when no xenofile or system package
 matches (passed via an option hashref). Defaults to C<['xrepo']>.
 
 =item C<preflight> - Optional boolean turning resolver host-capability checks on or off (passed via an option
@@ -530,7 +530,7 @@ Defaults to false.
 
 =item C<lockfile> - Optional path string to the lockfile used when C<locked> is true. Defaults to C<'xeno.lock'>.
 
-=item C<strict> - Optional boolean forwarded to L<Xeno::Lockfile/to_plan> to enforce C<recipe_hash> verification.
+=item C<strict> - Optional boolean forwarded to L<Xeno::Lockfile/to_plan> to enforce C<xeno_hash> verification.
 Defaults to true.
 
 =item C<pin_roots> - Optional boolean controlling whether built sandbox roots get pinned in C<.roots/> so garbage
@@ -539,7 +539,7 @@ collection leaves them alone. Defaults to true.
 =item C<force> - Optional boolean to rebuild even when a matching store slot is already sitting there. Defaults to
 false.
 
-=item C<skip_test> - Set this optional boolean to true if you want to skip running recipe C<on_test> hooks. Defaults
+=item C<skip_test> - Set this optional boolean to true if you want to skip running xenofile C<on_test> hooks. Defaults
 to false.
 
 =back
@@ -621,7 +621,7 @@ Expected parameters:
     my $r        = $xeno->test('zlib');
     my @receipts = $xeno->test( 'zlib', 'fmt' );
 
-Forces a fresh rebuild of recipe-backed nodes in the resolved plan and runs their C<on_test> hooks strictly (C<<
+Forces a fresh rebuild of xenofile-backed nodes in the resolved plan and runs their C<on_test> hooks strictly (C<<
 strict_test => true >>, C<< force => true >>, and C<< prune_reused_tools => false >>). Returns one L<Xeno::Receipt> per
 root in list context, or a combined receipt in scalar context.
 
@@ -795,8 +795,8 @@ a hashref / even key-value list first), Xeno looks in the current directory via 
 =item C<abi> / C<target_abi> - Optional L<Xeno::ABI> override for library specs. Defaults to C<< Xeno->perl_abi >>.
 
 =item C<%opts> - Optional key/value pairs (or a trailing hashref) forwarded to C<resolve()> and C<xs_args()>. The
-metadata's base directory is automatically prepended to C<dist_dirs>, and its C<recipes_dir> (if set) is prepended
-to C<dist_recipe_dirs> and C<recipe_dirs>.
+metadata's base directory is automatically prepended to C<dist_dirs>, and its C<xeno_dir> (if set) is prepended
+to C<dist_xeno_dirs> and C<xeno_dirs>.
 
 =back
 
@@ -922,7 +922,7 @@ matching entries). Great for building multi-platform lockfiles. Defaults to fals
 Defaults to false.
 
 =item C<%opts> - Any other optional resolver options (like C<abi>, C<target_abi>, C<host_abi>, C<no_system>, or
-C<recipe_dirs>).
+C<xeno_dirs>).
 
 =back
 
@@ -1013,7 +1013,7 @@ C<expected_digest>).
 
     my @synced_dirs = $xeno->update;
 
-Syncs configured remote recipe repositories by delegating to C<< $self->repo->update(%opts) >>.
+Syncs configured remote xenofile repositories by delegating to C<< $self->repo->update(%opts) >>.
 
 Expected parameters:
 
@@ -1028,7 +1028,7 @@ Expected parameters:
     my @names = $xeno->search('sdl*');
     my @all   = $xeno->search;
 
-Searches recipes in the session's L<Xeno::Repo> and returns matching package names.
+Searches xenofiles in the session's L<Xeno::Repo> and returns matching package names.
 
 Expected parameters:
 
@@ -1049,14 +1049,14 @@ C<undef>), it defaults to C<''> and lists everything.
     );
 
 Returns a new C<Xeno> session that copies everything from the current one except the keys you supply in C<%overrides>.
-Handier than re-specifying the same store, repo, and recipe dirs over and over.
+Handier than re-specifying the same store, repo, and xenofile dirs over and over.
 
 Expected parameters:
 
 =over
 
 =item C<%overrides> - Optional subset of constructor parameters: C<store>, C<target_abi>, C<host_abi>, C<no_system>,
-C<dist_dirs>, C<recipe_dirs>, C<repo_dir>, C<repo>, C<probe_opts>, and C<cmd_runner>.
+C<dist_dirs>, C<xeno_dirs>, C<repo_dir>, C<repo>, C<probe_opts>, and C<cmd_runner>.
 
 =back
 
@@ -1066,7 +1066,7 @@ C<dist_dirs>, C<recipe_dirs>, C<repo_dir>, C<repo>, C<probe_opts>, and C<cmd_run
 
 =item * Want practical examples and copy-paste workflows? Head to L<Xeno::Cookbook>.
 
-=item * Writing or customizing recipes? Check out L<Xeno::Recipe> and L<Xeno::Recipe::Context>.
+=item * Writing or customizing xenofiles? Check out L<Xeno::Recipe> and L<Xeno::Recipe::Context>.
 
 =item * Wiring C<Xeno> into CPAN builds? See L<Dist::Build::Xeno>, L<Xeno::Meta>, and L<Xeno::Alien>.
 

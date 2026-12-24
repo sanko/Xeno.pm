@@ -16,7 +16,7 @@ BEGIN {
     $TMP                 = tempdir( CLEANUP => 1 );
     $ENV{XENO_DATA_HOME} = File::Spec->catdir( $TMP, 'data' );
     $ENV{XENO_CACHE}     = File::Spec->catdir( $TMP, 'cache' );
-    $ENV{XENO_RECIPES}   = File::Spec->catdir( $TMP, 'recipes' );
+    $ENV{XENO_RECIPES}   = File::Spec->catdir( $TMP, 'xenofiles' );
     $ENV{XENO_NO_SYSTEM} = 1;
     $ENV{XENO_OFFLINE}   = 1;
     make_path( $ENV{XENO_RECIPES} );
@@ -47,9 +47,9 @@ subtest 'import and split_like_shell' => sub {
     is [ Dist::Build::Xeno::split_like_shell(q{-I"/path with spaces/inc" -DFOO='bar baz' -lfoo\ bar}) ],
         [ '-I/path with spaces/inc', '-DFOO=bar baz', '-lfoo bar' ], 'handles double quotes, single quotes, and escaped spaces';
 };
-subtest 'use_xeno resolves Xeno recipe and returns Dist::Build::XS options' => sub {
-    my $recipe_path = File::Spec->catfile( $ENV{XENO_RECIPES}, 'mylib.pl' );
-    write_file( $recipe_path, <<~'RECIPE' );
+subtest 'use_xeno resolves Xeno xenofile and returns Dist::Build::XS options' => sub {
+    my $xenofile_path = File::Spec->catfile( $ENV{XENO_RECIPES}, 'mylib.pl' );
+    write_file( $xenofile_path, <<~'RECIPE' );
         use v5.40;
         use File::Path qw[make_path];
         use File::Spec ();
@@ -107,7 +107,7 @@ subtest 'use_xeno resolves Xeno recipe and returns Dist::Build::XS options' => s
 };
 subtest 'meta reads x_xeno, honors when predicates, and resolves requires_tool on host_abi' => sub {
     my $dist_dir  = File::Spec->catdir( $TMP,      'dist_proj' );
-    my $dist_rdir = File::Spec->catdir( $dist_dir, 'local_recipes' );
+    my $dist_rdir = File::Spec->catdir( $dist_dir, 'local_xenofiles' );
     make_path($dist_rdir);
     write_file( File::Spec->catfile( $dist_rdir, 'localdep.pl' ), <<~'RECIPE' );
         use v5.40;
@@ -151,7 +151,7 @@ subtest 'meta reads x_xeno, honors when predicates, and resolves requires_tool o
         };
         RECIPE
 
-    # Deliberately omit a recipe for winonly_pkg: it must NOT be evaluated on linux-x64
+    # Deliberately omit a xenofile for winonly_pkg: it must NOT be evaluated on linux-x64
     my $meta_file = File::Spec->catfile( $dist_dir, 'META.json' );
     Xeno::Util::write_json(
         $meta_file,
@@ -159,7 +159,7 @@ subtest 'meta reads x_xeno, honors when predicates, and resolves requires_tool o
             version => '0.01',
             x_xeno  => {
                 schema_version => 1,
-                recipes_dir    => 'local_recipes',
+                xeno_dir       => 'local_xenofiles',
                 requires       => [ 'localdep', { spec => 'winonly_pkg', when => { plat => 'windows' } } ],
                 requires_tool  => ['mytool']
             }

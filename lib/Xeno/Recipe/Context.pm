@@ -13,7 +13,7 @@ class Xeno::Recipe::Context v0.0.1 {
     field $host_abi         : param : reader = undef;
     field $version          : param : reader = undef;
     field $source           : param : reader = undef;
-    field $recipe           : param : reader = undef;
+    field $xenofile         : param : reader = undef;
     field $options          : param = {};
     field $explicit_options : param = {};
     field $env              : param = undef;
@@ -60,8 +60,8 @@ class Xeno::Recipe::Context v0.0.1 {
         $deps             = [ $deps->@* ];
         $tools            = [ $tools->@* ];
     }
-    method name ()      { defined($recipe) ? $recipe->name : undef }
-    method kind ()      { defined($recipe) ? $recipe->kind : 'library' }
+    method name ()      { defined($xenofile) ? $xenofile->name : undef }
+    method kind ()      { defined($xenofile) ? $xenofile->kind : 'library' }
     method plat ()      { $abi->os }
     method os ()        { $abi->os }
     method arch ()      { $abi->arch }
@@ -288,13 +288,13 @@ class Xeno::Recipe::Context v0.0.1 {
         return $self->set_receipt_env( $k, $vals[0] );
     }
 
-    method recipe_dir () {
-        return defined($recipe) && defined( $recipe->file_path ) ? File::Basename::dirname( $recipe->file_path ) : undef;
+    method xeno_dir () {
+        return defined($xenofile) && defined( $xenofile->file_path ) ? File::Basename::dirname( $xenofile->file_path ) : undef;
     }
-    method scriptdir () { $self->recipe_dir }
+    method scriptdir () { $self->xeno_dir }
 
     method asset_path ($rel) {
-        my $rdir = $self->recipe_dir // return $rel;
+        my $rdir = $self->xeno_dir // return $rel;
         return $rel if File::Spec->file_name_is_absolute($rel);
         my $direct = File::Spec->catfile( $rdir, $rel );
         return $direct if -e $direct;
@@ -342,7 +342,7 @@ class Xeno::Recipe::Context v0.0.1 {
             host_abi         => $host_abi,
             version          => $version,
             source           => $source,
-            recipe           => $recipe,
+            xenofile         => $xenofile,
             options          => $options,
             explicit_options => $explicit_options,
             env              => exists $ov{env}        ? $ov{env}        : $env,

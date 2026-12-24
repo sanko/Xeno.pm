@@ -192,13 +192,13 @@ class Xeno::Store v0.0.1 {
 
     # Canonical SHA-256 over identity, ABI, resolved options, and dependency Merkle digests
     method compute_digest (%args) {
-        my $name        = $args{name}    // die "compute_digest requires 'name'\n";
-        my $version     = $args{version} // '';
-        my $kind        = lc( $args{kind} // 'library' );
-        my $recipe_hash = $args{recipe_hash} // '';
-        my $abi         = $args{abi}         // $args{abi_key};
-        my $abi_key     = $abi isa Xeno::ABI ? $abi->abi_key($kind) : defined $abi ? $abi : Xeno::ABI->host_abi->abi_key($kind);
-        my $options     = $args{options} // {};
+        my $name      = $args{name}    // die "compute_digest requires 'name'\n";
+        my $version   = $args{version} // '';
+        my $kind      = lc( $args{kind} // 'library' );
+        my $xeno_hash = $args{xeno_hash} // '';
+        my $abi       = $args{abi}       // $args{abi_key};
+        my $abi_key   = $abi isa Xeno::ABI ? $abi->abi_key($kind) : defined $abi ? $abi : Xeno::ABI->host_abi->abi_key($kind);
+        my $options   = $args{options} // {};
         die "compute_digest 'options' must be a HASH ref\n" unless ref($options) eq 'HASH';
         my $raw_deps = $args{dependencies} // [];
         die "compute_digest 'dependencies' must be an ARRAY ref\n" unless ref($raw_deps) eq 'ARRAY';
@@ -208,7 +208,7 @@ class Xeno::Store v0.0.1 {
             name         => "$name",
             version      => "$version",
             kind         => $kind,
-            recipe_hash  => "$recipe_hash",
+            xeno_hash    => "$xeno_hash",
             abi_key      => "$abi_key",
             options      => $options,
             dependencies => \@dep_digests
@@ -740,7 +740,7 @@ class Xeno::Store v0.0.1 {
             name         => $receipt->name,
             version      => $ver,
             kind         => $receipt->kind,
-            recipe_hash  => "provider:$prov:" . ( $receipt->prefix // '' ),
+            xeno_hash    => "provider:$prov:" . ( $receipt->prefix // '' ),
             abi          => $ak,
             options      => $receipt->options,
             dependencies => [ $receipt->dependencies ]

@@ -20,7 +20,7 @@ class Xeno::Receipt v0.0.1 {
     field $provider          : param : reader = 'xeno';
     field $abi_key           : param : reader = undef;
     field $digest            : param : reader = undef;
-    field $recipe_hash       : param : reader = undef;
+    field $xeno_hash         : param : reader = undef;
     field $commit            : param : reader = undef;
     field $prefix            : param : reader = undef;
     field $bin_dirs          : param = [];
@@ -366,7 +366,7 @@ class Xeno::Receipt v0.0.1 {
             provider          => $provider,
             abi_key           => $abi_key,
             digest            => $digest,
-            recipe_hash       => $recipe_hash,
+            xeno_hash         => $xeno_hash,
             commit            => $commit,
             prefix            => $prefix,
             bin_dirs          => [ Xeno::Util::dedup_first( map { $_->bin_dirs } @chain ) ],
@@ -405,7 +405,7 @@ class Xeno::Receipt v0.0.1 {
             provider          => $provider,
             abi_key           => $abi_key,
             digest            => $digest,
-            recipe_hash       => $recipe_hash,
+            xeno_hash         => $xeno_hash,
             commit            => $commit,
             prefix            => $prefix,
             bin_dirs          => [ $bin_dirs->@* ],
@@ -501,7 +501,7 @@ class Xeno::Receipt v0.0.1 {
             provider          => $provider,
             abi_key           => $abi_key,
             digest            => $digest,
-            recipe_hash       => $recipe_hash,
+            xeno_hash         => $xeno_hash,
             commit            => $commit,
             prefix            => $prefix,
             bin_dirs          => [ $bin_dirs->@* ],

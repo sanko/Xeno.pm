@@ -4,7 +4,7 @@
 
 =head1 NAME
 
-Xeno::Repo - Local recipe directories, sharded Git repositories, and raw HTTP recipe fetching
+Xeno::Repo - Local xenofile directories, sharded Git repositories, and raw HTTP xenofile fetching
 
 =head1 SYNOPSIS
 
@@ -25,14 +25,14 @@ Xeno::Repo - Local recipe directories, sharded Git repositories, and raw HTTP re
     );
     $repo->save_repos;
 
-    # Find, load, and search recipes
-    my $file   = $repo->find_recipe_file('zlib');
-    my $recipe = $repo->load('zlib');
+    # Find, load, and search xenofiles
+    my $file   = $repo->find_xenofile('zlib');
+    my $xenofile = $repo->load('zlib');
     my @hits   = $repo->search('sdl*');
 
 =head1 DESCRIPTION
 
-C<Xeno::Repo> manages where Xeno finds recipe files (L<Xeno::Recipe>). Recipes are usually laid out in a sharded
+C<Xeno::Repo> manages where Xeno finds xenofile files (L<Xeno::Recipe>). Recipes are usually laid out in a sharded
 directory tree (by the first alphanumeric character, or C<_> for anything else):
 
     <base>/<shard>/<pkg>/xenofile.pl
@@ -40,8 +40,8 @@ directory tree (by the first alphanumeric character, or C<_> for anything else):
     <base>/<shard>/<pkg>.pl   (or .pm)
     <base>/<pkg>.pl           (or .pm)
 
-When you ask for a package, C<find_recipe_file()> checks your local override directories first (including
-C<$ENV{XENO_RECIPES}> and C<./xenofiles>), then cached raw recipe downloads, then already-cloned Git repositories, then
+When you ask for a package, C<find_xenofile()> checks your local override directories first (including
+C<$ENV{XENO_RECIPES}> and C<./xenofiles>), then cached raw xenofile downloads, then already-cloned Git repositories, then
 an on-demand shallow Git clone (if online and C<git> is available), and finally raw HTTP/HTTPS endpoints if allowed (or
 when C<git> isn't installed).
 
@@ -68,7 +68,7 @@ Expected parameters:
 
 =item C<cache_dir> - Optional cache root directory string. Defaults to L<Xeno::Util/default_cache_dir>.
 
-=item C<local_dirs> - Optional arrayref of local recipe directory paths. If omitted and C<use_default_paths> is true,
+=item C<local_dirs> - Optional arrayref of local xenofile directory paths. If omitted and C<use_default_paths> is true,
 populates from C<$ENV{XENO_RECIPES}> (split on C<:> / C<;>) plus C<'./xenofiles'>.
 
 =item C<repos> - Optional arrayref of repository spec hashrefs (C<name>, C<url>, C<branch>, C<rev>, C<raw_url>). If
@@ -84,14 +84,14 @@ repos automatically. Defaults to false.
 =item C<offline> - Optional boolean disabling remote Git clones/pulls and raw HTTP fetches. Defaults to true if
 C<$ENV{XENO_OFFLINE}> is set, otherwise false.
 
-=item C<fetcher> - Optional L<Xeno::Fetch> instance used for raw recipe downloads. Created automatically if omitted.
+=item C<fetcher> - Optional L<Xeno::Fetch> instance used for raw xenofile downloads. Created automatically if omitted.
 
 =item C<http_client> - Optional HTTP client forwarded to the default L<Xeno::Fetch> (also handy for mocking HTTP
 responses even when C<offline> is true).
 
 =item C<git_bin> - Optional explicit path string to the C<git> executable (auto-detected via C<find_bin> if omitted).
 
-=item C<allow_raw_fallback> - Optional boolean allowing raw HTTP/HTTPS recipe downloads even when C<git> is installed.
+=item C<allow_raw_fallback> - Optional boolean allowing raw HTTP/HTTPS xenofile downloads even when C<git> is installed.
 Defaults to false.
 
 =back
@@ -112,7 +112,7 @@ Read-only accessor returning whether offline mode is active. Takes no parameters
 
     my $fetch = $repo->fetcher;
 
-Read-only accessor returning the L<Xeno::Fetch> instance used for raw recipe requests. Takes no parameters.
+Read-only accessor returning the L<Xeno::Fetch> instance used for raw xenofile requests. Takes no parameters.
 
 =head2 C<repos_config_path()>
 
@@ -138,7 +138,7 @@ Expected parameters:
 
     my $dir = $repo->raw_cache_dir('default');
 
-Returns the raw-downloaded recipe cache directory C<< <cache_dir>/raw/<name> >>.
+Returns the raw-downloaded xenofile cache directory C<< <cache_dir>/raw/<name> >>.
 
 Expected parameters:
 
@@ -169,7 +169,7 @@ Expected parameters:
 
     my @dirs = $repo->local_dirs;
 
-Returns the list of configured local recipe directories that currently exist on disk. Takes no parameters.
+Returns the list of configured local xenofile directories that currently exist on disk. Takes no parameters.
 
 =head2 C<list_repos()>
 
@@ -199,7 +199,7 @@ Expected parameters:
 
 =item C<url> - Git clone URL string (optional if C<raw_url> is provided).
 
-=item C<raw_url> - Base raw HTTP/HTTPS URL string for single-file recipe fetches (optional if C<url> is provided).
+=item C<raw_url> - Base raw HTTP/HTTPS URL string for single-file xenofile fetches (optional if C<url> is provided).
 
 =item C<branch> - Optional Git branch name string. Defaults to C<'main'>.
 
@@ -275,12 +275,12 @@ Expected parameters:
 
 =back
 
-=head2 C<find_recipe_file( $pkg, %opts )>
+=head2 C<find_xenofile( $pkg, %opts )>
 
-    my $path = $repo->find_recipe_file('zlib');
-    my $path = $repo->find_recipe_file( 'fmt', allow_raw_fallback => true );
+    my $path = $repo->find_xenofile('zlib');
+    my $path = $repo->find_xenofile( 'fmt', allow_raw_fallback => true );
 
-Locates the first matching recipe file for C<$pkg> across local dirs, raw cache, synced Git repos, on-demand Git
+Locates the first matching xenofile file for C<$pkg> across local dirs, raw cache, synced Git repos, on-demand Git
 clones, and optional raw HTTP fallback. Returns the file path string or C<undef>.
 
 Expected parameters:
@@ -300,9 +300,9 @@ C<git> isn't available or C<allow_raw_fallback> is set).
 
 =head2 C<load( $pkg, %opts )>
 
-    my $recipe = $repo->load('zlib');
+    my $xenofile = $repo->load('zlib');
 
-Finds the recipe file with C<find_recipe_file()> and loads it via L<Xeno::Recipe/load_file>. Returns a L<Xeno::Recipe>
+Finds the xenofile file with C<find_xenofile()> and loads it via L<Xeno::Recipe/load_file>. Returns a L<Xeno::Recipe>
 object or C<undef>.
 
 Expected parameters:
@@ -311,13 +311,13 @@ Expected parameters:
 
 =item C<$pkg> - Required package name string.
 
-=item C<%opts> - Optional arguments forwarded to C<find_recipe_file()>.
+=item C<%opts> - Optional arguments forwarded to C<find_xenofile()>.
 
 =back
 
 =head2 C<load_from_dirs( $pkg, @dirs )>
 
-    my $recipe = $repo->load_from_dirs( 'zlib', './xenofiles', './extra' );
+    my $xenofile = $repo->load_from_dirs( 'zlib', './xenofiles', './extra' );
 
 Searches only the directories you pass in C<@dirs> (supporting both sharded and flat layouts) and loads the first match
 as a L<Xeno::Recipe>, bypassing caches and remote repos completely. Returns C<undef> if nothing matches.
@@ -336,7 +336,7 @@ Expected parameters:
 
     my @names = $repo->list_names;
 
-Scans local directories and synced repository roots and returns a sorted, deduplicated list of available recipe names.
+Scans local directories and synced repository roots and returns a sorted, deduplicated list of available xenofile names.
 
 Expected parameters:
 
@@ -367,9 +367,9 @@ Expected parameters:
 
     my @items = $repo->search_details('fmt');
 
-Like C<search()>, except it loads each matching recipe to return richer result hashrefs: C<< { name, version,
+Like C<search()>, except it loads each matching xenofile to return richer result hashrefs: C<< { name, version,
 description, homepage, provider => 'xeno', repo => 'local' } >> (picking the highest stable version when parseable,
-falling back to prereleases or the first declared version). If a recipe fails to load, it still returns a minimal stub
+falling back to prereleases or the first declared version). If a xenofile fails to load, it still returns a minimal stub
 entry.
 
 Expected parameters:

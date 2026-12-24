@@ -16,13 +16,13 @@ use Xeno::Util;
 #
 my $tmp       = tempdir( CLEANUP => 1 );
 my $store     = Xeno::Store->new( root_dir => File::Spec->catdir( $tmp, 'store' ) );
-my $local_rec = File::Spec->catdir( $tmp, 'recipes' );
+my $local_rec = File::Spec->catdir( $tmp, 'xenofiles' );
 make_path($local_rec);
 Xeno::Util::write_text( File::Spec->catfile( $local_rec, 'demo.pl' ), <<~'REC' );
         use v5.40;
         use Xeno::Recipe;
         name 'demo';
-        description 'Demo recipe';
+        description 'Demo xenofile';
         add_version '1.0.0' => {};
         REC
 my $linux_abi = Xeno::ABI->parse('linux-x64');
@@ -90,8 +90,8 @@ subtest 'Cross-provider search aggregation' => sub {
         = Xeno::Repo->new( cache_dir => File::Spec->catdir( $tmp, 'cache' ), local_dirs => [$local_rec], repos => [], use_default_paths => false );
     my $res = Xeno::Resolver->new( store => $store, repo => $repo, fallback_providers => ['cargo'], providers_map => { cargo => $fake_cargo } );
     my @local_hits = $res->search('demo');
-    is $local_hits[0]{results}[0]{name},     'demo', 'unqualified search finds local recipe';
-    is $local_hits[0]{results}[0]{provider}, 'xeno', 'local recipe provider is recipe';
+    is $local_hits[0]{results}[0]{name},     'demo', 'unqualified search finds local xenofile';
+    is $local_hits[0]{results}[0]{provider}, 'xeno', 'local xenofile provider is xenofile';
     my @agg_hits = $res->search( 'ripgrep', all => true );
     is $agg_hits[0]{results}[0]{name},     'ripgrep', 'fallback search aggregates cargo results';
     is $agg_hits[0]{results}[0]{provider}, 'cargo',   'aggregated hit keeps provider tag';

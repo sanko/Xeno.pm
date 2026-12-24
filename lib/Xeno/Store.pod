@@ -17,7 +17,7 @@ Xeno::Store - Content-addressed build store, root pinning, garbage collection, a
         name         => 'zlib',
         version      => '1.3.1',
         kind         => 'library',
-        recipe_hash  => $recipe_hash,
+        xeno_hash  => $xeno_hash,
         abi          => $abi,
         options      => { shared => true },
         dependencies => []
@@ -38,7 +38,7 @@ C<Xeno::Store> is where built packages actually live on disk. Every build gets i
 
     <root_dir>/<name>/<version>/<abi_key>-<digest8>/
 
-Because the digest hashes the package name, version, kind, recipe hash, ABI key, resolved options, and sorted
+Because the digest hashes the package name, version, kind, hash, ABI key, resolved options, and sorted
 dependency digests, two builds with different flags or dependencies never collide—and matching builds are reused
 automatically.
 
@@ -148,7 +148,7 @@ parameters.
         name         => 'fmt',
         version      => '11.0.2',
         kind         => 'library',
-        recipe_hash  => $rhash,
+        xeno_hash  => $rhash,
         abi          => $abi,
         options      => { shared => true },
         dependencies => \@dep_digests,
@@ -167,7 +167,7 @@ Expected parameters:
 
 =item C<kind> - Optional package kind string (lowercased). Defaults to C<'library'>.
 
-=item C<recipe_hash> - Optional recipe hash string. Defaults to C<''>.
+=item C<xeno_hash> - Optional hash string. Defaults to C<''>.
 
 =item C<abi> / C<abi_key> - Optional L<Xeno::ABI> object or raw ABI key string. Defaults to
 C<< Xeno::ABI->host_abi->abi_key($kind) >>.

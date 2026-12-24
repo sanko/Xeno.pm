@@ -64,13 +64,13 @@ class Xeno::Provider::Cargo v0.0.1 : isa(Xeno::Provider) {
         my $info = $self->info( $spec, %opts, abi => $abi ) // die "Package '" . $spec->to_string . "' not found in cargo\n";
         my $ver  = $info->version;
         return $self->install_staged(
-            name        => $spec->name,
-            version     => $ver,
-            kind        => 'binary',
-            abi         => $abi,
-            options     => $spec->options,
-            recipe_hash => "cargo:$ver",
-            builder     => sub ($work) {
+            name      => $spec->name,
+            version   => $ver,
+            kind      => 'binary',
+            abi       => $abi,
+            options   => $spec->options,
+            xeno_hash => "cargo:$ver",
+            builder   => sub ($work) {
                 my $stage_dir = $work->{stage};
                 make_path( File::Spec->catdir( $stage_dir, 'bin' ) );
                 my @cmd = ( $bin, 'install', $spec->name, '--version', $ver, '--root', $stage_dir );

@@ -428,29 +428,29 @@ class Xeno::Build {
     }
 
     method build_node ( $node, %opts ) {
-        my $on_event        = $opts{on_event};
-        my $recipe          = $node->{recipe}      // die "build_node requires a recipe on node '$node->{name}'\n";
-        my $abi             = $node->{abi}         // Xeno::ABI->host_abi;
-        my $host_abi        = $opts{host_abi}      // Xeno::ABI->host_abi;
-        my $dep_receipts    = $opts{dep_receipts}  // [];
-        my $tool_receipts   = $opts{tool_receipts} // [];
-        my $dep_digests     = $node->{dep_digests} // [ map { $_->digest } grep { defined $_->digest } @$dep_receipts ];
-        my $eval            = $node->{evaluation}  // {};
-        my $eff_recipe_hash = $node->{recipe_hash} // $eval->{recipe_hash} // $recipe->recipe_hash;
-        my $recipe_dir      = defined( $recipe->file_path ) ? dirname( $recipe->file_path ) : undef;
-        my $digest          = $node->{digest} // $store->compute_digest(
-            name         => $recipe->name,
+        my $on_event      = $opts{on_event};
+        my $xenofile      = $node->{xenofile}    // die "build_node requires a xenofile on node '$node->{name}'\n";
+        my $abi           = $node->{abi}         // Xeno::ABI->host_abi;
+        my $host_abi      = $opts{host_abi}      // Xeno::ABI->host_abi;
+        my $dep_receipts  = $opts{dep_receipts}  // [];
+        my $tool_receipts = $opts{tool_receipts} // [];
+        my $dep_digests   = $node->{dep_digests} // [ map { $_->digest } grep { defined $_->digest } @$dep_receipts ];
+        my $eval          = $node->{evaluation}  // {};
+        my $eff_xeno_hash = $node->{xeno_hash}   // $eval->{xeno_hash} // $xenofile->xeno_hash;
+        my $xeno_dir      = defined( $xenofile->file_path ) ? dirname( $xenofile->file_path ) : undef;
+        my $digest        = $node->{digest} // $store->compute_digest(
+            name         => $xenofile->name,
             version      => $node->{version},
-            kind         => $node->{kind} // $recipe->kind,
-            recipe_hash  => $eff_recipe_hash,
+            kind         => $node->{kind} // $xenofile->kind,
+            xeno_hash    => $eff_xeno_hash,
             abi          => $abi,
             options      => $node->{options} // {},
             dependencies => $dep_digests
         );
         my $slot = $store->slot_dir(
-            name    => $recipe->name,
+            name    => $xenofile->name,
             version => $node->{version},
-            abi_key => $node->{abi_key} // $abi->abi_key( $node->{kind} // $recipe->kind ),
+            abi_key => $node->{abi_key} // $abi->abi_key( $node->{kind} // $xenofile->kind ),
             digest  => $digest
         );
         return $store->load_receipt($slot) if !$opts{force} && $store->has_slot($slot);
@@ -461,18 +461,18 @@ class Xeno::Build {
         $env->{XENO_SRC}    = $work->{src};
         my ( $commit, $acquired_src );
 
-        if ( defined $recipe->download_hook ) {
+        if ( defined $xenofile->download_hook ) {
             $on_event->( 'log', $node, 'running custom on_download...' ) if $on_event;
             my $dl_ctx = Xeno::Build::Context->new(
                 abi         => $abi,
                 host_abi    => $host_abi,
-                name        => $recipe->name,
+                name        => $xenofile->name,
                 version     => $node->{version},
-                kind        => $node->{kind} // $recipe->kind,
+                kind        => $node->{kind} // $xenofile->kind,
                 src_dir     => $work->{src},
                 build_dir   => $work->{bld},
                 stage_dir   => $work->{stage},
-                recipe_dir  => $recipe_dir,
+                xeno_dir    => $xeno_dir,
                 options     => $node->{options} // {},
                 deps        => $dep_receipts,
                 tools       => $tool_receipts,
@@ -485,7 +485,7 @@ class Xeno::Build {
                 pathenvs    => $node->{pathenvs} // $eval->{pathenvs} // {},
                 source      => ( $node->{sources} // [] )->[0]
             );
-            $recipe->download_hook->($dl_ctx);
+            $xenofile->download_hook->($dl_ctx);
         }
         else {
             if ( ( $node->{sources} // [] )->@* ) {
@@ -515,8 +515,8 @@ class Xeno::Build {
                 elsif ( defined $p->{path} ) {
                     my $pfile = $p->{path};
                     if ( defined $pfile && $pfile ne '' && !File::Spec->file_name_is_absolute($pfile) && !-e $pfile ) {
-                        if ( defined $recipe_dir && $recipe_dir ne '' ) {
-                            my $cand = File::Spec->catfile( $recipe_dir, $pfile );
+                        if ( defined $xeno_dir && $xeno_dir ne '' ) {
+                            my $cand = File::Spec->catfile( $xeno_dir, $pfile );
                             $pfile = $cand if -e $cand;
                         }
                     }
@@ -546,15 +546,15 @@ class Xeno::Build {
             }
         }
         my $first_src       = $acquired_src        // ( $node->{sources} // [] )->[0];
-        my $eff_driver      = $eval->{driver}      // $recipe->driver;
-        my $eff_driver_args = $eval->{driver_args} // $recipe->driver_args;
+        my $eff_driver      = $eval->{driver}      // $xenofile->driver;
+        my $eff_driver_args = $eval->{driver_args} // $xenofile->driver_args;
         if ( ref($first_src) eq 'HASH' ) {
             $eff_driver = $first_src->{driver} if defined $first_src->{driver} && $first_src->{driver} ne '';
             if ( ref( $first_src->{cmake_args} ) eq 'ARRAY' && $first_src->{cmake_args}->@* ) {
                 $eff_driver_args = [ ( ref($eff_driver_args) eq 'ARRAY' ? $eff_driver_args->@* : () ), $first_src->{cmake_args}->@* ];
             }
         }
-        my $need_detect = ( !defined($eff_driver) || $eff_driver eq '' || $eff_driver eq 'custom' ) && !defined( $recipe->build_hook );
+        my $need_detect = ( !defined($eff_driver) || $eff_driver eq '' || $eff_driver eq 'custom' ) && !defined( $xenofile->build_hook );
         if ($need_detect) {
             my $probe_dir = $work->{src};
             if ( ref($first_src) eq 'HASH' && defined $first_src->{subdir} && $first_src->{subdir} ne '' ) {
@@ -567,13 +567,13 @@ class Xeno::Build {
         my $ctx = Xeno::Build::Context->new(
             abi         => $abi,
             host_abi    => $host_abi,
-            name        => $recipe->name,
+            name        => $xenofile->name,
             version     => $node->{version},
-            kind        => $node->{kind} // $recipe->kind,
+            kind        => $node->{kind} // $xenofile->kind,
             src_dir     => $work->{src},
             build_dir   => $work->{bld},
             stage_dir   => $work->{stage},
-            recipe_dir  => $recipe_dir,
+            xeno_dir    => $xeno_dir,
             options     => $node->{options} // {},
             deps        => $dep_receipts,
             tools       => $tool_receipts,
@@ -592,10 +592,10 @@ class Xeno::Build {
         $ctx->add_ldflags( ( $eval->{ldflags}           // [] )->@* ) if ( $eval->{ldflags}      // [] )->@*;
         $ctx->add_include_dirs( ( $eval->{include_dirs} // [] )->@* ) if ( $eval->{include_dirs} // [] )->@*;
         my $fail_hint = sub ( $stage, $err ) {
-            return '' unless defined $recipe->fail_hook;
+            return '' unless defined $xenofile->fail_hook;
             my $msg  = defined($err) ? "$err" : '';
-            my $info = { stage => $stage, message => $msg, error => $err, name => $recipe->name, version => $node->{version} };
-            my $hint = eval { $recipe->fail_hook->( $ctx, $info ) };
+            my $info = { stage => $stage, message => $msg, error => $err, name => $xenofile->name, version => $node->{version} };
+            my $hint = eval { $xenofile->fail_hook->( $ctx, $info ) };
             return ''                                                 if $@ || !defined $hint;
             $hint = join( "\n", grep { defined && $_ ne '' } @$hint ) if ref($hint) eq 'ARRAY';
             return ''                                                 if !defined($hint) || $hint eq '';
@@ -612,20 +612,20 @@ class Xeno::Build {
                 $ctx->add_cxflags('-flto') unless $abi->is_windows && !$abi->is_mingw;
             }
         }
-        eval { $recipe->prepare_hook->($ctx) }               if defined $recipe->prepare_hook;
+        eval { $xenofile->prepare_hook->($ctx) }             if defined $xenofile->prepare_hook;
         die $@ . $fail_hint->( 'prepare', $@ )               if $@;
-        eval { $recipe->configure_hook->($ctx) }             if defined $recipe->configure_hook;
+        eval { $xenofile->configure_hook->($ctx) }           if defined $xenofile->configure_hook;
         die $@ . $fail_hint->( 'configure', $@ )             if $@;
         $on_event->( 'log', $node, 'building artifacts...' ) if $on_event;
-        my $build_stage = defined $recipe->build_hook ? 'install' : 'build';
+        my $build_stage = defined $xenofile->build_hook ? 'install' : 'build';
         my $build_ok    = eval {
-            if ( defined $recipe->build_hook ) {
-                $recipe->build_hook->($ctx);
+            if ( defined $xenofile->build_hook ) {
+                $xenofile->build_hook->($ctx);
             }
             elsif ( defined $eff_driver && $eff_driver ne 'custom' ) {
                 $self->run_driver( $eff_driver, $ctx, $eff_driver_args );
             }
-            elsif ( ( $node->{kind} // $recipe->kind ) eq 'header_only' ) {
+            elsif ( ( $node->{kind} // $xenofile->kind ) eq 'header_only' ) {
                 $self->run_driver( 'header_only', $ctx );
             }
             elsif ( ( $node->{sources} // [] )->@* ) {
@@ -665,14 +665,14 @@ class Xeno::Build {
         my @lg            = map { ref($_) eq 'ARRAY' ? [ $_->@* ] : $_ } ( ( $eval->{link_groups} // [] )->@*, $ctx->link_groups );
         my @rec_deps      = Xeno::Util::dedup_first( @$dep_digests, map { $_->digest } grep { defined $_->digest } @$dep_receipts );
         my $draft         = Xeno::Receipt->new(
-            name              => $recipe->name,
+            name              => $xenofile->name,
             version           => $node->{version},
             kind              => $ctx->kind,
             source            => 'sandbox',
             provider          => $node->{provider} // 'xeno',
             abi_key           => $abi->abi_key( $ctx->kind ),
             digest            => $digest,
-            recipe_hash       => $eff_recipe_hash,
+            xeno_hash         => $eff_xeno_hash,
             commit            => $commit,
             prefix            => $work->{stage},
             bin_dirs          => [ Xeno::Util::dedup_first( $ctx->bin_dirs,     $scanned->{bin_dirs}->@* ) ],
@@ -693,19 +693,19 @@ class Xeno::Build {
             env               => \%resolved_env,
             components        => $node->{components} // $eval->{components} // {}
         );
-        if ( defined $recipe->test_hook && !$opts{skip_test} ) {
+        if ( defined $xenofile->test_hook && !$opts{skip_test} ) {
             $on_event->( 'log', $node, 'running test verification...' ) if $on_event;
             my $test_ctx = Xeno::Build::Context->new(
                 abi         => $abi,
                 host_abi    => $host_abi,
-                name        => $recipe->name,
+                name        => $xenofile->name,
                 version     => $node->{version},
                 kind        => $ctx->kind,
                 src_dir     => $work->{src},
                 build_dir   => $work->{bld},
                 stage_dir   => $work->{stage},
                 prefix      => $work->{stage},
-                recipe_dir  => $recipe_dir,
+                xeno_dir    => $xeno_dir,
                 options     => $node->{options} // {},
                 deps        => $dep_receipts,
                 tools       => $tool_receipts,
@@ -721,7 +721,7 @@ class Xeno::Build {
                 source      => $first_src,
                 strict_test => ( $opts{strict_test} // false )
             );
-            my $test_ok = eval { $recipe->test_hook->($test_ctx); 1 };
+            my $test_ok = eval { $xenofile->test_hook->($test_ctx); 1 };
             die $@ . $fail_hint->( 'test', $@ ) unless $test_ok;
         }
         return $store->promote( $work->{stage}, $draft, force => $opts{force} );

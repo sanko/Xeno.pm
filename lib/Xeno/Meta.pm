@@ -9,7 +9,7 @@ class Xeno::Meta {
     use Xeno::Util;
     #
     field $schema_version : param : reader = 1;
-    field $recipes_dir    : param : reader = undef;
+    field $xeno_dir       : param : reader = undef;
     field $base_dir       : param : reader = '.';
     field $requires       : param = [];
     field $requires_tool  : param = [];
@@ -19,8 +19,8 @@ class Xeno::Meta {
             unless defined $schema_version && $schema_version =~ /\A\d+\z/ && $schema_version >= 1;
         die "x_xeno 'requires' must be an ARRAY ref\n"      unless ref($requires) eq 'ARRAY';
         die "x_xeno 'requires_tool' must be an ARRAY ref\n" unless ref($requires_tool) eq 'ARRAY';
-        if ( defined $recipes_dir && $recipes_dir ne '' && !File::Spec->file_name_is_absolute($recipes_dir) ) {
-            $recipes_dir = File::Spec->canonpath( File::Spec->catdir( $base_dir, $recipes_dir ) );
+        if ( defined $xeno_dir && $xeno_dir ne '' && !File::Spec->file_name_is_absolute($xeno_dir) ) {
+            $xeno_dir = File::Spec->canonpath( File::Spec->catdir( $base_dir, $xeno_dir ) );
         }
     }
     my sub eval_when ( $when, $target_abi, $host_abi ) {
@@ -79,7 +79,7 @@ class Xeno::Meta {
         die "META 'x_xeno' must be a HASH ref\n" unless ref($x) eq 'HASH';
         return $class->new(
             schema_version => $x->{schema_version} // 1,
-            recipes_dir    => $x->{recipes_dir},
+            xeno_dir       => $x->{xeno_dir},
             base_dir       => $opts{base_dir}     // '.',
             requires       => $x->{requires}      // [],
             requires_tool  => $x->{requires_tool} // []
@@ -100,7 +100,7 @@ class Xeno::Meta {
         return {
             requires      => [ filter_entries( $requires,      $target_abi, $host_abi ) ],
             requires_tool => [ filter_entries( $requires_tool, $target_abi, $host_abi ) ],
-            recipes_dir   => $recipes_dir,
+            xeno_dir      => $xeno_dir,
             base_dir      => $base_dir
         };
     }
