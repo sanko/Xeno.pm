@@ -127,6 +127,10 @@ class Xeno::Build {
             my $merged = $dep->build_env( \%env, os => $host_os, path_sep => $host_sep );
             %env = %$merged;
         }
+        for my $tool ( reverse @$tool_receipts ) {
+            my $merged = $tool->build_env( \%env, os => $host_os, path_sep => $host_sep );
+            %env = %$merged;
+        }
         my @tool_bins = map { $_->bin_dirs } @$tool_receipts;
         if (@tool_bins) {
             my @cur = defined( $env{PATH} ) && $env{PATH} ne '' ? split( /\Q$host_sep\E/, $env{PATH} ) : ();
