@@ -17,6 +17,31 @@ class Xeno::Store v0.0.1 {
     field $root_dir : param : reader = undef;
     field $binary_caches : param = undef;
     #
+    my sub _openbsd_store_dir ($preferred) {
+        my ( $out, $rc ) = Xeno::Util::capture_cmd('mount');
+        return $preferred unless $rc == 0 && defined $out && $out ne '';
+        my ( %is_wx, @mounts );
+        for my $line ( split /\r?\n/, $out ) {
+            next unless $line =~ /\bon\s+(\S+)\s+type\s+\S+\s+\(([^)]*)\)/;
+            my ( $mp, $opts ) = ( $1, $2 );
+            $mp =~ s{/+\z}{} unless $mp eq '/';
+            push @mounts, $mp;
+            $is_wx{$mp} = true if $opts =~ /\bwxallowed\b/;
+        }
+        return $preferred unless %is_wx;
+        my $check = $preferred;
+        while ( !-e $check ) {
+            my $parent = dirname($check);
+            last if $parent eq $check;
+            $check = $parent;
+        }
+        my ($pref_mp) = sort { length($b) <=> length($a) } grep { $check eq $_ || $_ eq '/' || index( $check, "$_/" ) == 0 } @mounts;
+        return $preferred if defined $pref_mp && $is_wx{$pref_mp};
+        my ($best)
+            = sort { ( $b eq '/usr/local' ) <=> ( $a eq '/usr/local' ) || length($b) <=> length($a) }
+            grep { $_ ne '/' && -d $_ && -w $_ } keys %is_wx;
+        return defined $best ? File::Spec->catdir( $best, 'share', 'xeno', 'store' ) : $preferred;
+    }
     my sub default_root_dir () {
         return File::Spec->catdir( $ENV{XENO_DATA_HOME}, 'store' ) if defined $ENV{XENO_DATA_HOME} && $ENV{XENO_DATA_HOME} ne '';
         if ( Xeno::Util::is_windows_os($^O) ) {
@@ -26,12 +51,14 @@ class Xeno::Store v0.0.1 {
                 $base ne '' ? File::Spec->catdir( $base, 'xeno', 'store' ) : File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'store' );
         }
         my $xdg = $ENV{XDG_DATA_HOME};
-        return
-            defined($xdg) &&
+        my $preferred
+            = defined($xdg) &&
             $xdg ne '' ? File::Spec->catdir( $xdg, 'xeno', 'store' ) :
             ( defined( $ENV{HOME} ) &&
                 $ENV{HOME} ne '' ? File::Spec->catdir( $ENV{HOME}, '.local', 'share', 'xeno', 'store' ) :
                 File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'store' ) );
+        return _openbsd_store_dir($preferred) if $^O eq 'openbsd';
+        return $preferred;
     }
     my sub sanitize_segment ( $val, $label ) {
         die "Store $label must be non-empty\n" unless defined $val && $val =~ /\S/;
