@@ -15,7 +15,7 @@ class Xeno v0.0.1 {
     use Xeno::Spec;
     use Xeno::Store;
     #
-    our @EXPORT_OK   = qw[install resolve receipt xs_args xs_args_from_meta mb_args mb_args_from_meta env activate_env];
+    our @EXPORT_OK   = qw[install resolve receipt xs_args xs_args_from_meta mb_args mb_args_from_meta env activate_env ffi_libs];
     our %EXPORT_TAGS = ( dsl => \@EXPORT_OK );
     #
     field $store       : param : reader = undef;

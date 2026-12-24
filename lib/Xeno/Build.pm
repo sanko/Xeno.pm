@@ -250,7 +250,7 @@ class Xeno::Build {
                     }
                 }
                 elsif ( $abi->is_apple ) {
-                    if ( $f =~ /\Alib(.+?)(?:\.\d+)*\.dylib\z/ ) {
+                    if ( $f =~ /\Alib(.+?)\.dylib\z/ ) {
                         push @shared_runtime, $full;
                         push @lib_stems,      $1;
                     }
@@ -270,6 +270,20 @@ class Xeno::Build {
                     }
                 }
             }
+        }
+        if ( $abi->is_apple && @lib_stems ) {
+            my %exact = map { $_ => true } @lib_stems;
+            @lib_stems = grep {
+                my $s        = $_;
+                my $is_alias = false;
+                while ( $s =~ s/\.\d+\z// ) {
+                    if ( $exact{$s} ) {
+                        $is_alias = true;
+                        last;
+                    }
+                }
+                !$is_alias;
+            } @lib_stems;
         }
         my @shared = @shared_runtime ? @shared_runtime : @shared_implibs;
         @lib_stems = @dll_stems if !@lib_stems && @dll_stems;

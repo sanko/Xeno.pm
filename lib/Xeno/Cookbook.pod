@@ -365,7 +365,7 @@ directory).
 =head2 Standard CMake Library Xenofile
 
     use v5.40;
-    use Xeno::Recipe;
+    use xenofile;
 
     name        'zlib';
     description 'General-purpose lossless data-compression library';
@@ -416,7 +416,7 @@ Test your xenofile strictly (forcing a rebuild and requiring C<on_test> to pass)
 =head2 Header-Only Library
 
     use v5.40;
-    use Xeno::Recipe;
+    use xenofile;
 
     name        'single_header_json';
     description 'Header-only JSON helper';
@@ -503,7 +503,7 @@ C<port/> folder next to C<xenofile.pl> and copy it over:
 =head2 Extending an Existing Xenofile with C<set_base()>
 
     use v5.40;
-    use Xeno::Recipe;
+    use xenofile;
 
     name 'zlib';
     set_base 'zlib';
@@ -728,7 +728,7 @@ A complete miniature port looks like this:
 
     # After: recipes/f/fmt/xenofile.pl
     use v5.40;
-    use Xeno::Recipe;
+    use xenofile;
 
     name        'fmt';
     homepage    'https://fmt.dev';
@@ -813,7 +813,7 @@ and compile/link/run smoke tests:
 
     # recipes/z/zlib/xenofile.pl
     use v5.40;
-    use Xeno::Recipe;
+    use xenofile;
 
     name   'zlib';
     driver 'cmake';
@@ -917,9 +917,9 @@ for you:
     use experimental qw[class];
 
     class Xeno::Provider::MyPM : isa(Xeno::Provider) {
-        use File::Spec ();
-        use Xeno::Receipt ();
-        use Xeno::Spec    ();
+        use File::Spec;
+        use Xeno::Receipt;
+        use Xeno::Spec;
 
         method id ()             { 'mypm' }
         method supports_cross () { true }
@@ -1703,7 +1703,7 @@ evaluate for your target ABIs:
     use v5.40;
     use Test2::V0;
     use Xeno::ABI;
-    use Xeno::Recipe;
+    use xenofile;
     use Xeno::Repo;
 
     my $repo = Xeno::Repo->new(

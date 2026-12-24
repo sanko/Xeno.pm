@@ -80,6 +80,12 @@ class Xeno::Tool::Cmake v0.0.1 {
                 defined( find_in_env_path( 'cl', $ctx->env, $ctx->host_abi ) );
             if ( $msvc_ready && defined $ctx->tool_bin('ninja') ) {
                 $gen = 'Ninja';
+                if ( $abi->is_windows &&
+                    !$abi->is_mingw &&
+                    !defined( $ctx->env->{CC} ) &&
+                    defined( my $cl = find_in_env_path( 'cl', $ctx->env, $ctx->host_abi ) ) ) {
+                    push @extra_args, "-DCMAKE_C_COMPILER=$cl" unless grep {/\A-DCMAKE_C_COMPILER=/} @extra_args;
+                }
             }
             elsif ( $abi->is_windows && $abi->is_mingw ) {
                 $gen = 'MinGW Makefiles';

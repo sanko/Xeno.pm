@@ -54,7 +54,7 @@ version hash tables and helper subroutines stay intact without re-executing top-
 
 =head2 Exported DSL Keywords
 
-All 53 DSL functions from L<Xeno::Recipe/install_dsl> are exported into the calling package:
+All DSL functions from L<Xeno::Recipe/install_dsl> are exported into the calling package:
 
     Metadata & layout:   name  description  homepage  license  author  authors
                          kind  github  git_url  set_sourcedir  set_policy
@@ -72,8 +72,8 @@ All 53 DSL functions from L<Xeno::Recipe/install_dsl> are exported into the call
                          add_includedirs  add_links  add_linkgroups  add_linkorders
 
     Lifecycle hooks:     on_source  on_load  on_component  on_download
-                         on_check  on_fetch  on_prepare  on_configure
-                         on_install  on_test
+                         on_check   on_fetch on_prepare    on_configure
+                         on_install  on_test on_fail
 
 For detailed documentation on each keyword and hook context, see L<Xeno::Recipe>, L<Xeno::Recipe::Context>, and
 L<Xeno::Build::Context>.
@@ -96,7 +96,7 @@ L<Xeno::CLI>:
 =item C<--abi>, C<--plat>, C<--arch>, C<--linkage>, C<--no-system>, C<--color> / C<--no-color> - Hoisted as global
 L<Xeno::CLI> options.
 
-=item Everything else (C<--dry-run>, C<--force>, C<--menu>, C<-k>, C<-t>, C<--with>, C<--without>, C<--json>, etc.)
+=item Everything else (C<--dry-run>, C<--force>, C<--menu>, C<-k>, C<-t>, C<--with>, C<--without>, C<--json>, C<--skip-unsupported>, etc.)
 is forwarded straight to the selected subcommand.
 
 =back
