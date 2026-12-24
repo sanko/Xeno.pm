@@ -333,7 +333,7 @@ subtest 'Provider alias store lookup (pip:: vs uv::) and META.json zero-arg inst
         File::Spec->catfile( $proj, 'META.json' ),
         Xeno::Util::encode_json(
             {   name   => 'My-Dist',
-                x_xeno => { recipes_dir => 'share/recipes', requires => ['dist::demo@^1.0'], requires_tool => ['dist::demotool@^2.0'] }
+                x_xeno => { recipes_dir => 'share/xenofiles', requires => ['dist::demo@^1.0'], requires_tool => ['dist::demotool@^2.0'] }
             }
         )
     );

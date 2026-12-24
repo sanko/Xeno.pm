@@ -147,8 +147,8 @@ class Xeno::Lockfile {
         my @warnings;
         for my $ek ( sort keys $entries->%* ) {
             my $e    = $entries->{$ek};
-            my $prov = $e->{provider} // 'recipe';
-            if ( defined $e->{recipe_hash} && $e->{recipe_hash} ne '' && ( $prov eq 'recipe' || $prov eq 'dist' ) ) {
+            my $prov = $e->{provider} // 'xeno';
+            if ( defined $e->{recipe_hash} && $e->{recipe_hash} ne '' && ( $prov eq 'xeno' || $prov eq 'dist' ) ) {
                 my $rpath = $resolver->_find_recipe( $e->{name}, $prov );
                 if ( !defined $rpath ) {
                     my $msg = "Lockfile verification failed for '$e->{name}': recipe file not found";
@@ -231,7 +231,7 @@ class Xeno::Lockfile {
             my $e        = $active_entries{$ek};
             my $role     = $e->{role} // 'target';
             my $abi      = $role eq 'tool' ? $host_abi : $target_abi;
-            my $prov     = $e->{provider} // 'recipe';
+            my $prov     = $e->{provider} // 'xeno';
             my $spec_ver = $e->{version};
             if ( ( $e->{action} // '' ) eq 'reuse_system' && defined $spec_ver && $spec_ver ne '' ) {
                 my $norm = Xeno::Version->normalize_distro($spec_ver) // $spec_ver;
@@ -260,7 +260,7 @@ class Xeno::Lockfile {
                     } ( $e->{dependencies} // [] )->@*
                 ],
                 spec => Xeno::Spec->new(
-                    provider => ( ( $prov eq 'recipe' || $prov eq 'dist' ) ? undef : $prov ),
+                    provider => ( ( $prov eq 'xeno' || $prov eq 'dist' ) ? undef : $prov ),
                     name     => $e->{name},
                     version  => $spec_ver,
                     options  => $e->{options} // {}
@@ -280,7 +280,7 @@ class Xeno::Lockfile {
                     $node->{action}  = 'reuse_store';
                     $node->{receipt} = $store->load_receipt($slot);
                 }
-                elsif ( $prov eq 'recipe' || $prov eq 'dist' ) {
+                elsif ( $prov eq 'xeno' || $prov eq 'dist' ) {
                     my $rpath  = $resolver->_find_recipe( $e->{name}, $prov ) // die "Cannot build locked package '$e->{name}': recipe not found\n";
                     my $recipe = Xeno::Recipe->load_file($rpath);
                     my $eval   = $recipe->evaluate( $abi, host_abi => $host_abi, version => $e->{version}, options => $e->{options} // {} );

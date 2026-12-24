@@ -12,9 +12,9 @@ This cookbook is a pile of real-world examples showing how to get things done wi
 CPAN XS builds to setting up your own xenofile repository, porting packages from C<xrepo>, migrating off
 L<Alien::Build>, cross-compiling, wiring up GitHub Actions CI, and debugging linker/Windows quirks.
 
-B<Quick terminology note:> What the codebase currently calls I<recipes> (implemented by L<Xeno::Recipe>) is being
+B<Quick terminology note:> What the codebase currently calls I<xenofiles> (implemented by L<Xeno::Recipe>) is being
 renamed to I<xenofiles> before public release. In this guide we use "xenofile" (and C<xenofile.pl>) in prose while
-keeping existing API/CLI names like C<Xeno::Recipe>, C<recipe_dirs>, and C<recipe::> accurate to the code as it stands
+keeping existing API/CLI names like C<Xeno::Recipe>, C<xeno_dirs>, and C<xeno::> accurate to the code as it stands
 right now.
 
 If you haven't read L<Xeno> yet, skim its package-spec and "How the Pieces Fit Together" sections first so the syntax
@@ -116,7 +116,7 @@ section—including platform conditions and distribution-bundled xenofiles:
       "version": "0.10",
       "x_xeno": {
         "schema_version": 1,
-        "recipes_dir": "recipes",
+        "xenos_dir": "xenofiles",
         "requires_tool": [
           "cmake@>=3.20",
           { "spec": "ninja", "when": { "plat": ["linux", "macosx"] } }
@@ -226,13 +226,13 @@ The quickest way is passing your spec straight to C<use Xeno::Alien>:
         inline_auto_include => ['zlib.h'];
     1;
 
-You can also pass L<Xeno> constructor options (like C<recipe_dirs>, C<no_system>, C<store>, C<repo>, or C<abi>) right
+You can also pass L<Xeno> constructor options (like C<xeno_dirs>, C<no_system>, C<store>, C<repo>, or C<abi>) right
 in the import list to spin up an isolated per-class session automatically:
 
     package Alien::MyLib;
     use v5.40;
     use Xeno::Alien 'mylib@^2.0[+tls]',
-        recipe_dirs         => ['./recipes'],
+        xeno_dirs         => ['./xenofiles'],
         no_system           => true,
         abi                 => 'linux-x64-gnu',
         inline_auto_include => ['mylib.h'];
@@ -252,7 +252,7 @@ L<Xeno::Alien> directly and override C<xeno_spec()>, C<xeno_instance()>, and/or 
 
     sub xeno_instance ($class) {
         state $x = Xeno->new(
-            recipe_dirs => ['./recipes'],
+            xeno_dirs => ['./xenofiles'],
             no_system   => ( $ENV{MYLIB_NO_SYSTEM} ? true : false ),
         );
         return $x;
@@ -359,7 +359,7 @@ Start from a template using the CLI:
 
     xeno new mylib --github owner/mylib --version 1.2.0 --license MIT
 
-That drops a sharded xenofile at C<recipes/m/mylib/xenofile.pl> (or C<./mylib.pl> if there's no C<./recipes>
+That drops a sharded xenofile at C<xenofiles/m/mylib/xenofile.pl> (or C<./mylib.pl> if there's no C<./xenofiles>
 directory).
 
 =head2 Standard CMake Library Xenofile
@@ -455,7 +455,7 @@ architecture.
         $ctx->replace_in_file( 'CMakeLists.txt', '-Werror', '', plain => true );
     };
 
-Patch file SHA-256 digests are folded into the node's effective C<recipe_hash>, so editing a patch automatically
+Patch file SHA-256 digests are folded into the node's effective C<xeno_hash>, so editing a patch automatically
 triggers a fresh rebuild and updates lockfile verification.
 
 =head2 Conditional Dependencies, Private Deps, and Platform Flags
@@ -493,7 +493,7 @@ When an upstream library has no build system (or a broken one), drop your own C<
 C<port/> folder next to C<xenofile.pl> and copy it over:
 
     on_install sub ($ctx) {
-        $ctx->copy_port;    # copies <recipe_dir>/port into $ctx->src_dir
+        $ctx->copy_port;    # copies <xeno_dir>/port into $ctx->src_dir
         $ctx->cmake_install;
 
         $ctx->add_env( 'MYLIB_DATA', File::Spec->catdir( $ctx->stage_dir, 'share', 'mylib' ) );
@@ -514,7 +514,7 @@ C<port/> folder next to C<xenofile.pl> and copy it over:
 =head1 SETTING UP A XENOFILE REPOSITORY
 
 Whether you're maintaining a handful of internal libraries for a team or running a full public catalog, L<Xeno::Repo>
-recognizes three layouts inside a repository root (if a Git repo has a C<recipes/> subdirectory, Xeno automatically
+recognizes three layouts inside a repository root (if a Git repo has a C<xenofiles/> subdirectory, Xeno automatically
 uses that; otherwise it scans the repo root itself).
 
 The shard name is always the lowercased first alphanumeric character of the package name—so C<zlib> goes in C<z>,
@@ -533,22 +533,22 @@ For any package C<foo> (shard C<f>), Xeno checks these paths in order:
 
 =head2 When to Use Single-Level vs. Full Sharding
 
-B<Single-level sharding> (C<recipes/z/zlib.pl>) is super clean for simple packages that don't need companion files—no
+B<Single-level sharding> (C<xenofiles/z/zlib.pl>) is super clean for simple packages that don't need companion files—no
 deep nesting, easy to browse, and keeps large repos from dumping thousands of files in one folder:
 
-    my-recipes/
-    └── recipes/
+    my-xenofiles/
+    └── xenofiles/
         ├── f/
         │   └── fmt.pl
         └── z/
             └── zlib.pl
 
-B<Full package-dir sharding> (C<recipes/z/zlib/xenofile.pl>) shines the moment a package grows patches, external
+B<Full package-dir sharding> (C<xenofiles/z/zlib/xenofile.pl>) shines the moment a package grows patches, external
 version lists, or custom port files. When the filename is C<xenofile.pl>, Xeno automatically uses the parent folder
 name as the default package name:
 
-    my-recipes/
-    └── recipes/
+    my-xenofiles/
+    └── xenofiles/
         ├── f/
         │   └── fmt/
         │       ├── xenofile.pl
@@ -570,7 +570,7 @@ name as the default package name:
 
 Keeping checksums out of C<xenofile.pl> makes version bumps a one-line diff:
 
-    # recipes/z/zlib/versions.txt
+    # xenofiles/z/zlib/versions.txt
     # Format: <version> <sha256>
     1.3.1 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
     1.3.0 ff0ba4c292013dbc27530b3a81e1f9a813cd39de01ca5e0f8bf355702efa593e
@@ -598,12 +598,12 @@ patch or version files.
 =head2 Wiring Up Your Repo
 
     # CLI (persisted to <cache_dir>/repos.json)
-    xeno repo add team https://github.com/myorg/xeno-recipes.git main
+    xeno repo add team https://github.com/myorg/xeno-files.git main
     xeno update
 
     # Or point directly via environment variables
-    XENO_RECIPES=./my-recipes:/opt/shared-recipes xeno install mylib
-    XENO_REPO_URL=https://github.com/myorg/xeno-recipes.git XENO_REPO_REV=v2026.10 xeno update
+    XENO_RECIPES=./my-xenofiles:/opt/shared-xenofiles xeno install mylib
+    XENO_REPO_URL=https://github.com/myorg/xeno-xenofiles.git XENO_REPO_REV=v2026.10 xeno update
 
     # Or in Perl with raw HTTP fallback (great for slim containers without git)
     my $repo = Xeno::Repo->new(
@@ -611,8 +611,8 @@ patch or version files.
         repos => [
             {
                 name    => 'team',
-                url     => 'https://github.com/myorg/xeno-recipes.git',
-                raw_url => 'https://raw.githubusercontent.com/myorg/xeno-recipes/main',
+                url     => 'https://github.com/myorg/xeno-xenofiles.git',
+                raw_url => 'https://raw.githubusercontent.com/myorg/xeno-xenofiles/main',
             },
         ],
     );
@@ -648,7 +648,7 @@ package before using it: C<xeno install xrepo::ffmpeg> works out of the box whil
     Relocatable bundles        ${prefix} rewrite, export/import,    Package archives / xrepo export
                                local & HTTP binary caches + sha256  and xrepo import
     Lockfiles                  Multi-target xeno.lock (--merge),    xmake-requires.lock
-                               recipe_hash verify, --no-strict
+                               xeno_hash verify, --no-strict
     Resolver & conflicts       Constraint AND/OR intersection,      Lua dependency solver
                                option conflicts, optional cycle
                                breaking, backtracking (budget 64)
@@ -726,7 +726,7 @@ A complete miniature port looks like this:
     #         ]]}, {configs = {languages = "c++17"}}))
     #     end)
 
-    # After: recipes/f/fmt/xenofile.pl
+    # After: xenofiles/f/fmt/xenofile.pl
     use v5.40;
     use xenofile;
 
@@ -811,7 +811,7 @@ A typical C<alienfile> probes with C<pkg-config>, downloads a tarball, builds wi
 The equivalent C<xenofile.pl> also handles SHA-256 verification, ABI isolation, C<BUILD_SHARED_LIBS>, option toggles,
 and compile/link/run smoke tests:
 
-    # recipes/z/zlib/xenofile.pl
+    # xenofiles/z/zlib/xenofile.pl
     use v5.40;
     use xenofile;
 
@@ -955,7 +955,7 @@ for you:
                 version     => $ver,
                 kind        => 'binary',
                 abi         => $abi,
-                recipe_hash => "mypm:$ver",
+                xeno_hash => "mypm:$ver",
                 builder     => sub ($work) {
                     $self->run_cmd( $bin, 'install', '--prefix', $work->{stage}, $spec->name, $ver )
                         or die "mypm install failed\n";
@@ -1090,7 +1090,7 @@ strictly from it in CI:
     # Add Linux ARM64 entries into the exact same lockfile
     xeno lock -f xeno.lock -t linux-a64 --merge zlib@^1.3 fmt@^11.0
 
-    # In CI: install strictly from xeno.lock (fails if recipe_hash drifted)
+    # In CI: install strictly from xeno.lock (fails if xeno_hash drifted)
     xeno install --locked --lock xeno.lock
 
     # Bypass hash mismatch checks while iterating on a local xenofile
@@ -1172,7 +1172,7 @@ C<xeno.lock> in parallel, and pushes any freshly built slots back into the cache
             uses: actions/cache@v4
             with:
               path: .xeno-bincache
-              key: xeno-${{ runner.os }}-${{ hashFiles('xeno.lock', 'recipes/**') }}
+              key: xeno-${{ runner.os }}-${{ hashFiles('xeno.lock', 'xenofiless/**') }}
               restore-keys: |
                 xeno-${{ runner.os }}-
 
@@ -1237,7 +1237,7 @@ system probing and default repos, and inject a mock C<cmd_runner>:
 
     my $xeno = Xeno->new(
         store       => $store,
-        recipe_dirs => ['./t/recipes'],
+        xeno_dirs => ['./t/xenofiles'],
         repo_dir    => '',       # skip default remote repo
         no_system   => true,     # never leak host OS libraries into tests
         cmd_runner  => $runner,  # also disables preflight checks automatically
@@ -1246,7 +1246,7 @@ system probing and default repos, and inject a mock C<cmd_runner>:
     # For resolver-only tests, you can also inject fake provider nodes directly:
     my $resolver = Xeno::Resolver->new(
         store             => $store,
-        recipe_dirs       => ['./t/recipes'],
+        xeno_dirs       => ['./t/xenofiles'],
         repo_dir          => '',
         no_system         => true,
         preflight         => false,
@@ -1690,7 +1690,7 @@ A quick cheat sheet for keeping your Xeno store tidy:
     # Drop only leftover .work/ staging directories
     xeno gc --work
 
-    # Wipe downloaded archives, raw recipe cache, and cloned Git repos
+    # Wipe downloaded archives, raw xenofile cache, and cloned Git repos
     xeno clean --cache
 
 =head1 WRITING A TEST SUITE FOR YOUR XENOFILE REPO
@@ -1707,7 +1707,7 @@ evaluate for your target ABIs:
     use Xeno::Repo;
 
     my $repo = Xeno::Repo->new(
-        local_dirs        => ['./recipes'],
+        local_dirs        => ['./xenofiles'],
         use_default_paths => false,
     );
 
@@ -1722,7 +1722,7 @@ evaluate for your target ABIs:
 
     for my $name (@names) {
         subtest $name => sub {
-            my $file = $repo->find_recipe_file($name);
+            my $file = $repo->find_xenofile($name);
             ok $file && -f $file, "located $file";
 
             my $xf = Xeno::Recipe->load_file($file);
@@ -1768,7 +1768,7 @@ L<Xeno::Fetch>:
     use Xeno::Util qw[read_text write_text];
 
     my ( $gh_repo, $url_tpl, $ver_file ) = @ARGV;
-    die "Usage: $0 owner/repo 'https://.../foo-\$(version).tar.gz' recipes/f/foo/versions.txt\n"
+    die "Usage: $0 owner/repo 'https://.../foo-\$(version).tar.gz' xenofiles/f/foo/versions.txt\n"
         unless $gh_repo && $url_tpl && $ver_file;
 
     my $fetch = Xeno::Fetch->new;
@@ -1852,7 +1852,7 @@ using C<dist::> specs so external repositories can never shadow them:
     my-monorepo/
     ├── META.json
     ├── xeno.lock
-    ├── recipes/
+    ├── xenofiles/
     │   └── c/
     │       └── company_codec/
     │           ├── xenofile.pl
@@ -1861,12 +1861,12 @@ using C<dist::> specs so external repositories can never shadow them:
         └── api/
             └── Makefile.PL
 
-Inside C<META.json>, point C<recipes_dir> at the bundled directory:
+Inside C<META.json>, point C<xeno_dir> at the bundled directory:
 
     {
       "x_xeno": {
         "schema_version": 1,
-        "recipes_dir": "recipes",
+        "xeno_dir": "recipes",
         "requires": [
           "dist::company_codec@^1.2",
           "zlib@^1.3"
@@ -1879,7 +1879,7 @@ Or from Perl / CLI directly:
     # CLI (uses $ENV{XENO_DIST_DIR} or '.' as the dist root)
     XENO_DIST_DIR=. xeno install dist::company_codec
 
-    # Perl session strictly scoped to the monorepo (no external recipe repo)
+    # Perl session strictly scoped to the monorepo (no external xenofile repo)
     my $xeno = Xeno->new(
         dist_dirs => ['.'],
         repo_dir  => '',
@@ -1897,9 +1897,9 @@ A quick sanity checklist before trusting a Xeno build in CI or production:
 
 =item * B<Pin SHA-256 on every archive and remote patch:> Put full 64-hex digests on every source entry (or in
 C<versions.txt>) and pass C<< sha256 => ... >> on any URL-based C<add_patches> entry. Local patch files, patch
-directories, and inline diffs are hashed automatically and folded into C<recipe_hash>.
+directories, and inline diffs are hashed automatically and folded into C<xeno_hash>.
 
-=item * B<Pin external recipe Git repositories:> Use C<XENO_REPO_REV=E<lt>commit-shaE<gt>> or
+=item * B<Pin external xenofile Git repositories:> Use C<XENO_REPO_REV=E<lt>commit-shaE<gt>> or
 C<< $repo->add_repo( ..., rev => $sha ) >> so upstream changes don't silently alter builds between runs.
 
 =item * B<Use locked, strict, sandboxed builds in CI:> Combine C<XENO_NO_SYSTEM=1> with
@@ -1924,7 +1924,7 @@ immutable tag or full commit SHA (or archive + C<sha256>) for releases.
 =over
 
 =item * B<"My build picked up an old OS library instead of the xenofile."> — Pass C<--no-system> (or set
-C<XENO_NO_SYSTEM=1>), or pin explicitly with C<recipe::zlib>.
+C<XENO_NO_SYSTEM=1>), or pin explicitly with C<xeno::zlib>.
 
 =item * B<"A store slot looks broken after I moved/deleted something."> — Run C<xeno scan> to spot missing
 directories, then rebuild with C<xeno install --force E<lt>specE<gt>>.

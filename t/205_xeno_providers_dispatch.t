@@ -90,8 +90,8 @@ subtest 'Cross-provider search aggregation' => sub {
         = Xeno::Repo->new( cache_dir => File::Spec->catdir( $tmp, 'cache' ), local_dirs => [$local_rec], repos => [], use_default_paths => false );
     my $res = Xeno::Resolver->new( store => $store, repo => $repo, fallback_providers => ['cargo'], providers_map => { cargo => $fake_cargo } );
     my @local_hits = $res->search('demo');
-    is $local_hits[0]{results}[0]{name},     'demo',   'unqualified search finds local recipe';
-    is $local_hits[0]{results}[0]{provider}, 'recipe', 'local recipe provider is recipe';
+    is $local_hits[0]{results}[0]{name},     'demo', 'unqualified search finds local recipe';
+    is $local_hits[0]{results}[0]{provider}, 'xeno', 'local recipe provider is recipe';
     my @agg_hits = $res->search( 'ripgrep', all => true );
     is $agg_hits[0]{results}[0]{name},     'ripgrep', 'fallback search aggregates cargo results';
     is $agg_hits[0]{results}[0]{provider}, 'cargo',   'aggregated hit keeps provider tag';

@@ -12,7 +12,7 @@ Xeno::Repo - Local recipe directories, sharded Git repositories, and raw HTTP re
     use Xeno::Repo;
 
     my $repo = Xeno::Repo->new(
-        local_dirs => ['./recipes'],
+        local_dirs => ['./xenofiles'],
         auto_sync  => true,
     );
 
@@ -41,7 +41,7 @@ directory tree (by the first alphanumeric character, or C<_> for anything else):
     <base>/<pkg>.pl           (or .pm)
 
 When you ask for a package, C<find_recipe_file()> checks your local override directories first (including
-C<$ENV{XENO_RECIPES}> and C<./recipes>), then cached raw recipe downloads, then already-cloned Git repositories, then
+C<$ENV{XENO_RECIPES}> and C<./xenofiles>), then cached raw recipe downloads, then already-cloned Git repositories, then
 an on-demand shallow Git clone (if online and C<git> is available), and finally raw HTTP/HTTPS endpoints if allowed (or
 when C<git> isn't installed).
 
@@ -53,7 +53,7 @@ Repository definitions can be persisted to C<< <cache_dir>/repos.json >>.
 
     my $repo = Xeno::Repo->new(
         cache_dir          => '/tmp/xeno-cache',
-        local_dirs         => ['./recipes'],
+        local_dirs         => ['./xenofiles'],
         use_default_paths  => true,
         auto_sync          => false,
         offline            => false,
@@ -69,10 +69,10 @@ Expected parameters:
 =item C<cache_dir> - Optional cache root directory string. Defaults to L<Xeno::Util/default_cache_dir>.
 
 =item C<local_dirs> - Optional arrayref of local recipe directory paths. If omitted and C<use_default_paths> is true,
-populates from C<$ENV{XENO_RECIPES}> (split on C<:> / C<;>) plus C<'./recipes'>.
+populates from C<$ENV{XENO_RECIPES}> (split on C<:> / C<;>) plus C<'./xenofiles'>.
 
 =item C<repos> - Optional arrayref of repository spec hashrefs (C<name>, C<url>, C<branch>, C<rev>, C<raw_url>). If
-omitted, loads C<repos.json> if it exists, otherwise configures the default C<xenofiles/recipes> repo (honoring
+omitted, loads C<repos.json> if it exists, otherwise configures the default C<xenofiles/xenofiles> repo (honoring
 C<XENO_REPO_URL>, C<XENO_REPO_BRANCH>, C<XENO_REPO_REV>, and C<XENO_RAW_URL>) when C<use_default_paths> is true.
 
 =item C<use_default_paths> - Optional boolean controlling whether default local dirs and the default remote repo are
@@ -181,10 +181,10 @@ Returns copied hashrefs describing every configured repository. Takes no paramet
 
     my $entry = $repo->add_repo(
         name    => 'myrepo',
-        url     => 'https://github.com/example/recipes.git',
+        url     => 'https://github.com/example/xenofiles.git',
         branch  => 'main',
         rev     => undef,
-        raw_url => 'https://raw.githubusercontent.com/example/recipes/main',
+        raw_url => 'https://raw.githubusercontent.com/example/xenofiles/main',
         prepend => true,
     );
 
@@ -317,7 +317,7 @@ Expected parameters:
 
 =head2 C<load_from_dirs( $pkg, @dirs )>
 
-    my $recipe = $repo->load_from_dirs( 'zlib', './recipes', './extra' );
+    my $recipe = $repo->load_from_dirs( 'zlib', './xenofiles', './extra' );
 
 Searches only the directories you pass in C<@dirs> (supporting both sharded and flat layouts) and loads the first match
 as a L<Xeno::Recipe>, bypassing caches and remote repos completely. Returns C<undef> if nothing matches.
@@ -368,7 +368,7 @@ Expected parameters:
     my @items = $repo->search_details('fmt');
 
 Like C<search()>, except it loads each matching recipe to return richer result hashrefs: C<< { name, version,
-description, homepage, provider => 'recipe', repo => 'local' } >> (picking the highest stable version when parseable,
+description, homepage, provider => 'xeno', repo => 'local' } >> (picking the highest stable version when parseable,
 falling back to prereleases or the first declared version). If a recipe fails to load, it still returns a minimal stub
 entry.
 

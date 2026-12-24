@@ -78,7 +78,7 @@ class Xeno::Resolver v0.0.1 {
         my $ak = $role eq 'tool' ? $abi->abi_key('binary') : $abi->abi_key('library');
         return "$name\0$role\0$ak";
     }
-    my sub req_is_explicit_recipe ($req) { defined $req->{provider} && ( $req->{provider} eq 'recipe' || $req->{provider} eq 'dist' ) }
+    my sub req_is_explicit_recipe ($req) { defined $req->{provider} && ( $req->{provider} eq 'xeno' || $req->{provider} eq 'dist' ) }
 
     method repo () {
         return $repo if defined $repo;
@@ -115,7 +115,7 @@ class Xeno::Resolver v0.0.1 {
         my $show_all  = $opts{all} // false;
         my @out;
         for my $id ( $self->known_providers ) {
-            if ( $id eq 'recipe' || $id eq 'dist' ) {
+            if ( $id eq 'xeno' || $id eq 'dist' ) {
                 push @out,
                     { id => $id, available => true, supported_on_os => true, supported_oses => [], system_mutating => false, supports_cross => true };
                 next;
@@ -433,7 +433,7 @@ class Xeno::Resolver v0.0.1 {
                 license            => $recipe->license,
                 authors            => [ $recipe->authors ],
                 kind               => $recipe->kind,
-                provider           => ( $prov // 'recipe' ),
+                provider           => ( $prov // 'xeno' ),
                 installed          => $is_installed ? true                                               : false,
                 driver             => $eval         ? ( $eval->{driver} // $recipe->driver // 'custom' ) : ( $recipe->driver // 'custom' ),
                 file               => $recipe_path,
@@ -526,7 +526,7 @@ class Xeno::Resolver v0.0.1 {
         for my $raw_q (@qlist) {
             if ( $raw_q =~ /\A([A-Za-z_][A-Za-z0-9_-]*)::(.+)\z/ ) {
                 my ( $pid, $sub_q ) = ( lc($1), $2 );
-                if ( $pid eq 'recipe' ) {
+                if ( $pid eq 'xeno' ) {
                     my $res = eval { [ $self->repo->search_details($sub_q) ] };
                     my @r   = ( defined $res && ref($res) eq 'ARRAY' ) ? @$res : ();
                     push @groups, { query => $raw_q, results => \@r };
@@ -546,7 +546,7 @@ class Xeno::Resolver v0.0.1 {
             }
             if ( ( $opts{all} || !@hits ) && @$fallback_providers ) {
                 for my $pid (@$fallback_providers) {
-                    next if $pid eq 'recipe';
+                    next if $pid eq 'xeno';
                     my $p = eval { $self->get_provider($pid) };
                     next unless defined $p && $p->available;
                     my $res = eval { [ $p->search( $raw_q, %opts ) ] };
@@ -716,10 +716,10 @@ class Xeno::Resolver v0.0.1 {
                 digest        => undef
             };
         }
-        die "Unknown package provider '$prov'\n" if defined $canon_prov && $canon_prov ne 'dist' && $canon_prov ne 'recipe';
+        die "Unknown package provider '$prov'\n" if defined $canon_prov && $canon_prov ne 'dist' && $canon_prov ne 'xeno';
         my $recipe_path = $self->_find_recipe( $name, $prov );
         my $recipe      = defined $recipe_path ? Xeno::Recipe->load_file($recipe_path) : undef;
-        die "No ${prov} recipe found for '$name'\n" if defined $prov && ( $prov eq 'dist' || $prov eq 'recipe' ) && !defined $recipe;
+        die "No ${prov} recipe found for '$name'\n" if defined $prov && ( $prov eq 'dist' || $prov eq 'xeno' ) && !defined $recipe;
         if ( defined $recipe ) {
             my ( $coerced_probe, $exp_probe ) = eval { $recipe->coerce_options( $exp_opts, $abi, $host_abi ) };
             my $probe_ctx = $coerced_probe ?
@@ -787,7 +787,7 @@ class Xeno::Resolver v0.0.1 {
                     abi                => $abi,
                     abi_key            => $abi->abi_key($rkind),
                     kind               => $rkind,
-                    provider           => ( $prov // 'recipe' ),
+                    provider           => ( $prov // 'xeno' ),
                     action             => 'recipe_pending',
                     recipe             => $recipe,
                     recipe_hash        => $eval->{recipe_hash} // $recipe->recipe_hash,
@@ -1370,7 +1370,7 @@ class Xeno::Resolver v0.0.1 {
     }
 
     method _try_provider_node ( $fp, $pkg_name, $role, $abi, $con, $exp_opts, $req_key, $kind, $visited = {}, $allow_bootstrap = true ) {
-        return undef if $fp eq 'recipe' || $fp eq 'dist';
+        return undef if $fp eq 'xeno' || $fp eq 'dist';
         return undef if $visited->{$fp};
         my $is_offline = ( $ENV{XENO_OFFLINE} || ( defined($repo) && $repo->offline ) ) ? true : false;
         return undef if $is_offline && $fp eq 'github';

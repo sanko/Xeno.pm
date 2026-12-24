@@ -48,7 +48,7 @@ mutating the originals, and C<to_json()> / C<from_json()> round-trip cleanly wit
         version      => '1.3.1',
         kind         => 'library',
         source       => 'sandbox',
-        provider     => 'recipe',
+        provider     => 'xeno',
         abi_key      => 'linux-x64-gnu-libstdcxx-shared',
         prefix       => '/path/to/slot',
         include_dirs => ['/path/to/slot/include'],
@@ -86,13 +86,13 @@ C<'meta'>. Defaults to C<'library'>.
 =item C<source> - Optional origin string: C<'sandbox'> (built/staged by Xeno) or C<'system'> (probed from the host).
 Defaults to C<'sandbox'>.
 
-=item C<provider> - Optional provider name string (lowercased on storage). Defaults to C<'recipe'>.
+=item C<provider> - Optional provider name string (lowercased on storage). Defaults to C<'xeno'>.
 
 =item C<abi_key> - Optional canonical ABI key string from L<Xeno::ABI/abi_key>.
 
 =item C<digest> - Optional SHA-256 content-addressed store digest string.
 
-=item C<recipe_hash> - Optional recipe hash string used for lockfile verification.
+=item C<xeno_hash> - Optional xenofile hash string used for lockfile verification.
 
 =item C<commit> - Optional git commit SHA string when built from a repository checkout.
 
@@ -169,7 +169,7 @@ All of these are simple read-only accessors taking no parameters:
 
 =item C<digest()> - Store digest string or C<undef>.
 
-=item C<recipe_hash()> - Recipe hash string or C<undef>.
+=item C<xeno_hash()> - Recipe hash string or C<undef>.
 
 =item C<commit()> - Git commit SHA or C<undef>.
 

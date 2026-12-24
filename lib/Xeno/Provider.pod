@@ -47,7 +47,7 @@ Providers fall into three categories:
 
 =over
 
-=item * B<Sandbox> — C<recipe>, C<dist>, C<github>, C<xrepo>, C<vcpkg>, C<conan>, C<conda>, C<scoop>, C<cargo>,
+=item * B<Sandbox> — C<xenofiles>, C<dist>, C<github>, C<xrepo>, C<vcpkg>, C<conan>, C<conda>, C<scoop>, C<cargo>,
 C<go>, C<uv>, C<npm>, C<nuget>, and C<nix>
 
 =item * B<Probe (read-only)> — C<pkgconfig>, C<cmake>, C<alien>, and C<system>
@@ -99,7 +99,7 @@ C<kind>, C<mode>, C<system_mutating>, C<supports_cross>, C<os>, and optional C<a
 copied hashref or C<undef>.
 
 =item C<class_for( $id )> - Returns the implementing class name string for required C<$id> (or C<undef> for
-built-ins like C<recipe> / C<pkgconfig>).
+built-ins like C<xenofile> / C<pkgconfig>).
 
 =back
 
@@ -172,7 +172,7 @@ fields.
 C<.work/> sandbox, calls C<< builder->($work) >> (which returns a hashref of receipt fields), builds the draft
 L<Xeno::Receipt>, and promotes it atomically into L<Xeno::Store>. Required keys: C<name>, C<builder>. Optional
 keys: C<version> (default C<'0.0.0'>), C<kind> (default C<'library'>), C<abi>, C<provider>, C<options>,
-C<recipe_hash>, C<description>, C<homepage>, C<license>, C<authors>, and C<metadata>.
+C<xeno_hash>, C<description>, C<homepage>, C<license>, C<authors>, and C<metadata>.
 
 =back
 

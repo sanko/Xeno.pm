@@ -371,7 +371,7 @@ class Xeno::Recipe::Context v0.0.1 {
         require Xeno::Receipt;
         $_probe_dir //= File::Temp->newdir();
         my $tmp_root = $_probe_dir->dirname;
-        my $r_name   = $self->name // 'recipe';
+        my $r_name   = $self->name // 'xeno';
         my $r_kind   = $self->kind;
         my $dummy    = Xeno::Receipt->new(
             name         => $r_name,

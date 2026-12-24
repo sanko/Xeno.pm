@@ -136,7 +136,7 @@ Expected parameters:
 
 =head2 C<find_recipe( $pkg_name, %opts )>
 
-    my $path = xenofile->find_recipe( 'raylib', recipe_dirs => ['./recipes'] );
+    my $path = xenofile->find_recipe( 'raylib', recipe_dirs => ['./xenofiles'] );
 
 Convenience class method forwarding straight to L<Xeno::Recipe/find_recipe>.
 

@@ -15,7 +15,7 @@ Xeno::Meta - Reader for the C<x_xeno> section of C<META.json> and C<MYMETA.json>
     # {
     #   "x_xeno": {
     #     "schema_version": 1,
-    #     "recipes_dir": "recipes",
+    #     "xeno_dir": "recipes",
     #     "requires": [
     #       "zlib@^1.3",
     #       { "spec": "xrepo::liburing", "when": { "plat": "linux" } }
@@ -61,13 +61,13 @@ C<'bsd'> work too).
 
     my $meta = Xeno::Meta->new(
         schema_version => 1,
-        recipes_dir    => 'recipes',
+        xeno_dir    => 'recipes',
         base_dir       => '/path/to/dist',
         requires       => ['zlib@^1.3'],
         requires_tool  => ['cmake@>=3.20'],
     );
 
-Creates a new C<Xeno::Meta> object. If C<recipes_dir> is a relative path, it's resolved relative to C<base_dir> and
+Creates a new C<Xeno::Meta> object. If C<xeno_dir> is a relative path, it's resolved relative to C<base_dir> and
 canonicalized automatically.
 
 Expected parameters:
@@ -76,7 +76,7 @@ Expected parameters:
 
 =item C<schema_version> - Optional positive integer schema version. Defaults to C<1>.
 
-=item C<recipes_dir> - Optional path string to distribution-bundled recipes (relative paths are anchored to
+=item C<xeno_dir> - Optional path string to distribution-bundled xenofiles (relative paths are anchored to
 C<base_dir>).
 
 =item C<base_dir> - Optional distribution root directory string. Defaults to C<'.'>.
@@ -116,7 +116,7 @@ Expected parameters:
 
 =item C<$meta_hash> - Required decoded C<META.json> / C<MYMETA.json> hashref.
 
-=item C<base_dir> - Optional directory string used to anchor a relative C<recipes_dir>. Defaults to C<'.'>.
+=item C<base_dir> - Optional directory string used to anchor a relative C<xeno_dir>. Defaults to C<'.'>.
 
 =back
 
@@ -141,11 +141,11 @@ Expected parameters:
 
 Read-only accessor returning the schema version integer. Takes no parameters.
 
-=head2 C<recipes_dir()>
+=head2 C<xeno_dir()>
 
-    my $dir = $meta->recipes_dir;
+    my $dir = $meta->xeno_dir;
 
-Read-only accessor returning the resolved C<recipes_dir> path string, or C<undef>. Takes no parameters.
+Read-only accessor returning the resolved C<xeno_dir> path string, or C<undef>. Takes no parameters.
 
 =head2 C<base_dir()>
 
@@ -168,10 +168,10 @@ Returns the unfiltered list of raw C<requires_tool> entries. Takes no parameters
 =head2 C<resolve_specs( $target_abi, %opts )>
 
     my $res = $meta->resolve_specs( $xs_abi, host_abi => $host );
-    # { requires => [...], requires_tool => [...], recipes_dir => ..., base_dir => ... }
+    # { requires => [...], requires_tool => [...], xeno_dir => ..., base_dir => ... }
 
 Evaluates every C<when> condition against C<$target_abi> and C<host_abi> and returns a hashref holding parsed
-L<Xeno::Spec> arrayrefs for C<requires> and C<requires_tool>, along with C<recipes_dir> and C<base_dir>.
+L<Xeno::Spec> arrayrefs for C<requires> and C<requires_tool>, along with C<xeno_dir> and C<base_dir>.
 
 Expected parameters:
 

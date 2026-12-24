@@ -78,7 +78,7 @@ class Xeno::Repo v0.0.1 {
             if ($use_default_paths) {
                 my $sep = Xeno::Util::is_windows_os($^O) ? ';' : ':';
                 push @dirs, grep { $_ ne '' } split( /\Q$sep\E/, $ENV{XENO_RECIPES} // '' );
-                push @dirs, './recipes';
+                push @dirs, './xenofiles';
             }
             $local_dirs = \@dirs;
         }
@@ -452,12 +452,12 @@ class Xeno::Repo v0.0.1 {
                     version     => $latest,
                     description => $rec->description,
                     homepage    => $rec->homepage,
-                    provider    => 'recipe',
+                    provider    => 'xeno',
                     repo        => 'local'
                     };
             }
             else {
-                push @out, { name => $name, version => undef, description => undef, provider => 'recipe', repo => 'local' };
+                push @out, { name => $name, version => undef, description => undef, provider => 'xeno', repo => 'local' };
             }
         }
         return @out;

@@ -17,7 +17,7 @@ class Xeno::Receipt v0.0.1 {
     field $metadata          : param = {};
     field $kind              : param : reader = 'library';
     field $source            : param : reader = 'sandbox';
-    field $provider          : param : reader = 'recipe';
+    field $provider          : param : reader = 'xeno';
     field $abi_key           : param : reader = undef;
     field $digest            : param : reader = undef;
     field $recipe_hash       : param : reader = undef;

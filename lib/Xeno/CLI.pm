@@ -1396,7 +1396,7 @@ class Xeno::CLI v0.0.1 {
             for my $item ( $g->{results}->@* ) {
                 my $nv = $item->{name} . ( defined( $item->{version} ) ? "-$item->{version}" : '' );
                 my $ds = defined( $item->{description} ) && $item->{description} ne '' ? ": $item->{description}" : '';
-                my $in = $item->{repo} // $item->{provider} // 'recipe';
+                my $in = $item->{repo} // $item->{provider} // 'xeno';
                 $self->_out("      -> $nv$ds (in $in)");
             }
         }
@@ -1822,7 +1822,7 @@ class Xeno::CLI v0.0.1 {
         $driver  //= ( defined $github ? 'cmake' : 'custom' );
         $version //= '1.0.0';
         if ( !defined $out_file ) {
-            if ( -d './recipes' ) {
+            if ( -d './xenofilexenofiles' ) {
                 my $shard = Xeno::Recipe->shard_for($name);
                 $out_file = File::Spec->catfile( 'recipes', $shard, $name, 'xenofile.pl' );
             }

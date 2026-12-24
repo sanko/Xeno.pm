@@ -4,11 +4,11 @@
 
 =head1 NAME
 
-Xeno::Recipe - Perl recipe DSL loader, evaluator, and metadata model
+Xeno::Recipe - Perl xenofile DSL loader, evaluator, and metadata model
 
 =head1 SYNOPSIS
 
-    # Example recipe file: recipes/z/zlib/xenofile.pl
+    # Example xenofile: xenofiles/z/zlib/xenofile.pl
     use v5.40;
     use Xeno::Recipe;
 
@@ -37,7 +37,7 @@ Xeno::Recipe - Perl recipe DSL loader, evaluator, and metadata model
     };
 
     # Loading and evaluating from Perl code
-    my $recipe = Xeno::Recipe->load_file('recipes/z/zlib/xenofile.pl');
+    my $recipe = Xeno::Recipe->load_file('xenofiles/z/zlib/xenofile.pl');
     my $eval   = $recipe->evaluate( Xeno::ABI->host_abi, options => { shared => false } );
 
 =head1 DESCRIPTION
@@ -241,7 +241,7 @@ C<'https://github.com/xenofiles/packages.git'>.
 
 =head2 C<find_recipe( $pkg_name, %opts )>
 
-    my $path = Xeno::Recipe->find_recipe( 'zlib', recipe_dirs => ['./recipes'] );
+    my $path = Xeno::Recipe->find_recipe( 'zlib', recipe_dirs => ['./xenofiles'] );
 
 Class method searching sharded and flat recipe layouts for C<$pkg_name>. Returns the first matching path or C<undef>.
 
@@ -258,8 +258,8 @@ Expected parameters:
 
 =item C<dist_recipe_dirs> - Optional arrayref of explicit distribution recipe directories.
 
-=item C<recipe_dirs> - Optional arrayref of local recipe directories (defaults to C<$ENV{XENO_RECIPES}> plus
-C<'./recipes'>).
+=item C<xeno_dirs> - Optional arrayref of local recipe directories (defaults to C<$ENV{XENO_DIR}> plus
+C<'./xenofiles'>).
 
 =item C<repo_dir> - Optional repository directory string (pass C<''> to skip repo lookup). Defaults to
 C<default_repo_dir()>.

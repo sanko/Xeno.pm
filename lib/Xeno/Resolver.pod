@@ -12,7 +12,7 @@ Xeno::Resolver - Dependency graph solver, conflict detector, and plan builder
     use Xeno::Resolver;
 
     my $resolver = Xeno::Resolver->new(
-        recipe_dirs        => ['./recipes'],
+        recipe_dirs        => ['./xenofiles'],
         fallback_providers => ['xrepo'],
     );
 
@@ -56,7 +56,7 @@ if a source build can't run on the host)
         host_abi           => $host,
         target_abi         => $target,
         no_system          => false,
-        recipe_dirs        => ['./recipes'],
+        recipe_dirs        => ['./xenofiles'],
         fallback_providers => ['xrepo'],
         preflight          => true,
     );

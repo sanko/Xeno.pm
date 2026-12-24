@@ -424,7 +424,7 @@ subtest 'on_check failure, fallback rescue, and info() non-execution' => sub {
     is $fb_node->{action},   'provider_install', 'on_check failure fell back to prebuilt provider';
     is $fb_node->{provider}, 'mockfb',           'fallback provider selected';
 };
-subtest 'on_fetch custom discovery honors version constraints, no_system, recipe::, and cross isolation' => sub {
+subtest 'on_fetch custom discovery honors version constraints, no_system, xeno::, and cross isolation' => sub {
     my $tmp  = tempdir( CLEANUP => 1 );
     my $rdir = File::Spec->catdir( $tmp, 'recipes' );
     my $sdir = File::Spec->catdir( $tmp, 'store' );
@@ -464,9 +464,9 @@ subtest 'on_fetch custom discovery honors version constraints, no_system, recipe
     my $p_miss = $res->plan('fetchpkg@<4.2.0');
     is $p_miss->{nodes}{ $p_miss->{roots}[0] }{action}, 'build', 'incompatible on_fetch version falls through to build';
 
-    # Explicit recipe:: bypasses on_fetch
-    my $p_explicit = $res->plan('recipe::fetchpkg@^4.0');
-    is $p_explicit->{nodes}{ $p_explicit->{roots}[0] }{action}, 'build', 'recipe:: bypasses on_fetch';
+    # Explicit xeno:: bypasses on_fetch
+    my $p_explicit = $res->plan('xeno::fetchpkg@^4.0');
+    is $p_explicit->{nodes}{ $p_explicit->{roots}[0] }{action}, 'build', 'xeno:: bypasses on_fetch';
 
     # no_system bypasses on_fetch
     my $res_nosys

@@ -23,10 +23,10 @@ my %meta_mm = xs_args_from_meta( );
 # Grab shared library paths for FFI::Platypus or Affix
 my @shared = ffi_libs( 'sqlite3' );
 
-# Or spin up an isolated session with your own store, recipes, or cross-ABI target
+# Or spin up an isolated session with your own store, xenofiles, or cross-ABI target
 my $xeno = Xeno->new(
     target_abi  => Xeno::ABI->parse('linux-a64-gnu-libstdcxx-static'),
-    recipe_dirs => ['./recipes'],
+    xeno_dirs => ['./xenofilexenofiles'],
     no_system   => true
 );
 
@@ -37,7 +37,7 @@ $xeno->lock( 'zlib@^1.3', file => 'xeno.lock' );
 # DESCRIPTION
 
 `Xeno` is the front door to the Xeno package manager. It finds, builds, and tracks C/C++ libraries, headers, and build
-tools across local recipes, cached store slots, your host OS, and external ecosystems (`xrepo`, `vcpkg`, `conan`,
+tools across local xenofiles, cached store slots, your host OS, and external ecosystems (`xrepo`, `vcpkg`, `conan`,
 `conda`, `github`, `nuget`, `cargo`, `go`, `uv`, `npm`, `nix`, `scoop`, `alien`, and OS managers like `apt`,
 `brew`, `dnf`, `pacman`, `apk`, `zypper`, `pkg`, and `winget`). When something needs to be built, it builds in
 an isolated sandbox and gives you back a [Xeno::Receipt](https://metacpan.org/pod/Xeno%3A%3AReceipt) with all the include dirs, linker flags, shared libraries,
@@ -47,19 +47,19 @@ There are three ways to call into `Xeno`:
 
 - **Object-oriented**
 
-    Make your own session with `Xeno->new(...)` when you want a separate [Xeno::Store](https://metacpan.org/pod/Xeno%3A%3AStore), a different target ABI,
-    custom recipe directories, or a mocked `cmd_runner` for tests.
+  Make your own session with `Xeno->new(...)` when you want a separate [Xeno::Store](https://metacpan.org/pod/Xeno%3A%3AStore), a different target ABI,
+  custom xenofile directories, or a mocked `cmd_runner` for tests.
 
 - **Class methods**
 
-    Call `Xeno->install(...)`, `Xeno->resolve(...)`, and friends directly. They automatically delegate to the
-    lazy singleton returned by `Xeno->default`.
+  Call `Xeno->install(...)`, `Xeno->resolve(...)`, and friends directly. They automatically delegate to the
+  lazy singleton returned by `Xeno->default`.
 
 - **Exported DSL**
 
-    Pull in `:dsl` (or individual names) to drop the `Xeno->` prefix in `Makefile.PL`, `Build.PL`, or quick
-    scripts. Nothing is exported by default—except if you run a one-liner like `perl -MXeno -e '...'`, in which case
-    `:dsl` is imported automatically for package `main` under `-e` or `-`.
+  Pull in `:dsl` (or individual names) to drop the `Xeno->` prefix in `Makefile.PL`, `Build.PL`, or quick
+  scripts. Nothing is exported by default—except if you run a one-liner like `perl -MXeno -e '...'`, in which case
+  `:dsl` is imported automatically for package `main` under `-e` or `-`.
 
 The `:dsl` export tag gives you:
 
@@ -81,7 +81,7 @@ xeno install libsdl3@^3.4 --menu      # Interactive feature selection & live tas
 xeno info curl                        # Read-only metadata, options, and install status
 xeno info --depgraph --format dot curl
 xeno fetch --cflags --libs fmt        # Compiler & linker flags
-xeno search xrepo::ffmpeg             # Search recipes and external providers
+xeno search xrepo::ffmpeg             # Search xenofiles and external providers
 xeno exec ninja -- --version          # Run inside package environment
 xeno env --shell pwsh libsdl3         # Print shell environment delta
 xeno lock -f xeno.lock zlib fmt       # Generate cross-target lockfile
@@ -93,7 +93,7 @@ xeno import -i fmt.tar.gz
 xeno gc --dry-run                     # Mark-and-sweep unreferenced store slots
 xeno providers --all                  # List available package providers
 xeno doctor                           # Diagnose compilers, tools, FFI, and store health
-xeno new mylib --github owner/mylib   # Scaffold a new recipe
+xeno new mylib --github owner/mylib   # Scaffold a new xenofile
 ```
 
 # PACKAGE SPECS & VERSIONS
@@ -119,44 +119,44 @@ github::BurntSushi/ripgrep@^14.0
 
 - **Provider prefix** (`provider::`)
 
-    Pins lookup to a specific ecosystem. You can force Xeno's own sources with `recipe::` or `dist::`, probe the host
-    without installing anything via `pkgconfig::`, `cmake::`, `alien::`, or `system::`, install into the sandbox via
-    `xrepo::`, `vcpkg::`, `conan::`, `conda::`, `github::`, `nuget::`, `cargo::`, `go::`, `uv::`, `npm::`,
-    `nix::`, or `scoop::`, or opt in to a host package manager like `apt::`, `brew::`, `dnf::`, `yum::`, `pacman::`,
-    `apk::`, `zypper::`, `pkg::`, or `winget::`.
+  Pins lookup to a specific ecosystem. You can force Xeno's own sources with `xeno::` or `dist::`, probe the host
+  without installing anything via `pkgconfig::`, `cmake::`, `alien::`, or `system::`, install into the sandbox via
+  `xrepo::`, `vcpkg::`, `conan::`, `conda::`, `github::`, `nuget::`, `cargo::`, `go::`, `uv::`, `npm::`,
+  `nix::`, or `scoop::`, or opt in to a host package manager like `apt::`, `brew::`, `dnf::`, `yum::`, `pacman::`,
+  `apk::`, `zypper::`, `pkg::`, or `winget::`.
 
 - **Package name & components** (`name/comp1,comp2`)
 
-    Plain names can contain letters, digits, underscores, dots, plus signs, colons, and hyphens. Scoped names like
-    `@scope/pkg` work as-is. For providers where `owner/repo` is part of the name (`github`, `git`, `clib`, `go`, and
-    `conan`), or when the prefix contains a dot, the slash stays part of the name. Everywhere else, a slash selects
-    components—either comma- or plus-separated (`pkg/core,net` or `pkg/core+net`). You can also pass
-    `components=core,net` inside the option brackets.
+  Plain names can contain letters, digits, underscores, dots, plus signs, colons, and hyphens. Scoped names like
+  `@scope/pkg` work as-is. For providers where `owner/repo` is part of the name (`github`, `git`, `clib`, `go`, and
+  `conan`), or when the prefix contains a dot, the slash stays part of the name. Everywhere else, a slash selects
+  components—either comma- or plus-separated (`pkg/core,net` or `pkg/core+net`). You can also pass
+  `components=core,net` inside the option brackets.
 
 - **Version constraints** (`@version`)
 
-    Handled by [Xeno::Version](https://metacpan.org/pod/Xeno%3A%3AVersion) and [Xeno::Version::Constraint](https://metacpan.org/pod/Xeno%3A%3AVersion%3A%3AConstraint), with SemVer ordering and distro normalization (epochs
-    like `1:`, `+dfsg`/`+ds`/`+repack` suffixes, and Debian/RPM/Alpine revisions are stripped when matching system
-    packages):
+  Handled by [Xeno::Version](https://metacpan.org/pod/Xeno%3A%3AVersion) and [Xeno::Version::Constraint](https://metacpan.org/pod/Xeno%3A%3AVersion%3A%3AConstraint), with SemVer ordering and distro normalization (epochs
+  like `1:`, `+dfsg`/`+ds`/`+repack` suffixes, and Debian/RPM/Alpine revisions are stripped when matching system
+  packages):
 
-    ```
-    1.3.1  or  =1.3.1     Exact version
-    !=1.2.0               Exclude a version
-    >=1.2  <2.0           Range (comma or space means AND)
-    ^1.3                  Caret: >=1.3, <2.0.0  (^0.2.3 means >=0.2.3, <0.3.0)
-    ~1.3.2                Tilde: >=1.3.2, <1.4.0
-    1.*  or  1.2.x        Wildcards (also *, x, or latest)
-    ^1.3 || ^2.0          OR branches
-    #main  or  #v1.2.3    Git ref / branch / tag / commit
-    ```
+  ```
+  1.3.1  or  =1.3.1     Exact version
+  !=1.2.0               Exclude a version
+  >=1.2  <2.0           Range (comma or space means AND)
+  ^1.3                  Caret: >=1.3, <2.0.0  (^0.2.3 means >=0.2.3, <0.3.0)
+  ~1.3.2                Tilde: >=1.3.2, <1.4.0
+  1.*  or  1.2.x        Wildcards (also *, x, or latest)
+  ^1.3 || ^2.0          OR branches
+  #main  or  #v1.2.3    Git ref / branch / tag / commit
+  ```
 
-    Prereleases (like `2.0.0-rc1`) are skipped unless your constraint explicitly includes a prerelease version.
+  Prereleases (like `2.0.0-rc1`) are skipped unless your constraint explicitly includes a prerelease version.
 
 - **Options** (`[+flag,-flag,key=val]`)
 
-    Comma-separated tokens inside square brackets. Prefix with `+` to turn a boolean on, `-` to turn it off, or use
-    `key=val` for strings, enums, paths, and tristates (`on`, `off`, `auto`). Quote values with single or double quotes
-    if they contain spaces, commas, or brackets—for example `[prefix="C:/Program Files/Foo"]`.
+  Comma-separated tokens inside square brackets. Prefix with `+` to turn a boolean on, `-` to turn it off, or use
+  `key=val` for strings, enums, paths, and tristates (`on`, `off`, `auto`). Quote values with single or double quotes
+  if they contain spaces, commas, or brackets—for example `[prefix="C:/Program Files/Foo"]`.
 
 # HOW THE PIECES FIT TOGETHER
 
@@ -165,83 +165,83 @@ own module if you ever want the full story:
 
 - **Resolution & Conflicts** ([Xeno::Resolver](https://metacpan.org/pod/Xeno%3A%3AResolver))
 
-    When you ask for a package without naming a provider, Xeno checks local and synced recipes first (still reusing a
-    matching system package or store slot when allowed, unless `no_system` is set or you asked for `recipe::`/`dist::`).
-    If there's no recipe, it checks your store, then probes the host system, and finally tries `fallback_providers` (which
-    defaults to `['xrepo']`). Build-time tools (`requires_tool`) always resolve for `host_abi`, even when you're
-    cross-compiling libraries for `target_abi`, and Xeno can auto-bootstrap missing tools like `cmake`, `ninja`, `uv`,
-    `micromamba`, or `xmake` if needed.
+  When you ask for a package without naming a provider, Xeno checks local and synced xenofiles first (still reusing a
+  matching system package or store slot when allowed, unless `no_system` is set or you asked for `xeno::`/`dist::`).
+  If there's no xenofile, it checks your store, then probes the host system, and finally tries `fallback_providers` (which
+  defaults to `['xrepo']`). Build-time tools (`requires_tool`) always resolve for `host_abi`, even when you're
+  cross-compiling libraries for `target_abi`, and Xeno can auto-bootstrap missing tools like `cmake`, `ninja`, `uv`,
+  `micromamba`, or `xmake` if needed.
 
-    If two packages in the dependency graph ask for the same library, their version constraints are intersected and their
-    explicit options are checked. Incompatible constraints, clashing providers, conflicting feature flags, dependency
-    cycles, or declared `conflicts` die with a clear message—and when multiple recipe versions exist, the resolver
-    backtracks to find a combination that actually works.
+  If two packages in the dependency graph ask for the same library, their version constraints are intersected and their
+  explicit options are checked. Incompatible constraints, clashing providers, conflicting feature flags, dependency
+  cycles, or declared `conflicts` die with a clear message—and when multiple xenofile versions exist, the resolver
+  backtracks to find a combination that actually works.
 
 - **ABIs** ([Xeno::ABI](https://metacpan.org/pod/Xeno%3A%3AABI))
 
-    Every build is tagged with an ABI key like `linux-x64-gnu-libstdcxx-shared` (or `windows-x64-msvc-msvc-shared`,
-    `macosx-a64-apple-libcxx-shared`, etc.). Header-only packages use `noarch`, and binaries/tools use `os-arch-libc`.
-    For XS builds, `xs_args()` and `mb_args()` default to `Xeno->perl_abi` so the native library matches the Perl
-    that's actually going to load it.
+  Every build is tagged with an ABI key like `linux-x64-gnu-libstdcxx-shared` (or `windows-x64-msvc-msvc-shared`,
+  `macosx-a64-apple-libcxx-shared`, etc.). Header-only packages use `noarch`, and binaries/tools use `os-arch-libc`.
+  For XS builds, `xs_args()` and `mb_args()` default to `Xeno->perl_abi` so the native library matches the Perl
+  that's actually going to load it.
 
 - **Recipes & Repos** ([Xeno::Recipe](https://metacpan.org/pod/Xeno%3A%3ARecipe), [Xeno::Repo](https://metacpan.org/pod/Xeno%3A%3ARepo))
 
-    Recipes are small Perl DSL files (typically `xenofile.pl`) describing sources, checksums, patches, options,
-    dependencies, components, build steps, and optional `on_test` checks. [Xeno::Repo](https://metacpan.org/pod/Xeno%3A%3ARepo) finds them in your local
-    `recipe_dirs` (and `$ENV{XENO_RECIPES}` / `./recipes`) first, then cached raw downloads, then shallow-cloned Git
-    repositories.
+  Recipes are small Perl DSL files (typically `xenofile.pl`) describing sources, checksums, patches, options,
+  dependencies, components, build steps, and optional `on_test` checks. [Xeno::Repo](https://metacpan.org/pod/Xeno%3A%3ARepo) finds them in your local
+  `xeno_dirs` (and `$ENV{XENO_FILES}` / `./xenofilexenofiles`) first, then cached raw downloads, then shallow-cloned Git
+  repositories.
 
 - **Probing** ([Xeno::Probe](https://metacpan.org/pod/Xeno%3A%3AProbe))
 
-    Before compiling anything from scratch, Xeno checks whether a compatible library or binary is already sitting on the
-    machine by inspecting `.pc` files (`pkg-config`), `*Config.cmake` files, installed `Alien::*` modules, and standard
-    header/library/PATH directories. When cross-compiling without a `sysroot`, host system probes are skipped so you don't
-    accidentally link against the wrong architecture.
+  Before compiling anything from scratch, Xeno checks whether a compatible library or binary is already sitting on the
+  machine by inspecting `.pc` files (`pkg-config`), `*Config.cmake` files, installed `Alien::*` modules, and standard
+  header/library/PATH directories. When cross-compiling without a `sysroot`, host system probes are skipped so you don't
+  accidentally link against the wrong architecture.
 
 - **Sandboxed Builds & the Store** ([Xeno::Build](https://metacpan.org/pod/Xeno%3A%3ABuild), [Xeno::Store](https://metacpan.org/pod/Xeno%3A%3AStore))
 
-    Every build runs in a fresh `.work/` staging directory and gets promoted atomically into a content-addressed slot
-    under the store (keyed by package name, version, ABI, and a SHA-256 digest of the recipe hash, options, and dependency
-    digests). Stored receipts rewrite their install prefix to `${prefix}`, which makes slots relocatable for
-    `export_package()`, `import_package()`, and binary caches. Roots installed with `install()` get pinned in `.roots/`
-    so `xeno gc` keeps them and everything they depend on while sweeping orphaned builds.
+  Every build runs in a fresh `.work/` staging directory and gets promoted atomically into a content-addressed slot
+  under the store (keyed by package name, version, ABI, and a SHA-256 digest of the xenofile hash, options, and dependency
+  digests). Stored receipts rewrite their install prefix to `${prefix}`, which makes slots relocatable for
+  `export_package()`, `import_package()`, and binary caches. Roots installed with `install()` get pinned in `.roots/`
+  so `xeno gc` keeps them and everything they depend on while sweeping orphaned builds.
 
 - **Receipts** ([Xeno::Receipt](https://metacpan.org/pod/Xeno%3A%3AReceipt))
 
-    A receipt is the snapshot of everything needed to use a package: include dirs, lib dirs, bin dirs, defines, cflags,
-    ldflags, frameworks, library names, shared/static archive paths, components, and runtime env vars. When you resolve
-    multiple specs or a package with transitive dependencies, receipts are merged in dependent-first linker order and
-    projected into compiler flags, `ExtUtils::MakeMaker` / `Module::Build` arguments, or shell environments.
+  A receipt is the snapshot of everything needed to use a package: include dirs, lib dirs, bin dirs, defines, cflags,
+  ldflags, frameworks, library names, shared/static archive paths, components, and runtime env vars. When you resolve
+  multiple specs or a package with transitive dependencies, receipts are merged in dependent-first linker order and
+  projected into compiler flags, `ExtUtils::MakeMaker` / `Module::Build` arguments, or shell environments.
 
 - **Lockfiles & Metadata** ([Xeno::Lockfile](https://metacpan.org/pod/Xeno%3A%3ALockfile), [Xeno::Meta](https://metacpan.org/pod/Xeno%3A%3AMeta))
 
-    [Xeno::Lockfile](https://metacpan.org/pod/Xeno%3A%3ALockfile) captures exact versions, digests, recipe hashes, and dependency edges in `xeno.lock` so CI and
-    teammates get reproducible installs (even across multiple target ABIs using `merge`). For CPAN distributions,
-    [Xeno::Meta](https://metacpan.org/pod/Xeno%3A%3AMeta) reads the `x_xeno` section of `META.json` or `MYMETA.json`, including platform-conditional `when`
-    rules.
+  [Xeno::Lockfile](https://metacpan.org/pod/Xeno%3A%3ALockfile) captures exact versions, digests, xenofile hashes, and dependency edges in `xeno.lock` so CI and
+  teammates get reproducible installs (even across multiple target ABIs using `merge`). For CPAN distributions,
+  [Xeno::Meta](https://metacpan.org/pod/Xeno%3A%3AMeta) reads the `x_xeno` section of `META.json` or `MYMETA.json`, including platform-conditional `when`
+  rules.
 
 # ENVIRONMENT VARIABLES
 
 A few environment variables come in handy for controlling Xeno without touching your code:
 
 - `XENO_NO_SYSTEM` - Set this to a true value to skip probing host OS packages and build/resolve everything
-inside the sandbox (same as passing `no_system => true`).
+  inside the sandbox (same as passing `no_system => true`).
 - `XENO_OFFLINE` - Disables remote downloads and Git clones/pulls so Xeno sticks strictly to cached files, local
-sources, and already-synced repositories.
+  sources, and already-synced repositories.
 - `XENO_ABI` - Overrides the detected host ABI (for example `linux-x64-musl-libstdcxx-shared`).
 - `XENO_DATA_HOME` - Moves the store root to `$XENO_DATA_HOME/store` (otherwise Xeno follows XDG/AppData
-defaults).
-- `XENO_CACHE` - Changes where downloaded archives, raw recipes, and cloned recipe repos are cached.
-- `XENO_RECIPES` - A `:` (or `;` on Windows) separated list of local recipe directories to check first.
-- `XENO_REPO_URL`, `XENO_REPO_BRANCH`, `XENO_REPO_REV`, `XENO_RAW_URL` - Point the default recipe repository
-at your own fork, branch, pinned revision, or raw mirror.
+  defaults).
+- `XENO_CACHE` - Changes where downloaded archives, raw xenofiles, and cloned xenofile repos are cached.
+- `XENO_RECIPES` - A `:` (or `;` on Windows) separated list of local xenofile directories to check first.
+- `XENO_REPO_URL`, `XENO_REPO_BRANCH`, `XENO_REPO_REV`, `XENO_RAW_URL` - Point the default xenofile repository
+  at your own fork, branch, pinned revision, or raw mirror.
 - `XENO_BINARY_CACHE` - A comma- or semicolon-separated list of local directories or HTTP/file URLs checked for
-prebuilt store bundles before compiling from source.
+  prebuilt store bundles before compiling from source.
 - `XENO_JOBS` - Number of parallel compile jobs per package build.
 - `XENO_PARALLEL_PACKAGES` - How many independent dependency branches to build concurrently on POSIX systems.
-- `XENO_DIST_DIR` - Default distribution directory searched when resolving `dist::` recipes.
+- `XENO_DIST_DIR` - Default distribution directory searched when resolving `dist::` xenofiles.
 - `XENO_ASCII`, `XENO_NONINTERACTIVE`, `NO_COLOR`, `FORCE_COLOR` - Tweak terminal UI output, colors, and
-interactive prompts.
+  interactive prompts.
 - `GITHUB_TOKEN` / `GH_TOKEN` - Optional token for higher GitHub API rate limits when using `github::`.
 
 # METHODS
@@ -250,13 +250,13 @@ Most action methods let you mix specs and options freely:
 
 - Package specs can be strings (like `'zlib@^1.3[+pic]'`), [Xeno::Spec](https://metacpan.org/pod/Xeno%3A%3ASpec) objects, or arrayrefs of specs.
 - Options can be flat `key => value` pairs or hashrefs (if the same key shows up twice, the later one
-wins).
+  wins).
 - Receipt-returning methods give you one [Xeno::Receipt](https://metacpan.org/pod/Xeno%3A%3AReceipt) per root spec in list context, or a single combined
-receipt in scalar context.
+  receipt in scalar context.
 
 When parsing mixed argument lists, these named keys are treated as options instead of package specs: `abi`,
 `target_abi`, `host_abi`, `target`, `plat`, `arch`, `linkage`, `sysroot`, `no_system`, `dist_dirs`,
-`dist_recipe_dirs`, `recipe_dirs`, `repo_dir`, `pin_roots`, `with`, `without`, `opts`, `version`, `provider`,
+`dist_xeno_dirs`, `xeno_dirs`, `repo_dir`, `pin_roots`, `with`, `without`, `opts`, `version`, `provider`,
 `components`, `msvc`, `external`, `static`, `rpath`, `os`, `locked`, `strict`, `lockfile`, `force`,
 `skip_test`, and `base_env`.
 
@@ -269,7 +269,7 @@ my $xeno = Xeno->new(
     host_abi    => $host_abi,
     no_system   => false,
     dist_dirs   => ['./'],
-    recipe_dirs => ['./recipes'],
+    xeno_dirs => ['./xenofilexenofiles'],
     repo_dir    => $repo_dir,
     repo        => $repo,
     probe_opts  => \%probe_opts,
@@ -283,25 +283,25 @@ gives you sensible host defaults.
 Expected parameters:
 
 - `store` - An optional [Xeno::Store](https://metacpan.org/pod/Xeno%3A%3AStore) instance used for build slots, caching, and root pinning. If you leave it
-out, Xeno creates a default store with `Xeno::Store->new`.
+  out, Xeno creates a default store with `Xeno::Store->new`.
 - `target_abi` - Optionally, a [Xeno::ABI](https://metacpan.org/pod/Xeno%3A%3AABI) describing what you're building for. Defaults to whatever `host_abi`
-is.
+  is.
 - `host_abi` - A [Xeno::ABI](https://metacpan.org/pod/Xeno%3A%3AABI) describing the machine running compilers and build tools. This is optional and
-defaults to `Xeno::ABI->host_abi`.
+  defaults to `Xeno::ABI->host_abi`.
 - `no_system` - A boolean flag to skip probing and reusing host OS packages. Optional; defaults to true when
-`$ENV{XENO_NO_SYSTEM}` is set, and false otherwise.
-- `dist_dirs` - An optional arrayref of distribution root paths searched for bundled `recipes/` and
-`share/recipes/` directories.
-- `recipe_dirs` - An optional arrayref of local recipe directory paths checked ahead of remote repositories.
-- `repo_dir` - A string path to a recipe repository directory. Optional; pass an empty string (`''`) if you
-want to turn off default repository lookup completely.
+  `$ENV{XENO_NO_SYSTEM}` is set, and false otherwise.
+- `dist_dirs` - An optional arrayref of distribution root paths searched for bundled `xenofiles/` and
+  `share/xenofilexenofiles/` directories.
+- `xeno_dirs` - An optional arrayref of local xenofile directory paths checked ahead of remote repositories.
+- `repo_dir` - A string path to a xenofile repository directory. Optional; pass an empty string (`''`) if you
+  want to turn off default repository lookup completely.
 - `repo` - You can pass your own [Xeno::Repo](https://metacpan.org/pod/Xeno%3A%3ARepo) instance here if you want to manage it directly. Otherwise it's
-optional and `repo()` builds one lazily.
+  optional and `repo()` builds one lazily.
 - `probe_opts` - An optional hashref of extra options forwarded to [Xeno::Probe](https://metacpan.org/pod/Xeno%3A%3AProbe) when checking system packages.
-Defaults to `{}`.
+  Defaults to `{}`.
 - `cmd_runner` - An optional coderef hook that intercepts external build and provider commands (great for unit
-tests). When you supply one, resolver preflight capability checks also default to false unless you explicitly override
-`preflight`.
+  tests). When you supply one, resolver preflight capability checks also default to false unless you explicitly override
+  `preflight`.
 
 ## `store()`
 
@@ -343,13 +343,13 @@ my $dirs = $xeno->dist_dirs;
 
 Read-only accessor returning the configured `dist_dirs` arrayref, or `undef` if none was set. Takes no parameters.
 
-## `recipe_dirs()`
+## `xeno_dirs()`
 
 ```perl
-my $dirs = $xeno->recipe_dirs;
+my $dirs = $xeno->xeno_dirs;
 ```
 
-Read-only accessor returning the configured `recipe_dirs` arrayref, or `undef`. Takes no parameters.
+Read-only accessor returning the configured `xeno_dirs` arrayref, or `undef`. Takes no parameters.
 
 ## `repo_dir()`
 
@@ -381,7 +381,7 @@ Read-only accessor returning the custom command runner coderef, or `undef`. Take
 my $repo = $xeno->repo;
 ```
 
-Returns the session's [Xeno::Repo](https://metacpan.org/pod/Xeno%3A%3ARepo). If you didn't hand one to `new()`, this lazily creates and caches it (passing `local_dirs => $recipe_dirs` if `recipe_dirs` was defined). Takes no parameters.
+Returns the session's [Xeno::Repo](https://metacpan.org/pod/Xeno%3A%3ARepo). If you didn't hand one to `new()`, this lazily creates and caches it (passing `local_dirs => $xeno_dirs` if `xeno_dirs` was defined). Takes no parameters.
 
 ## `default()`
 
@@ -418,7 +418,7 @@ delegating to `Xeno::ABI->perl_abi(%overrides)`.
 Expected parameters:
 
 - `%overrides` - Optional key/value overrides forwarded to `Xeno::ABI->perl_abi` (such as `os`, `arch`,
-`libc`, `cxx_stdlib`, `linkage`, `compiler`, or `sysroot`).
+  `libc`, `cxx_stdlib`, `linkage`, `compiler`, or `sysroot`).
 
 ## `providers( %opts )`
 
@@ -434,9 +434,9 @@ that make sense for your session's `target_abi` (or the host ABI if called as a 
 Expected parameters:
 
 - `all` - Set this optional boolean to true if you want every registered provider, even ones for other operating
-systems. Defaults to false.
+  systems. Defaults to false.
 - `abi` - Optionally pass a [Xeno::ABI](https://metacpan.org/pod/Xeno%3A%3AABI) to filter by a different OS when `all` is false. Defaults to
-`$self->target_abi` (or `Xeno::ABI->host_abi` for class calls).
+  `$self->target_abi` (or `Xeno::ABI->host_abi` for class calls).
 
 ## `install( @specs, %opts )`
 
@@ -458,41 +458,41 @@ function.
 Expected parameters:
 
 - `@specs` - One or more package specs (strings, [Xeno::Spec](https://metacpan.org/pod/Xeno%3A%3ASpec) objects, or arrayrefs of specs). Required unless
-you're running with `locked => true`.
+  you're running with `locked => true`.
 - `abi` / `target_abi` - Optional [Xeno::ABI](https://metacpan.org/pod/Xeno%3A%3AABI) override for planning and building.
 - `host_abi` - Optional [Xeno::ABI](https://metacpan.org/pod/Xeno%3A%3AABI) override for resolving host build tools.
 - `no_system` - Optional boolean override to skip (or allow) host system probing just for this call.
-- `dist_dirs` - An optional arrayref of distribution directories to search for `dist::` recipes.
-- `dist_recipe_dirs` - An optional arrayref of distribution-scoped recipe directories.
-- `recipe_dirs` - An optional arrayref of local recipe directories checked before repositories.
-- `repo_dir` - Optional string path overriding the session's recipe repository directory.
+- `dist_dirs` - An optional arrayref of distribution directories to search for `dist::` xenofiles.
+- `dist_xeno_dirs` - An optional arrayref of distribution-scoped xenofile directories.
+- `xeno_dirs` - An optional arrayref of local xenofile directories checked before repositories.
+- `repo_dir` - Optional string path overriding the session's xenofile repository directory.
 - `repo` - You can pass a [Xeno::Repo](https://metacpan.org/pod/Xeno%3A%3ARepo) override via an option hashref if needed (optional).
 - `probe_opts` - Optional hashref of [Xeno::Probe](https://metacpan.org/pod/Xeno%3A%3AProbe) options (passed via an option hashref).
-- `fallback_providers` - Optional arrayref of fallback provider IDs to try when no recipe or system package
-matches (passed via an option hashref). Defaults to `['xrepo']`.
+- `fallback_providers` - Optional arrayref of fallback provider IDs to try when no xenofile or system package
+  matches (passed via an option hashref). Defaults to `['xrepo']`.
 - `preflight` - Optional boolean turning resolver host-capability checks on or off (passed via an option
-hashref).
+  hashref).
 - `prune_reused_tools` - Optional boolean controlling whether build-time tools are dropped for packages already
-satisfied by the store or host (passed via an option hashref).
+  satisfied by the store or host (passed via an option hashref).
 - `cmd_runner` - Optional coderef override for intercepting external commands (passed via an option hashref).
 - `with` - Optionally enable feature flag(s) on every requested spec, as a comma-separated string or arrayref.
 - `without` - Same idea as `with`, but disables feature flag(s) on every requested spec (optional).
 - `opts` - Optional hashref of arbitrary option overrides merged onto every requested spec.
 - `version` - Optional version constraint string or [Xeno::Version::Constraint](https://metacpan.org/pod/Xeno%3A%3AVersion%3A%3AConstraint) intersected with each spec's
-version requirement.
+  version requirement.
 - `provider` - Optional provider name string to override on each requested spec.
 - `components` - Optional component name(s) (string or arrayref) to select on each requested spec.
 - `locked` - Set this optional boolean to true to execute the plan from `lockfile` instead of resolving fresh.
-Defaults to false.
+  Defaults to false.
 - `lockfile` - Optional path string to the lockfile used when `locked` is true. Defaults to `'xeno.lock'`.
-- `strict` - Optional boolean forwarded to ["to\_plan" in Xeno::Lockfile](https://metacpan.org/pod/Xeno%3A%3ALockfile#to_plan) to enforce `recipe_hash` verification.
-Defaults to true.
+- `strict` - Optional boolean forwarded to ["to\_plan" in Xeno::Lockfile](https://metacpan.org/pod/Xeno%3A%3ALockfile#to_plan) to enforce `xeno_hash` verification.
+  Defaults to true.
 - `pin_roots` - Optional boolean controlling whether built sandbox roots get pinned in `.roots/` so garbage
-collection leaves them alone. Defaults to true.
+  collection leaves them alone. Defaults to true.
 - `force` - Optional boolean to rebuild even when a matching store slot is already sitting there. Defaults to
-false.
+  false.
 - `skip_test` - Set this optional boolean to true if you want to skip running recipe `on_test` hooks. Defaults
-to false.
+  to false.
 
 ## `resolve( @specs, %opts )`
 
@@ -507,9 +507,9 @@ clutter your pinned roots list. Works as an instance method, class method, or ex
 Expected parameters:
 
 - `@specs` - One or more package specs (strings, [Xeno::Spec](https://metacpan.org/pod/Xeno%3A%3ASpec) objects, or arrayrefs). Required unless
-`locked` is true.
+  `locked` is true.
 - `%opts` - Any of the optional arguments accepted by `install()` (though `pin_roots` is always forced to
-false).
+  false).
 
 ## `receipt( @specs, %opts )`
 
@@ -568,7 +568,7 @@ Expected parameters:
 
 - `@specs` - This required parameter is one or more package specs (strings, [Xeno::Spec](https://metacpan.org/pod/Xeno%3A%3ASpec) objects, or arrayrefs).
 - `%opts` - Optional spec, resolver, and build options (same keys as `install()`). Note that `force` is
-always true and `prune_reused_tools` is always false; `pin_roots` defaults to true.
+  always true and `prune_reused_tools` is always false; `pin_roots` defaults to true.
 
 ## `cflags( @specs, %opts )`
 
@@ -583,7 +583,7 @@ Expected parameters:
 
 - `@specs` - One or more required package specs.
 - `%opts` - Optional arguments for `receipt()` plus ["cflags\_string" in Xeno::Receipt](https://metacpan.org/pod/Xeno%3A%3AReceipt#cflags_string) formatting flags like
-`msvc` and `external` (both booleans).
+  `msvc` and `external` (both booleans).
 
 ## `libs( @specs, %opts )`
 
@@ -598,7 +598,7 @@ Expected parameters:
 
 - `@specs` - One or more required package specs.
 - `%opts` - Optional arguments for `receipt()` plus ["libs\_string" in Xeno::Receipt](https://metacpan.org/pod/Xeno%3A%3AReceipt#libs_string) flags such as `msvc`,
-`static`, `rpath` (booleans), and `os` (string).
+  `static`, `rpath` (booleans), and `os` (string).
 
 ## `ffi_libs( @specs, %opts )`
 
@@ -629,7 +629,7 @@ Expected parameters:
 
 - `@specs` - This required parameter is one or more package specs.
 - `base_env` - An optional hashref to diff and merge against instead of the current process environment. Defaults
-to `\%ENV`.
+  to `\%ENV`.
 - `%opts` - Optional resolver/spec options and ["build\_env" in Xeno::Receipt](https://metacpan.org/pod/Xeno%3A%3AReceipt#build_env) options (like `os` and `path_sep`).
 
 ## `fetch_info( @specs, %opts )`
@@ -667,9 +667,9 @@ Expected parameters:
 
 - `@specs` - One or more required package specs.
 - `abi` / `target_abi` - Optionally override which [Xeno::ABI](https://metacpan.org/pod/Xeno%3A%3AABI) to resolve for. Defaults to
-`Xeno->perl_abi`.
+  `Xeno->perl_abi`.
 - `msvc` - Optional boolean controlling MSVC flag syntax. Defaults to true on non-MinGW Windows, and false
-everywhere else.
+  everywhere else.
 - `external` - Optional boolean; when true, emits `-isystem` or `/external:I` for include directories.
 - `static` - Optional boolean to prefer static archives when linking.
 - `rpath` - Optional boolean controlling whether rpath flags are included.
@@ -697,11 +697,11 @@ Works as an instance method, class method, or exported `:dsl` function.
 Expected parameters:
 
 - `$meta_path` - Optionally give a path string to a `META.json` or `MYMETA.json` file. If you skip it (or pass
-a hashref / even key-value list first), Xeno looks in the current directory via `Xeno::Meta->find_meta('.')`.
+  a hashref / even key-value list first), Xeno looks in the current directory via `Xeno::Meta->find_meta('.')`.
 - `abi` / `target_abi` - Optional [Xeno::ABI](https://metacpan.org/pod/Xeno%3A%3AABI) override for library specs. Defaults to `Xeno->perl_abi`.
 - `%opts` - Optional key/value pairs (or a trailing hashref) forwarded to `resolve()` and `xs_args()`. The
-metadata's base directory is automatically prepended to `dist_dirs`, and its `recipes_dir` (if set) is prepended
-to `dist_recipe_dirs` and `recipe_dirs`.
+  metadata's base directory is automatically prepended to `dist_dirs`, and its `recipes_dir` (if set) is prepended
+  to `dist_recipe_dirs` and `recipe_dirs`.
 
 ## `mb_args( @specs, %opts )`
 
@@ -778,9 +778,9 @@ function.
 Expected parameters:
 
 - `$target` - Required. Either an already-resolved [Xeno::Receipt](https://metacpan.org/pod/Xeno%3A%3AReceipt) or a single package spec string /
-[Xeno::Spec](https://metacpan.org/pod/Xeno%3A%3ASpec).
+  [Xeno::Spec](https://metacpan.org/pod/Xeno%3A%3ASpec).
 - `%opts` - Optional key/value pairs passed to `receipt()` (when `$target` isn't already a receipt) and to
-["build\_env" in Xeno::Receipt](https://metacpan.org/pod/Xeno%3A%3AReceipt#build_env) (for example `os` or `path_sep`).
+  ["build\_env" in Xeno::Receipt](https://metacpan.org/pod/Xeno%3A%3AReceipt#build_env) (for example `os` or `path_sep`).
 
 ## `lock( @specs, %opts )`
 
@@ -798,11 +798,11 @@ Expected parameters:
 - `@specs` - This required parameter is one or more package specs.
 - `file` / `lockfile` - Optional path string for the lockfile. Defaults to `'xeno.lock'`.
 - `merge` - Optionally set this boolean to true to merge into an existing lockfile at `file` (overwriting
-matching entries). Great for building multi-platform lockfiles. Defaults to false.
+  matching entries). Great for building multi-platform lockfiles. Defaults to false.
 - `no_write` - Optional boolean; if true, hands back the [Xeno::Lockfile](https://metacpan.org/pod/Xeno%3A%3ALockfile) without writing anything to disk.
-Defaults to false.
+  Defaults to false.
 - `%opts` - Any other optional resolver options (like `abi`, `target_abi`, `host_abi`, `no_system`, or
-`recipe_dirs`).
+  `recipe_dirs`).
 
 ## `install_locked( $file, %opts )`
 
@@ -817,7 +817,7 @@ Expected parameters:
 
 - `$file` - Optionally pass the lockfile path string here. Defaults to `$opts{lockfile}` or `'xeno.lock'`.
 - `%opts` - Optional arguments forwarded straight to `install()` (such as `strict`, `force`, `skip_test`,
-`pin_roots`, or `abi`).
+  `pin_roots`, or `abi`).
 
 ## `list( $name, %opts )`
 
@@ -833,7 +833,7 @@ version, or ABI key.
 Expected parameters:
 
 - `$name` - Optionally pass a package name string positionally (works when there's an odd number of arguments
-and the first one isn't a reference).
+  and the first one isn't a reference).
 - `name` - Optional package name string filter (wins if you also passed a positional `$name`).
 - `version` - Optional exact version string filter.
 - `abi_key` - Optional exact ABI key string filter.
@@ -852,7 +852,7 @@ Exports an installed store slot into a relocatable archive (`.tar.gz` / `.tgz`) 
 Expected parameters:
 
 - `$target` - Required. Can be a [Xeno::Receipt](https://metacpan.org/pod/Xeno%3A%3AReceipt), a full SHA-256 digest, a unique 6+ hex-character digest
-prefix, or a package spec string (resolved via `receipt()` if it doesn't match a stored digest directly).
+  prefix, or a package spec string (resolved via `receipt()` if it doesn't match a stored digest directly).
 - `$dest` - Required destination path string—either an archive path ending in `.tar.gz`/`.tgz` or a directory.
 - `%opts` - Optional arguments forwarded to `receipt()` when `$target` has to be resolved as a spec.
 
@@ -870,7 +870,7 @@ Expected parameters:
 
 - `$src` - Required path string pointing to the bundle archive or directory to import.
 - `%opts` - Optional arguments forwarded to ["import\_slot" in Xeno::Store](https://metacpan.org/pod/Xeno%3A%3AStore#import_slot) (such as `pin`, `force`, and
-`expected_digest`).
+  `expected_digest`).
 
 ## `update( %opts )`
 
@@ -896,7 +896,7 @@ Searches recipes in the session's [Xeno::Repo](https://metacpan.org/pod/Xeno%3A%
 Expected parameters:
 
 - `$pattern` - Optional substring, glob wildcard (`*`/`?`), or `Regexp`. If you leave it off (or pass
-`undef`), it defaults to `''` and lists everything.
+  `undef`), it defaults to `''` and lists everything.
 - `%opts` - Optional arguments forwarded to ["search" in Xeno::Repo](https://metacpan.org/pod/Xeno%3A%3ARepo#search).
 
 ## `clone_with( %overrides )`
@@ -914,7 +914,7 @@ Handier than re-specifying the same store, repo, and recipe dirs over and over.
 Expected parameters:
 
 - `%overrides` - Optional subset of constructor parameters: `store`, `target_abi`, `host_abi`, `no_system`,
-`dist_dirs`, `recipe_dirs`, `repo_dir`, `repo`, `probe_opts`, and `cmd_runner`.
+  `dist_dirs`, `recipe_dirs`, `repo_dir`, `repo`, `probe_opts`, and `cmd_runner`.
 
 # WHERE TO GO NEXT
 
@@ -928,8 +928,8 @@ Expected parameters:
 # SEE ALSO
 
 - [Xeno::Recipe](https://metacpan.org/pod/Xeno%3A%3ARecipe), [Xeno::Provider](https://metacpan.org/pod/Xeno%3A%3AProvider), [Xeno::Alien](https://metacpan.org/pod/Xeno%3A%3AAlien), [Xeno::Resolver](https://metacpan.org/pod/Xeno%3A%3AResolver), [Xeno::Build](https://metacpan.org/pod/Xeno%3A%3ABuild), [Xeno::Store](https://metacpan.org/pod/Xeno%3A%3AStore),
-[Xeno::Repo](https://metacpan.org/pod/Xeno%3A%3ARepo), [Xeno::Patch](https://metacpan.org/pod/Xeno%3A%3APatch), [Xeno::Lockfile](https://metacpan.org/pod/Xeno%3A%3ALockfile), [Xeno::Meta](https://metacpan.org/pod/Xeno%3A%3AMeta), [Xeno::Receipt](https://metacpan.org/pod/Xeno%3A%3AReceipt), [Xeno::ABI](https://metacpan.org/pod/Xeno%3A%3AABI), [Xeno::CLI](https://metacpan.org/pod/Xeno%3A%3ACLI),
-[Xeno::UX](https://metacpan.org/pod/Xeno%3A%3AUX), [Dist::Build::Xeno](https://metacpan.org/pod/Dist%3A%3ABuild%3A%3AXeno), [Xeno::Cookbook](https://metacpan.org/pod/Xeno%3A%3ACookbook)
+  [Xeno::Repo](https://metacpan.org/pod/Xeno%3A%3ARepo), [Xeno::Patch](https://metacpan.org/pod/Xeno%3A%3APatch), [Xeno::Lockfile](https://metacpan.org/pod/Xeno%3A%3ALockfile), [Xeno::Meta](https://metacpan.org/pod/Xeno%3A%3AMeta), [Xeno::Receipt](https://metacpan.org/pod/Xeno%3A%3AReceipt), [Xeno::ABI](https://metacpan.org/pod/Xeno%3A%3AABI), [Xeno::CLI](https://metacpan.org/pod/Xeno%3A%3ACLI),
+  [Xeno::UX](https://metacpan.org/pod/Xeno%3A%3AUX), [Dist::Build::Xeno](https://metacpan.org/pod/Dist%3A%3ABuild%3A%3AXeno), [Xeno::Cookbook](https://metacpan.org/pod/Xeno%3A%3ACookbook)
 - [Alien::Base](https://metacpan.org/pod/Alien%3A%3ABase), [alienfile](https://metacpan.org/pod/alienfile)
 - [https://xrepo.xmake.io/](https://xrepo.xmake.io/), [https://packages.xmake.io/](https://packages.xmake.io/)
 

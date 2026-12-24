@@ -34,7 +34,7 @@ subtest 'Local recipe discovery, list, search, and details' => sub {
     is $details[0]{name},        'zlib',                     'details name';
     is $details[0]{version},     '1.3.1',                    'details latest stable version';
     is $details[0]{description}, 'zlib compression library', 'details description';
-    is $details[0]{provider},    'recipe',                   'details provider';
+    is $details[0]{provider},    'xeno',                     'details provider';
 };
 subtest 'Repository registry save/load and removal' => sub {
     my $tmp  = tempdir( CLEANUP => 1 );
@@ -74,17 +74,17 @@ subtest 'Raw HTTPS fallback uses configured raw_url and caches downloaded recipe
         local_dirs         => [],
         offline            => 0,
         http_client        => $fake_http,
-        repos              => [ { name => 'r', raw_url => 'https://example.invalid/recipes/' } ],
+        repos              => [ { name => 'r', raw_url => 'https://example.invalid/xenofiles/' } ],
         allow_raw_fallback => 1
     );
     my $path = $repo->find_recipe_file('remote');
     is $path,                 File::Spec->catfile( $tmp, 'raw', 'r', 'r', 'remote', 'xenofile.pl' ), 'raw recipe cached under shard/pkg/xenofile.pl';
-    is $fake_http->{seen}[0], 'https://example.invalid/recipes/r/remote/xenofile.pl',                'raw URL built from raw_url and shard';
+    is $fake_http->{seen}[0], 'https://example.invalid/xenofiles/r/remote/xenofile.pl',              'raw URL built from raw_url and shard';
     ok -f $path, 'raw recipe written to disk';
 
     # Flat .pl fallback when xenofile.pl is absent (404)
     $fake_http->{seen} = [];
-    $fake_http->{only} = 'https://example.invalid/recipes/l/legacy.pl';
+    $fake_http->{only} = 'https://example.invalid/xenofiles/l/legacy.pl';
     $fake_http->{body} = "name 'legacy';\nadd_version '1.0' => {};\n";
     my $legacy_path = $repo->find_recipe_file('legacy');
     is $legacy_path, File::Spec->catfile( $tmp, 'raw', 'r', 'l', 'legacy.pl' ), 'flat .pl fallback cached under shard';

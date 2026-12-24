@@ -18,7 +18,7 @@ use Xeno::Recipe;
 use Xeno::Recipe::Context;
 use Xeno::Repo;
 #
-my $RECIPES_ROOT = $ENV{XENO_RECIPES} // './recipes';
+my $RECIPES_ROOT = $ENV{XENO_RECIPES} // './xenofiles';
 plan skip_all => "No recipes directory found at '$RECIPES_ROOT'" unless -d $RECIPES_ROOT;
 #
 my @ABIS = (

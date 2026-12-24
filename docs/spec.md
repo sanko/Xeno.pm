@@ -90,7 +90,7 @@ Xeno separates **what an artifact is** (_kind_) from **where it comes from** (_p
 
 - **First-party (pure-Perl native):**
   - `recipe` (Xeno's recipe repository & native build system)
-  - `dist` (recipes bundled inside the current distribution's `recipes/` or `share/recipes/`)
+  - `dist` (recipes bundled inside the current distribution's `xenofiles/` or `share/xenofilexenofiles/`)
 - **C/C++ & release managers (sandboxed):**
   - **Pure-Perl native:** `github` (GitHub Release asset scoring/install & archive/git fetch), `nuget` (NuGet v3 flatcontainer + pure-Perl zip extraction)
   - **CLI-delegating:** `xrepo` (invokes `xrepo`/`xmake` and adapts `xrepo fetch --json`), `vcpkg` (triplet-aware), `conan` (Conan 1/2 + `PkgConfigDeps`), `conda` (`micromamba`/`mamba`/`conda`), `scoop` (Windows user-space), `nix` (`/nix/store` isolation)
@@ -223,7 +223,7 @@ Xeno stays **imperative-first** (`xeno install <spec>`, `Xeno->xs_args(...)`) wh
 
 - **Sharded layout:** `recipes/<shard>/<pkg>.pl` (`[a-z0-9]` or `_`). Path traversal is rejected.
 - **Multi-repo registry (`repos.json`):** Supports named Git or raw HTTPS repositories via `xeno repo list|add|remove|sync`, `xeno update`, and top-level aliases (`add-repo`, `list-repo`, `rm-repo`, `update-repo`).
-- **Resolution order:** Local overrides (`$ENV{XENO_RECIPES}`, `./recipes`) → synced Git repo checkouts (`git clone --depth=1`) → optional raw HTTPS fetch via `HTTP::Tiny` when `git` is absent.
+- **Resolution order:** Local overrides (`$ENV{XENO_FILES}`, `./xenofilexenofiles`) → synced Git repo checkouts (`git clone --depth=1`) → optional raw HTTPS fetch via `HTTP::Tiny` when `git` is absent.
 - **Non-evaluating search:** `xeno search` / `Xeno::Repo->search_details` supports wildcard/regex queries across local recipes, synced repos, and external providers (`provider::query` or `--all`).
 
 ### Sandboxed Artifact Store (`Xeno::Store`)

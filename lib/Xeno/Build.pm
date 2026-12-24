@@ -669,7 +669,7 @@ class Xeno::Build {
             version           => $node->{version},
             kind              => $ctx->kind,
             source            => 'sandbox',
-            provider          => $node->{provider} // 'recipe',
+            provider          => $node->{provider} // 'xeno',
             abi_key           => $abi->abi_key( $ctx->kind ),
             digest            => $digest,
             recipe_hash       => $eff_recipe_hash,

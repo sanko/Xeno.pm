@@ -23,13 +23,13 @@ Xeno - Cross-ecosystem C/C++ package resolver, sandboxed builder, and FFI/XS met
     # Or pull requirements directly from x_xeno in META.json / MYMETA.json
     my %meta_mm = xs_args_from_meta( );
 
-    # Grab shared library paths for FFI::Platypus or Affix
+    # Grab shared library paths for Affix or even FFI::Platypus
     my @shared = ffi_libs( 'sqlite3' );
 
     # Or spin up an isolated session with your own store, recipes, or cross-ABI target
     my $xeno = Xeno->new(
         target_abi  => Xeno::ABI->parse('linux-a64-gnu-libstdcxx-static'),
-        recipe_dirs => ['./recipes'],
+        recipe_dirs => ['./xenofiles'],
         no_system   => true
     );
 
@@ -38,23 +38,23 @@ Xeno - Cross-ecosystem C/C++ package resolver, sandboxed builder, and FFI/XS met
 
 =head1 DESCRIPTION
 
-C<Xeno> is the front door to the Xeno package manager. It finds, builds, and tracks C/C++ libraries, headers, and build
+C<Xeno> is the front door to a pure perl package manager.
+
+It finds, builds, and tracks libraries, headers, and build
 tools across local recipes, cached store slots, your host OS, and external ecosystems (C<xrepo>, C<vcpkg>, C<conan>,
 C<conda>, C<github>, C<nuget>, C<cargo>, C<go>, C<uv>, C<npm>, C<nix>, C<scoop>, C<alien>, and OS managers like C<apt>,
-C<brew>, C<dnf>, C<pacman>, C<apk>, C<zypper>, C<pkg>, and C<winget>). When something needs to be built, it builds in
+C<brew>, C<dnf>, C<pacman>, C<apk>, C<zypper>, C<pkg>, and C<winget>). When something needs to be built, the work is done in
 an isolated sandbox and gives you back a L<Xeno::Receipt> with all the include dirs, linker flags, shared libraries,
 and environment tweaks already sorted out.
 
-There are three ways to call into C<Xeno>:
+I've included a cli wrapper in C<xeno> but there are two ways to call into C<Xeno> from your own code:
 
 =over
 
-=item B<Object-oriented>
+=item B<Object-oriented> from your own code
 
 Make your own session with C<< Xeno->new(...) >> when you want a separate L<Xeno::Store>, a different target ABI,
 custom recipe directories, or a mocked C<cmd_runner> for tests.
-
-=item B<Class methods>
 
 Call C<< Xeno->install(...) >>, C<< Xeno->resolve(...) >>, and friends directly. They automatically delegate to the
 lazy singleton returned by C<< Xeno->default >>.
@@ -62,10 +62,8 @@ lazy singleton returned by C<< Xeno->default >>.
 =item B<Exported DSL>
 
 Pull in C<:dsl> (or individual names) to drop the C<< Xeno-> >> prefix in C<Makefile.PL>, C<Build.PL>, or quick
-scripts. Nothing is exported by default—except if you run a one-liner like C<perl -MXeno -e '...'>, in which case
-C<:dsl> is imported automatically for package C<main> under C<-e> or C<->.
-
-=back
+scripts. Nothing is exported by default (except if you run a one-liner like C<perl -MXeno -e '...'>, in which case
+C<:dsl> is imported automatically for package C<main> under C<-e> or C<->).
 
 The C<:dsl> export tag gives you:
 
@@ -76,9 +74,11 @@ The C<:dsl> export tag gives you:
 
 All the other public methods work as class methods on C<Xeno> or instance methods on a C<Xeno> object.
 
+=back
+
 =head2 Xeno in the Terminal
 
-Xeno ships the C<xeno> command-line tool (L<Xeno::CLI>) with an interactive TUI:
+Xeno ships the C<xeno> command-line tool (see L<Xeno::CLI>) with an interactive TUI:
 
     xeno install libsdl3@^3.4 --menu      # Interactive feature selection & live task monitor
     xeno info curl                        # Read-only metadata, options, and install status
@@ -100,7 +100,7 @@ Xeno ships the C<xeno> command-line tool (L<Xeno::CLI>) with an interactive TUI:
 
 =head1 PACKAGE SPECS & VERSIONS
 
-Almost everywhere in Xeno, you ask for packages using a single compact string format parsed by L<Xeno::Spec>:
+Xeno manages packes using a single compact string format parsed by L<Xeno::Spec>:
 
     [provider::]name[/comp1,comp2][@version][options]
 
@@ -119,7 +119,7 @@ Everything except C<name> is optional, so you can be as relaxed or as strict as 
 
 =item B<Provider prefix> (C<provider::>)
 
-Pins lookup to a specific ecosystem. You can force Xeno's own sources with C<recipe::> or C<dist::>, probe the host
+Pins lookup to a specific ecosystem. You can force Xeno's own sources with C<xeno::> or C<dist::>, probe the host
 without installing anything via C<pkgconfig::>, C<cmake::>, C<alien::>, or C<system::>, install into the sandbox via
 C<xrepo::>, C<vcpkg::>, C<conan::>, C<conda::>, C<github::>, C<nuget::>, C<cargo::>, C<go::>, C<uv::>, C<npm::>,
 C<nix::>, or C<scoop::>, or opt in to a host package manager like C<apt::>, C<brew::>, C<dnf::>, C<yum::>, C<pacman::>,
@@ -168,7 +168,7 @@ own module if you ever want the full story:
 =item B<Resolution & Conflicts> (L<Xeno::Resolver>)
 
 When you ask for a package without naming a provider, Xeno checks local and synced recipes first (still reusing a
-matching system package or store slot when allowed, unless C<no_system> is set or you asked for C<recipe::>/C<dist::>).
+matching system package or store slot when allowed, unless C<no_system> is set or you asked for C<xeno::>/C<dist::>).
 If there's no recipe, it checks your store, then probes the host system, and finally tries C<fallback_providers> (which
 defaults to C<['xrepo']>). Build-time tools (C<requires_tool>) always resolve for C<host_abi>, even when you're
 cross-compiling libraries for C<target_abi>, and Xeno can auto-bootstrap missing tools like C<cmake>, C<ninja>, C<uv>,
@@ -190,7 +190,7 @@ that's actually going to load it.
 
 Recipes are small Perl DSL files (typically C<xenofile.pl>) describing sources, checksums, patches, options,
 dependencies, components, build steps, and optional C<on_test> checks. L<Xeno::Repo> finds them in your local
-C<recipe_dirs> (and C<$ENV{XENO_RECIPES}> / C<./recipes>) first, then cached raw downloads, then shallow-cloned Git
+C<xeno_dirs> (and C<$ENV{XENO_FILES}> / C<./xenofiles>) first, then cached raw downloads, then shallow-cloned Git
 repositories.
 
 =item B<Probing> (L<Xeno::Probe>)
@@ -294,7 +294,7 @@ C<skip_test>, and C<base_env>.
         host_abi    => $host_abi,
         no_system   => false,
         dist_dirs   => ['./'],
-        recipe_dirs => ['./recipes'],
+        recipe_dirs => ['./xenofiles'],
         repo_dir    => $repo_dir,
         repo        => $repo,
         probe_opts  => \%probe_opts,
@@ -321,7 +321,7 @@ defaults to C<< Xeno::ABI->host_abi >>.
 C<$ENV{XENO_NO_SYSTEM}> is set, and false otherwise.
 
 =item C<dist_dirs> - An optional arrayref of distribution root paths searched for bundled C<recipes/> and
-C<share/recipes/> directories.
+C<share/xenofiles/> directories.
 
 =item C<recipe_dirs> - An optional arrayref of local recipe directory paths checked ahead of remote repositories.
 

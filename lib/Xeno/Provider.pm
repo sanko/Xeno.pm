@@ -28,8 +28,8 @@ class Xeno::Provider v0.0.1 {
 
     # Single source of truth for every provider's metadata, capabilities, and class
     my @REGISTRY = (
-        { id => 'recipe', name => 'recipe', kind => 'sandbox', mode => 'native', system_mutating => false, supports_cross => true, os => ['all'] },
-        { id => 'dist',   name => 'dist',   kind => 'sandbox', mode => 'native', system_mutating => false, supports_cross => true, os => ['all'] },
+        { id => 'xeno', name => 'xeno', kind => 'sandbox', mode => 'native', system_mutating => false, supports_cross => true, os => ['all'] },
+        { id => 'dist', name => 'dist', kind => 'sandbox', mode => 'native', system_mutating => false, supports_cross => true, os => ['all'] },
         {   id              => 'github',
             name            => 'github',
             class           => 'Xeno::Provider::Github',

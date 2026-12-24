@@ -19,7 +19,7 @@ Xeno::Alien - Drop-in Alien::Base compatibility shim backed by Xeno
     use v5.40;
     use parent 'Xeno::Alien';
     sub xeno_spec     ($class) { 'mylib@^2.0[+tls]' }
-    sub xeno_instance ($class) { Xeno->new( recipe_dirs => ['./recipes'] ) }
+    sub xeno_instance ($class) { Xeno->new( xeno_dirs => ['./xenofilexenofiles'] ) }
     1;
 
     # Or use an instance on the fly without defining a package
@@ -75,7 +75,7 @@ Expected parameters:
 
     use Xeno::Alien 'zlib@^1.3';
     use Xeno::Alien 'sdl3@^3.4',
-        recipe_dirs         => ['./recipes'],
+        xeno_dirs           => ['./xenofilexenofiles'],
         no_system           => true,
         abi                 => 'linux-x64-gnu',
         inline_auto_include => ['SDL3/SDL.h'];
@@ -93,7 +93,7 @@ just loads the module).
 
 =item C<xeno> - Optional L<Xeno> instance or coderef returning one (called with the class name).
 
-=item C<store>, C<target_abi>, C<host_abi>, C<no_system>, C<dist_dirs>, C<recipe_dirs>, C<repo_dir>, C<repo>,
+=item C<store>, C<target_abi>, C<host_abi>, C<no_system>, C<dist_dirs>, C<xeno_dirs>, C<repo_dir>, C<repo>,
 C<probe_opts> - Optional L<Xeno> constructor options. If you didn't pass C<xeno>, any of these will spin up a lazy
 per-class C<< Xeno->new(...) >> singleton.
 
@@ -149,7 +149,7 @@ you used the C<use Xeno::Alien 'spec'> import shorthand). Takes no parameters be
 
     sub xeno_instance ($class) { Xeno->default }
 
-Subclass hook returning the L<Xeno> session to use. Override it if your subclass wants a custom store, recipe
+Subclass hook returning the L<Xeno> session to use. Override it if your subclass wants a custom store, xeno
 directory, or C<no_system>. Takes no parameters beyond the class.
 
 =head2 C<xeno_abi()>

@@ -31,7 +31,7 @@ END_DIFF
     is( read_bytes( File::Spec->catfile( $dir, 'hello.c' ) ), "int main() {\n    return 1;\n}\n", 'reverse restored original' );
 };
 subtest 'recipe patch DSL supports xmake-style flat args and version ranges' => sub {
-    my $dir = File::Spec->catdir( $tmp, 'recipe' );
+    my $dir = File::Spec->catdir( $tmp, 'xeno' );
     ensure_dir($dir);
     my $p1 = File::Spec->catfile( $dir, 'a.patch' );
     my $p2 = File::Spec->catfile( $dir, 'b.patch' );
