@@ -41,9 +41,9 @@ directory tree (by the first alphanumeric character, or C<_> for anything else):
     <base>/<pkg>.pl           (or .pm)
 
 When you ask for a package, C<find_xenofile()> checks your local override directories first (including
-C<$ENV{XENO_RECIPES}> and C<./xenofiles>), then cached raw xenofile downloads, then already-cloned Git repositories, then
-an on-demand shallow Git clone (if online and C<git> is available), and finally raw HTTP/HTTPS endpoints if allowed (or
-when C<git> isn't installed).
+C<$ENV{XENO_RECIPES}> and C<./xenofiles>), then cached raw xenofile downloads, then already-cloned Git repositories,
+then an on-demand shallow Git clone (if online and C<git> is available), and finally raw HTTP/HTTPS endpoints if
+allowed (or when C<git> isn't installed).
 
 Repository definitions can be persisted to C<< <cache_dir>/repos.json >>.
 
@@ -336,7 +336,8 @@ Expected parameters:
 
     my @names = $repo->list_names;
 
-Scans local directories and synced repository roots and returns a sorted, deduplicated list of available xenofile names.
+Scans local directories and synced repository roots and returns a sorted, deduplicated list of available xenofile
+names.
 
 Expected parameters:
 
@@ -369,8 +370,8 @@ Expected parameters:
 
 Like C<search()>, except it loads each matching xenofile to return richer result hashrefs: C<< { name, version,
 description, homepage, provider => 'xeno', repo => 'local' } >> (picking the highest stable version when parseable,
-falling back to prereleases or the first declared version). If a xenofile fails to load, it still returns a minimal stub
-entry.
+falling back to prereleases or the first declared version). If a xenofile fails to load, it still returns a minimal
+stub entry.
 
 Expected parameters:
 

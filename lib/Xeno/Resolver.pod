@@ -210,8 +210,8 @@ Expected parameters:
     my @groups = $resolver->search( ['sdl*', 'xrepo::fmt'], all => true );
 
 Runs one or more search queries against xenofiles and/or explicit C<provider::query> providers. When C<all> is true (or
-denofiles returned nothing), also queries C<fallback_providers>. Returns a list of C<< { query => $q, results => \@hits }
->> hashrefs.
+denofiles returned nothing), also queries C<fallback_providers>. Returns a list of C<< { query => $q, results => \@hits
+} >> hashrefs.
 
 Expected parameters:
 

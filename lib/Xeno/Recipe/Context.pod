@@ -4,8 +4,8 @@
 
 =head1 NAME
 
-Xeno::Recipe::Context - Evaluation context passed to xenofile C<on_source>, C<on_load>, C<on_component>, C<on_check>, and
-C<on_fetch> hooks
+Xeno::Recipe::Context - Evaluation context passed to xenofile C<on_source>, C<on_load>, C<on_component>, C<on_check>,
+and C<on_fetch> hooks
 
 =head1 SYNOPSIS
 
@@ -26,8 +26,8 @@ C<on_fetch> hooks
 
 While L<Xeno::Build::Context> runs during actual building and testing, C<Xeno::Recipe::Context> runs earlier—when
 L<Xeno::Recipe/evaluate> is figuring out what version, sources, options, dependencies, and flags a package needs. It
-exposes ABI predicates, option read/write helpers, dynamic source/dependency mutators, policy setters, and xenofile path
-helpers.
+exposes ABI predicates, option read/write helpers, dynamic source/dependency mutators, policy setters, and xenofile
+path helpers.
 
 Note that C<dep()> always returns C<undef> during this phase because dependency receipts haven't been built or resolved
 yet.

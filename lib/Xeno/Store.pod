@@ -38,9 +38,8 @@ C<Xeno::Store> is where built packages actually live on disk. Every build gets i
 
     <root_dir>/<name>/<version>/<abi_key>-<digest8>/
 
-Because the digest hashes the package name, version, kind, hash, ABI key, resolved options, and sorted
-dependency digests, two builds with different flags or dependencies never collide—and matching builds are reused
-automatically.
+Because the digest hashes the package name, version, kind, hash, ABI key, resolved options, and sorted dependency
+digests, two builds with different flags or dependencies never collide—and matching builds are reused automatically.
 
 When a slot is promoted, its receipt is saved at C<.xeno/receipt.json> with concrete prefix paths rewritten to
 C<${prefix}> (unless marked as an external prefix). That means you can pack up a slot with C<export_slot()>, ship it

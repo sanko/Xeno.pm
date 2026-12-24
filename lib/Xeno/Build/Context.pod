@@ -30,9 +30,9 @@ Xeno::Build::Context - Build, install, and test context passed to xenofile hooks
 
 =head1 DESCRIPTION
 
-Whenever a xenofile's C<on_download>, C<on_prepare>, C<on_configure>, C<on_install>, or C<on_test> hook runs, Xeno hands
-it a C<Xeno::Build::Context> as C<$ctx>. It bundles up everything you need inside a sandboxed build: target and host
-ABIs, resolved options and policies, directory paths, dependencies, tools, driver shortcuts (C<cmake_install>,
+Whenever a xenofile's C<on_download>, C<on_prepare>, C<on_configure>, C<on_install>, or C<on_test> hook runs, Xeno
+hands it a C<Xeno::Build::Context> as C<$ctx>. It bundles up everything you need inside a sandboxed build: target and
+host ABIs, resolved options and policies, directory paths, dependencies, tools, driver shortcuts (C<cmake_install>,
 C<meson_install>, C<autotools_install>), command runners, file helpers, receipt metadata setters, and C/C++
 compile/link snippet testers.
 

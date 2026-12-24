@@ -149,8 +149,8 @@ you used the C<use Xeno::Alien 'spec'> import shorthand). Takes no parameters be
 
     sub xeno_instance ($class) { Xeno->default }
 
-Subclass hook returning the L<Xeno> session to use. Override it if your subclass wants a custom store, xeno
-directory, or C<no_system>. Takes no parameters beyond the class.
+Subclass hook returning the L<Xeno> session to use. Override it if your subclass wants a custom store, xeno directory,
+or C<no_system>. Takes no parameters beyond the class.
 
 =head2 C<xeno_abi()>
 

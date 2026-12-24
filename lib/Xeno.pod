@@ -40,12 +40,11 @@ Xeno - Cross-ecosystem C/C++ package resolver, sandboxed builder, and FFI/XS met
 
 C<Xeno> is the front door to a pure perl package manager.
 
-It finds, builds, and tracks libraries, headers, and build
-tools across local xenofiles, cached store slots, your host OS, and external ecosystems (C<xrepo>, C<vcpkg>, C<conan>,
-C<conda>, C<github>, C<nuget>, C<cargo>, C<go>, C<uv>, C<npm>, C<nix>, C<scoop>, C<alien>, and OS managers like C<apt>,
-C<brew>, C<dnf>, C<pacman>, C<apk>, C<zypper>, C<pkg>, and C<winget>). When something needs to be built, the work is done in
-an isolated sandbox and gives you back a L<Xeno::Receipt> with all the include dirs, linker flags, shared libraries,
-and environment tweaks already sorted out.
+It finds, builds, and tracks libraries, headers, and build tools across local xenofiles, cached store slots, your host
+OS, and external ecosystems (C<xrepo>, C<vcpkg>, C<conan>, C<conda>, C<github>, C<nuget>, C<cargo>, C<go>, C<uv>,
+C<npm>, C<nix>, C<scoop>, C<alien>, and OS managers like C<apt>, C<brew>, C<dnf>, C<pacman>, C<apk>, C<zypper>, C<pkg>,
+and C<winget>). When something needs to be built, the work is done in an isolated sandbox and gives you back a
+L<Xeno::Receipt> with all the include dirs, linker flags, shared libraries, and environment tweaks already sorted out.
 
 I've included a cli wrapper in C<xeno> but there are two ways to call into C<Xeno> from your own code:
 
@@ -169,8 +168,8 @@ own module if you ever want the full story:
 
 When you ask for a package without naming a provider, Xeno checks local and synced xenofiles first (still reusing a
 matching system package or store slot when allowed, unless C<no_system> is set or you asked for C<xeno::>/C<dist::>).
-If there's no xenofile, it checks your store, then probes the host system, and finally tries C<fallback_providers> (which
-defaults to C<['xrepo']>). Build-time tools (C<requires_tool>) always resolve for C<host_abi>, even when you're
+If there's no xenofile, it checks your store, then probes the host system, and finally tries C<fallback_providers>
+(which defaults to C<['xrepo']>). Build-time tools (C<requires_tool>) always resolve for C<host_abi>, even when you're
 cross-compiling libraries for C<target_abi>, and Xeno can auto-bootstrap missing tools like C<cmake>, C<ninja>, C<uv>,
 C<micromamba>, or C<xmake> if needed.
 
@@ -203,8 +202,8 @@ accidentally link against the wrong architecture.
 =item B<Sandboxed Builds & the Store> (L<Xeno::Build>, L<Xeno::Store>)
 
 Every build runs in a fresh C<.work/> staging directory and gets promoted atomically into a content-addressed slot
-under the store (keyed by package name, version, ABI, and a SHA-256 digest of the xenofile hash, options, and dependency
-digests). Stored receipts rewrite their install prefix to C<${prefix}>, which makes slots relocatable for
+under the store (keyed by package name, version, ABI, and a SHA-256 digest of the xenofile hash, options, and
+dependency digests). Stored receipts rewrite their install prefix to C<${prefix}>, which makes slots relocatable for
 C<export_package()>, C<import_package()>, and binary caches. Roots installed with C<install()> get pinned in C<.roots/>
 so C<xeno gc> keeps them and everything they depend on while sweeping orphaned builds.
 

@@ -226,8 +226,8 @@ The quickest way is passing your spec straight to C<use Xeno::Alien>:
         inline_auto_include => ['zlib.h'];
     1;
 
-You can also pass L<Xeno> constructor options (like C<xeno_dirs>, C<no_system>, C<store>, C<repo>, or C<abi>) right
-in the import list to spin up an isolated per-class session automatically:
+You can also pass L<Xeno> constructor options (like C<xeno_dirs>, C<no_system>, C<store>, C<repo>, or C<abi>) right in
+the import list to spin up an isolated per-class session automatically:
 
     package Alien::MyLib;
     use v5.40;
@@ -455,8 +455,8 @@ architecture.
         $ctx->replace_in_file( 'CMakeLists.txt', '-Werror', '', plain => true );
     };
 
-Patch file SHA-256 digests are folded into the node's effective C<xeno_hash>, so editing a patch automatically
-triggers a fresh rebuild and updates lockfile verification.
+Patch file SHA-256 digests are folded into the node's effective C<xeno_hash>, so editing a patch automatically triggers
+a fresh rebuild and updates lockfile verification.
 
 =head2 Conditional Dependencies, Private Deps, and Platform Flags
 
@@ -533,8 +533,8 @@ For any package C<foo> (shard C<f>), Xeno checks these paths in order:
 
 =head2 When to Use Single-Level vs. Full Sharding
 
-B<Single-level sharding> (C<xenofiles/z/zlib.pl>) is super clean for simple packages that don't need companion files—no
-deep nesting, easy to browse, and keeps large repos from dumping thousands of files in one folder:
+B<Single-level sharding> (C<xenofiles/z/zlib.pl>) is super clean for simple packages that don't need companion
+files—no deep nesting, easy to browse, and keeps large repos from dumping thousands of files in one folder:
 
     my-xenofiles/
     └── xenofiles/

@@ -147,8 +147,8 @@ Expected parameters:
     my $updated = $old_lock->merge( $new_lock, overwrite => true );
 
 Returns a new C<Xeno::Lockfile> combining requests (deduplicated by spec + ABI) and entries from both lockfiles. If
-both lockfiles have the same entry key with a different digest, version, or xenofile hash, this dies unless C<overwrite>
-is true.
+both lockfiles have the same entry key with a different digest, version, or xenofile hash, this dies unless
+C<overwrite> is true.
 
 Expected parameters:
 
