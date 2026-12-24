@@ -291,7 +291,18 @@ class Xeno::Store v0.0.1 {
         Xeno::Util::ensure_dir( $dirs{$_} ) for qw[root src bld stage];
         return \%dirs;
     }
-    my sub _fixup_slot_shebangs ( $stage_dir, $slot_dir ) {
+    my sub _rewrite_stage_paths ( $content, $stage_dir, $slot_dir ) {
+        my @parts = grep { length } split m{[/\\]+}, $stage_dir;
+        return $content unless @parts;
+        my $re  = join '[\\\\/]', map { quotemeta($_) } @parts;
+        my $fwd = $slot_dir;
+        $fwd =~ s{\\}{/}g;
+        my $seen = 0;
+        $content =~ s{($re)}{ $seen = 1; index($1, '\\') >= 0 ? $slot_dir : $fwd }ge;
+        return $seen ? $content : undef;
+    }
+
+    my sub _fixup_slot_paths ( $stage_dir, $slot_dir ) {
         for my $sub ( 'bin', 'Scripts', '' ) {
             my $d = $sub eq '' ? $stage_dir : File::Spec->catdir( $stage_dir, $sub );
             next unless -d $d;
@@ -321,30 +332,29 @@ class Xeno::Store v0.0.1 {
                     }
                 }
                 else {
-                    # POSIX scripts: rewrite shebangs pointing to stage_dir
-                    open my $fh, '<:raw', $path or next;
-                    my $magic = '';
-                    my $n     = read( $fh, $magic, 2 );
-                    if ( !$n || $magic ne '#!' ) {
-                        close $fh;
-                        next;
-                    }
-                    local $/ = "\n";
-                    my $rest = <$fh>;
-                    close $fh;
-                    next unless defined $rest && index( $magic . $rest, $stage_dir ) >= 0;
                     my $content = eval { Xeno::Util::read_bytes($path) } // next;
-                    if ( $content =~ /\A(#!.+?\r?\n)/ ) {
-                        my $line = $1;
-                        if ( index( $line, $stage_dir ) >= 0 ) {
-                            ( my $new_line = $line ) =~ s{\Q$stage_dir\E}{$slot_dir}g;
-                            substr( $content, 0, length($line), $new_line );
-                            eval { Xeno::Util::write_bytes( $path, $content ) };
-                        }
-                    }
+                    next if length($content) > 8 * 1024 * 1024 || index( $content, "\0" ) >= 0;
+                    my $updated = _rewrite_stage_paths( $content, $stage_dir, $slot_dir );
+                    eval { Xeno::Util::write_bytes( $path, $updated ) } if defined $updated;
                 }
             }
         }
+        my $stage_re = join '[\\\\/]', map { quotemeta($_) } grep { length } split m{[/\\]+}, $stage_dir;
+        return unless length $stage_re;
+        find(
+            {   no_chdir => 1,
+                wanted   => sub {
+                    return unless -f $_ && !-l $_;
+                    return if index( $_, File::Spec->catdir( '.xeno' ) ) >= 0;
+                    my $content = eval { Xeno::Util::read_bytes($_) } // return;
+                    return if length($content) > 8 * 1024 * 1024 || index( $content, "\0" ) >= 0;
+                    return unless $content =~ /$stage_re/;
+                    my $updated = _rewrite_stage_paths( $content, $stage_dir, $slot_dir );
+                    eval { Xeno::Util::write_bytes( $_, $updated ) } if defined $updated;
+                }
+            },
+            $stage_dir
+        );
     }
 
     method promote ( $stage_dir, $receipt, %opts ) {
@@ -367,7 +377,7 @@ class Xeno::Store v0.0.1 {
                 }
                 remove_tree($slot) if -e $slot;
                 Xeno::Util::ensure_parent_dir($slot);
-                _fixup_slot_shebangs( $stage_dir, $slot );
+                _fixup_slot_paths( $stage_dir, $slot );
 
                 # Write relocatable receipt inside stage_dir before atomic move
                 $self->write_slot_receipt( $stage_dir, $receipt, $slot );
