@@ -1,7 +1,42 @@
 use v5.40;
 use experimental qw[class builtin];
+#
 class Xeno::Tool::Make v0.0.1 {
-    use File::Spec ();
+    use File::Spec;
+    #
+    my sub norm_opt_list ($v) {
+        return () unless defined $v;
+        return $v->@* if ref($v) eq 'ARRAY';
+        return grep { $_ ne '' } split /\s+/, trim($v);
+    }
+    my sub eval_driver_args ( $args_spec, $ctx ) {
+        return () unless defined $args_spec;
+        if ( ref($args_spec) eq 'CODE' ) {
+            my @res = $args_spec->($ctx);
+            return map { ref($_) eq 'ARRAY' ? @$_ : $_ } grep {defined} @res;
+        }
+        return $args_spec->@* if ref($args_spec) eq 'ARRAY';
+        return map { defined( $args_spec->{$_} ) && $args_spec->{$_} ne '' ? "$_=$args_spec->{$_}" : $_ } sort keys $args_spec->%*
+            if ref($args_spec) eq 'HASH';
+        return ($args_spec);
+    }
+    my sub append_env_flags ( $env_href, $var, @flags ) {
+        return unless @flags;
+        my $cur = $env_href->{$var} // '';
+        my $add = join( ' ', @flags );
+        $env_href->{$var} = $cur ne '' ? "$cur $add" : $add;
+    }
+    my sub ctx_with_env_flags ( $ctx, %opts ) {
+        my @cflags   = ( $ctx->cflags,   norm_opt_list( $opts{cflags} ),   norm_opt_list( $opts{cxflags} ) );
+        my @cxxflags = ( $ctx->cxxflags, norm_opt_list( $opts{cxxflags} ), norm_opt_list( $opts{cxflags} ) );
+        my @ldflags  = ( $ctx->ldflags,  norm_opt_list( $opts{ldflags} ) );
+        return $ctx unless @cflags || @cxxflags || @ldflags;
+        my %e = $ctx->env->%*;
+        append_env_flags( \%e, 'CFLAGS',   @cflags );
+        append_env_flags( \%e, 'CXXFLAGS', @cxxflags );
+        append_env_flags( \%e, 'LDFLAGS',  @ldflags );
+        return $ctx->_with_driver_opts( env => \%e );
+    }
 
     method make_bin ($ctx) {
         return $ctx->tool_bin('nmake') // $ctx->tool_bin('make') // 'nmake' if $ctx->is_windows && $ctx->is_msvc;

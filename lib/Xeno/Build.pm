@@ -1,12 +1,11 @@
 use v5.40;
 use experimental qw[class builtin];
-
+#
 class Xeno::Build {
-    use Config         qw[%Config];
-    use Digest::SHA    qw[sha256_hex];
+    use Config qw[%Config];
+    use Digest::SHA;
     use File::Basename qw[basename dirname];
-    use File::Find     ();
-    use File::Path     qw[make_path remove_tree];
+    use File::Find;
     use File::Spec;
     use Xeno::ABI;
     use Xeno::Build::Context;
@@ -37,48 +36,6 @@ class Xeno::Build {
         $jobs    //= detect_jobs();
         die "Build 'store' must be a Xeno::Store\n"   unless $store isa Xeno::Store;
         die "Build 'fetcher' must be a Xeno::Fetch\n" unless $fetcher isa Xeno::Fetch;
-    }
-    my sub rust_triple_for ($abi) {
-        my %arch_map = ( x64 => 'x86_64', a64 => 'aarch64', x86 => 'i686', a32 => 'armv7' );
-        my $arch     = $arch_map{ $abi->arch } // $abi->arch;
-        my $os       = $abi->os;
-        my $crt      = $abi->libc // 'gnu';
-        return "$arch-unknown-linux-$crt"                                            if $os eq 'linux';
-        return ( $crt eq 'msvc' ? "$arch-pc-windows-msvc" : "$arch-pc-windows-gnu" ) if $os eq 'windows';
-        return "$arch-apple-darwin"                                                  if $os =~ /\A(?:macosx|darwin)\z/;
-        return "$arch-unknown-$os";
-    }
-    my sub zig_target_for ($abi) {
-        my %arch_map = ( x64 => 'x86_64', a64 => 'aarch64', x86 => 'i686', a32 => 'arm' );
-        my $arch     = $arch_map{ $abi->arch } // $abi->arch;
-        my $os       = $abi->os;
-        my $crt      = $abi->libc // 'gnu';
-        return "$arch-linux-$crt"                                              if $os eq 'linux';
-        return ( $crt eq 'msvc' ? "$arch-windows-msvc" : "$arch-windows-gnu" ) if $os eq 'windows';
-        return "$arch-macos"                                                   if $os =~ /\A(?:macosx|darwin)\z/;
-        return "$arch-$os";
-    }
-    my sub norm_opt_list ($v) {
-        return () unless defined $v;
-        return $v->@* if ref($v) eq 'ARRAY';
-        return grep { $_ ne '' } split /\s+/, trim($v);
-    }
-    my sub append_env_flags ( $env_href, $var, @flags ) {
-        return unless @flags;
-        my $cur = $env_href->{$var} // '';
-        my $add = join( ' ', @flags );
-        $env_href->{$var} = $cur ne '' ? "$cur $add" : $add;
-    }
-    my sub ctx_with_env_flags ( $ctx, %opts ) {
-        my @cflags   = ( $ctx->cflags,   norm_opt_list( $opts{cflags} ),   norm_opt_list( $opts{cxflags} ) );
-        my @cxxflags = ( $ctx->cxxflags, norm_opt_list( $opts{cxxflags} ), norm_opt_list( $opts{cxflags} ) );
-        my @ldflags  = ( $ctx->ldflags,  norm_opt_list( $opts{ldflags} ) );
-        return $ctx unless @cflags || @cxxflags || @ldflags;
-        my %e = $ctx->env->%*;
-        append_env_flags( \%e, 'CFLAGS',   @cflags );
-        append_env_flags( \%e, 'CXXFLAGS', @cxxflags );
-        append_env_flags( \%e, 'LDFLAGS',  @ldflags );
-        return $ctx->_with_driver_opts( env => \%e );
     }
     my sub _is_macho_file ($path) {
         open my $fh, '<:raw', $path or return 0;
@@ -307,20 +264,8 @@ class Xeno::Build {
         };
     }
 
-    method _eval_driver_args ( $args_spec, $ctx ) {
-        return () unless defined $args_spec;
-        if ( ref($args_spec) eq 'CODE' ) {
-            my @res = $args_spec->($ctx);
-            return map { ref($_) eq 'ARRAY' ? @$_ : $_ } grep {defined} @res;
-        }
-        return $args_spec->@* if ref($args_spec) eq 'ARRAY';
-        return ()             if ref($args_spec) eq 'HASH';
-        return ($args_spec);
-    }
-
     method run_driver ( $driver_name, $ctx, $driver_args = undef, %opts ) {
         my $d        = lc( $driver_name // 'custom' );
-        my $abi      = $ctx->abi;
         my $src_meta = ref( $ctx->source ) eq 'HASH' ? $ctx->source : {};
         my $subdir   = $opts{subdir};
         my $src_root = defined $subdir ? File::Spec->catdir( $ctx->src_dir, $subdir ) : $ctx->src_dir;
@@ -357,247 +302,7 @@ class Xeno::Build {
         return Xeno::Tool::Ninja->new->run_all( $ctx, $driver_args, %opts )     if $d eq 'ninja';
         return Xeno::Tool::Xmake->new->run_all( $ctx, $driver_args, %opts )     if $d eq 'xmake';
         return Xeno::Tool::Zig->new->run_all( $ctx, $driver_args, %opts )       if $d eq 'zig';
-
-=fdsafds
-        if ( $d eq 'autotools' ) {
-            $ctx = ctx_with_env_flags( $ctx, %opts );
-            my $caps;
-            if ( !$ctx->cmd_runner ) {
-                require Xeno::Capabilities;
-                $caps = Xeno::Capabilities->new( host_abi => $ctx->host_abi, env => $ctx->env );
-                $ctx  = $ctx->_with_msvc_env()    unless $ctx->cmd_runner;
-                $ctx  = $ctx->_with_zig_cc($caps) unless $ctx->cmd_runner;
-            }
-            if ( $ctx->is_windows && ( $abi->compiler // '' ) eq 'clang' ) {
-                my $mp = $ENV{MINGW_PREFIX};
-                if ( defined($mp) && $mp ne '' ) {
-                    my $mbin = File::Spec->catdir( $mp, 'bin' );
-                    $ctx->prepend_env_path( 'PATH', $mbin ) if -d $mbin;
-                }
-                if ( my $clang = $ctx->find_tool('clang') ) {
-                    $ctx->prepend_env_path( 'PATH', dirname($clang) );
-                    $ctx->set_env( 'CC',  'clang' ) unless defined $ctx->env->{CC};
-                    $ctx->set_env( 'CXX', 'clang++' ) if !defined( $ctx->env->{CXX} ) && defined( $ctx->find_tool('clang++') );
-                }
-            }
-            my $configure = File::Spec->catfile( $src_root, 'configure' );
-
-            # Prevent timestamp skew from triggering missing autoconf / automake
-            if ( -f $configure ) {
-                my $now = time();
-                for my $f (qw[aclocal.m4 configure config.h.in]) {
-                    my $p = File::Spec->catfile( $src_root, $f );
-                    utime( $now, $now, $p ) if -f $p;
-                }
-                File::Find::find(
-                    {   no_chdir => 1,
-                        wanted   => sub {
-                            utime( $now, $now, $File::Find::name ) if -f $File::Find::name && $File::Find::name =~ /Makefile\.in\z/;
-                        }
-                    },
-                    $src_root
-                );
-            }
-            my $stage_sh  = $ctx->stage_dir;
-            my $libdir_sh = File::Spec->catdir( $ctx->stage_dir, 'lib' );
-            if ( $ctx->host_abi->is_windows ) {
-                $configure =~ s{\\}{/}g;
-                $stage_sh  =~ s{\\}{/}g;
-                $libdir_sh =~ s{\\}{/}g;
-            }
-            my $sh         = $ctx->find_tool('sh') // ( defined($caps) ? $caps->sh_bin : undef ) // ( $ctx->is_windows ? 'sh' : '/bin/sh' );
-            my $sh_arg     = $sh;
-            my $has_win_sh = false;
-            if ( $ctx->host_abi->is_windows && defined($sh) && $sh =~ m{[/\\]} ) {
-                my $sh_dir      = dirname($sh);
-                my $usr_bin     = File::Spec->catdir( dirname($sh_dir), 'usr', 'bin' );
-                my @sh_dirs     = grep { -d $_ } Xeno::Util::dedup_first( $sh_dir, $usr_bin );
-                my $no_space_sh = Xeno::Util::win_short_path($sh);
-                $no_space_sh =~ s{\\}{/}g;
-                $sh_arg = $no_space_sh;
-                unshift @sh_dirs, dirname($no_space_sh) if $no_space_sh !~ /\s/;
-                if (@sh_dirs) {
-                    $has_win_sh = true;
-                    my $has_real_rm = grep { -f File::Spec->catfile( $_, 'rm.exe' ) } @sh_dirs;
-                    my @cur         = defined( $ctx->env->{PATH} ) && $ctx->env->{PATH} ne '' ? split( /;/, $ctx->env->{PATH} ) : ();
-                    if ($has_real_rm) {
-                        @cur = grep { !-f File::Spec->catfile( $_, 'rm.bat' ) } @cur;
-                    }
-
-                    # Append after compiler/toolchain dirs so coreutils link.exe doesn't shadow MSVC/MinGW tools
-                    $ctx->set_env( 'PATH', join( ';', Xeno::Util::dedup_first( @cur, @sh_dirs ) ) );
-                }
-                $ctx->set_env( 'CONFIG_SHELL', $sh_arg );
-            }
-            my $make     = Xeno::Tool::Make->new->make_bin($ctx);
-            my $make_val = $make;
-            if ( defined($make) && $make =~ m{[/\\]} ) {
-                my $b     = basename($make);
-                my $found = Xeno::Util::find_in_env_path( $b, $ctx->env, $ctx->host_abi );
-                $make_val = ( defined($found) && lc($found) eq lc($make) ) ? $b : ( $make =~ s{\\}{/}gr );
-            }
-            $ctx->set_env( 'MAKE', $make_val ) if defined($make_val) && $make_val ne '';
-            my $run_dir = ( $opts{in_source} // $src_meta->{in_source} ) ? $src_root : $ctx->build_dir;
-            make_path($run_dir) unless -d $run_dir;
-            my $configure_arg = $configure;
-            if ( $ctx->host_abi->is_windows ) {
-                my $rel = File::Spec->abs2rel( $configure, $run_dir );
-                $rel =~ s{\\}{/}g;
-                $configure_arg = $rel;
-            }
-            my @cfg = (
-                $sh_arg,
-                $configure_arg,
-                '--prefix=' . $stage_sh,
-                '--libdir=' . $libdir_sh,
-                ( $ctx->is_shared ? ( '--enable-shared', '--disable-static' ) : ( '--disable-shared', '--enable-static' ) ),
-                ( ( $ctx->is_windows && $ctx->is_mingw && !$ctx->is_cross ) ? ( '--build=' . $abi->gnu_triple, '--host=' . $abi->gnu_triple ) : () ),
-                ( $ctx->is_cross                                            ? ( '--host=' . $abi->gnu_triple )                                : () ),
-                ( defined $abi->sysroot                                     ? ( '--with-sysroot=' . $abi->sysroot )                           : () ),
-                $self->_eval_driver_args( $driver_args, $ctx ),
-                norm_opt_list( $opts{configs} )
-            );
-            $ctx->run_in( $run_dir, @cfg );
-            my @mk_vars = ( ( defined($make_val) && $make_val ne '' ) ? ("MAKE=$make_val") : () );
-            push @mk_vars, "SHELL=$sh_arg" if $ctx->host_abi->is_windows && $has_win_sh;
-            $ctx->run_in( $run_dir, $make, '-j' . $ctx->jobs, @mk_vars );
-            $ctx->run_in( $run_dir, $make, 'install',         @mk_vars );
-            return true;
-        }
-        if ( $d eq 'cargo' ) {
-            my @extra = ( $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
-            if ( $ctx->kind eq 'binary' ) {
-                my @cmd = ( $ctx->tool_bin('cargo') // 'cargo', 'install', '--path', $src_root, '--root', $ctx->stage_dir, '-j', $ctx->jobs );
-                push @cmd, '--locked' if -f File::Spec->catfile( $src_root, 'Cargo.lock' );
-                push @cmd, '--debug'  if $ctx->is_debug;
-                push @cmd, '--target', rust_triple_for($abi) if $ctx->is_cross;
-                push @cmd, @extra;
-                $ctx->run(@cmd);
-            }
-            elsif ( $src_meta->{cargo_c} ) {
-                my @cmd = ( $ctx->tool_bin('cargo') // 'cargo', 'cinstall', '--prefix=' . $ctx->stage_dir );
-                push @cmd, '--target', rust_triple_for($abi) if $ctx->is_cross;
-                push @cmd, @extra;
-                $ctx->run_in( $src_root, @cmd );
-            }
-            else {
-                my @cmd = ( $ctx->tool_bin('cargo') // 'cargo', 'build', '--release' );
-                push @cmd, '--target', rust_triple_for($abi) if $ctx->is_cross;
-                push @cmd, @extra;
-                $ctx->run_in( $src_root, @cmd );
-                my $target_dir = $ctx->is_cross ? File::Spec->catdir( $src_root, 'target', rust_triple_for($abi), 'release' ) :
-                    File::Spec->catdir( $src_root, 'target', 'release' );
-                my $dest_lib = File::Spec->catdir( $ctx->stage_dir, 'lib' );
-                make_path($dest_lib);
-                if ( opendir my $dh, $target_dir ) {
-                    for my $f ( sort readdir $dh ) {
-                        my $p = File::Spec->catfile( $target_dir, $f );
-                        next unless -f $p;
-                        copy( $p, File::Spec->catfile( $dest_lib, $f ) ) if $f =~ /\.(?:so(?:\..*)?|dylib|dll|a|lib)\z/i;
-                    }
-                    closedir $dh;
-                }
-                my $inc_dir = File::Spec->catdir( $src_root, 'include' );
-                copy_tree( $inc_dir, File::Spec->catdir( $ctx->stage_dir, 'include' ) ) if -d $inc_dir;
-            }
-            return true;
-        }
-        if ( $d eq 'cmake' ) {
-            return Xeno::Tool::Cmake->new->run_all( $ctx, $driver_args, %opts );
-        }
-        if ( $d eq 'make' ) {
-            $ctx = ctx_with_env_flags( $ctx, %opts );
-            $ctx = $ctx->_with_msvc_env() unless $ctx->cmd_runner;
-            $ctx = $ctx->_with_zig_cc()   unless $ctx->cmd_runner;
-            my @extra = ( $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
-            my $mk    = Xeno::Tool::Make->new;
-            $mk->build( $ctx, \@extra, %opts );
-            $mk->install( $ctx, \@extra, %opts ) unless $src_meta->{no_install};
-            return true;
-        }
-        if ( $d eq 'meson' ) {
-            $ctx = ctx_with_env_flags( $ctx, %opts );
-            $ctx = $ctx->_with_msvc_env() unless $ctx->cmd_runner;
-            $ctx = $ctx->_with_zig_cc()   unless $ctx->cmd_runner;
-            my $meson      = $ctx->tool_bin('meson') // 'meson';
-            my $build_type = $opts{build_type}       // ( $ctx->is_debug ? 'debug' : 'release' );
-            my $def_lib    = $ctx->is_shared ? 'shared' : 'static';
-            my @cfg        = (
-                $meson, 'setup', $ctx->build_dir, $src_root, '--prefix=' . $ctx->stage_dir,
-                '--libdir=lib', "--buildtype=$build_type", "--default-library=$def_lib"
-            );
-            if ( $ctx->is_cross ) {
-                my $cross_file = $src_meta->{cross_file} // $ctx->option('cross_file');
-                if ( !defined $cross_file ) {
-                    $cross_file = File::Spec->catfile( $ctx->build_dir, 'xeno-cross.ini' );
-                    make_path( $ctx->build_dir ) unless -d $ctx->build_dir;
-                    my %sys_map = ( linux => 'linux', windows => 'windows', macosx => 'darwin' );
-                    my $sys     = $sys_map{ $abi->os } // $abi->os;
-                    my %cpu_map = ( x64 => 'x86_64', a64 => 'aarch64', x86 => 'x86', a32 => 'arm' );
-                    my $cpu     = $cpu_map{ $abi->arch } // $abi->arch;
-                    Xeno::Util::write_bytes( $cross_file, "[host_machine]\nsystem = '$sys'\ncpu_family = '$cpu'\ncpu = '$cpu'\nendian = 'little'\n" );
-                }
-                push @cfg, "--cross-file=$cross_file";
-            }
-            push @cfg, $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} );
-            $ctx->run(@cfg);
-            $ctx->run( $meson, 'compile', '-C', $ctx->build_dir, '-j', $ctx->jobs );
-            $ctx->run( $meson, 'install', '-C', $ctx->build_dir );
-            return true;
-        }
-        if ( $d eq 'msbuild' ) {
-            $ctx = $ctx->_with_msvc_env() unless $ctx->cmd_runner;
-            my $msbuild = $ctx->tool_bin('msbuild') // 'msbuild';
-            my $cfg     = $opts{build_type}         // ( $ctx->is_debug ? 'Debug' : 'Release' );
-            my $plat    = $abi->cmake_arch;
-            my @extra   = ( $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
-            my $sln     = $opts{project} // $src_meta->{project};
-            if ( !defined $sln && opendir( my $dh, $src_root ) ) {
-                my @slns = sort grep { /\.sln\z/i && -f File::Spec->catfile( $src_root, $_ ) } readdir($dh);
-                closedir($dh);
-                $sln = $slns[0] if @slns;
-            }
-            my @cmd = ( $msbuild, ( defined($sln) ? ($sln) : () ), '/m:' . $ctx->jobs, "/p:Configuration=$cfg", "/p:Platform=$plat", @extra );
-            $ctx->run_in( $src_root, @cmd );
-            return true;
-        }
-        if ( $d eq 'ninja' ) {
-            $ctx = ctx_with_env_flags( $ctx, %opts );
-            $ctx = $ctx->_with_msvc_env() unless $ctx->cmd_runner;
-            $ctx = $ctx->_with_zig_cc()   unless $ctx->cmd_runner;
-            my $ninja = $ctx->tool_bin('ninja') // 'ninja';
-            my @extra = ( $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
-            $ctx->run_in( $src_root, $ninja, '-j', $ctx->jobs, @extra );
-            unless ( $src_meta->{no_install} || $opts{no_install} ) {
-                my $inst_ctx = $ctx->_with_driver_opts( env => { DESTDIR => $ctx->stage_dir } );
-                $inst_ctx->run_in( $src_root, $ninja, 'install' );
-            }
-            return true;
-        }
-        if ( $d eq 'xmake' ) {
-            $ctx = ctx_with_env_flags( $ctx, %opts );
-            $ctx = $ctx->_with_msvc_env() unless $ctx->cmd_runner;
-            my $xmake = $ctx->tool_bin('xmake') // 'xmake';
-            my $mode  = $ctx->is_debug  ? 'debug'  : 'release';
-            my $kind  = $ctx->is_shared ? 'shared' : 'static';
-            my @cfg   = ( $xmake, 'f', '-y', '-p', $abi->xrepo_plat, '-a', $abi->xrepo_arch, '-m', $mode, '-k', $kind );
-            push @cfg, '--sdk=' . $abi->sysroot if defined $abi->sysroot;
-            push @cfg, $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} );
-            $ctx->run_in( $src_root, @cfg );
-            $ctx->run_in( $src_root, $xmake, '-j', $ctx->jobs );
-            $ctx->run_in( $src_root, $xmake, 'install', '-y', '-o', $ctx->stage_dir );
-            return true;
-        }
-        if ( $d eq 'zig' ) {
-            my $opt = $ctx->is_debug ? 'Debug' : 'ReleaseFast';
-            my @cmd = ( $ctx->tool_bin('zig') // 'zig', 'build', '--prefix', $ctx->stage_dir, "-Doptimize=$opt" );
-            push @cmd, '-Dtarget=' . zig_target_for($abi) if $ctx->is_cross;
-            push @cmd, $self->_eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} );
-            $ctx->run_in( $src_root, @cmd );
-            return true;
-        }
-=cut
-
+        #
         die "Unknown build driver '$driver_name'\n";
     }
 

@@ -119,8 +119,7 @@ Defaults to C<[]>.
     $mk->run_all( $ctx, { OPTIM => '-O2' }, no_install => false );
 
 Applies compiler/linker environment flags (plus C<MSVC> / C<zig cc> environments when needed) and runs C<build()>,
-followed by C<install()> unless C<no_install> is true (in C<%opts> or on C<< $ctx->source >>). Returns true on
-success.
+followed by C<install()> unless C<no_install> is true (in C<%opts> or on C<< $ctx->source >>). Returns true on success.
 
 Expected parameters:
 

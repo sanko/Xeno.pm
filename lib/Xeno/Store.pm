@@ -292,7 +292,7 @@ class Xeno::Store v0.0.1 {
         return \%dirs;
     }
     my sub _rewrite_stage_paths ( $content, $stage_dir, $slot_dir ) {
-        my @parts = grep { length } split m{[/\\]+}, $stage_dir;
+        my @parts = grep {length} split m{[/\\]+}, $stage_dir;
         return $content unless @parts;
         my $re  = join '[\\\\/]', map { quotemeta($_) } @parts;
         my $fwd = $slot_dir;
@@ -301,7 +301,6 @@ class Xeno::Store v0.0.1 {
         $content =~ s{($re)}{ $seen = 1; index($1, '\\') >= 0 ? $slot_dir : $fwd }ge;
         return $seen ? $content : undef;
     }
-
     my sub _fixup_slot_paths ( $stage_dir, $slot_dir ) {
         for my $sub ( 'bin', 'Scripts', '' ) {
             my $d = $sub eq '' ? $stage_dir : File::Spec->catdir( $stage_dir, $sub );
@@ -339,13 +338,13 @@ class Xeno::Store v0.0.1 {
                 }
             }
         }
-        my $stage_re = join '[\\\\/]', map { quotemeta($_) } grep { length } split m{[/\\]+}, $stage_dir;
+        my $stage_re = join '[\\\\/]', map { quotemeta($_) } grep {length} split m{[/\\]+}, $stage_dir;
         return unless length $stage_re;
         find(
             {   no_chdir => 1,
                 wanted   => sub {
                     return unless -f $_ && !-l $_;
-                    return if index( $_, File::Spec->catdir( '.xeno' ) ) >= 0;
+                    return if index( $_, File::Spec->catdir('.xeno') ) >= 0;
                     my $content = eval { Xeno::Util::read_bytes($_) } // return;
                     return if length($content) > 8 * 1024 * 1024 || index( $content, "\0" ) >= 0;
                     return unless $content =~ /$stage_re/;
