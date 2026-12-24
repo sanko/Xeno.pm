@@ -38,12 +38,11 @@ $xeno->lock( 'zlib@^1.3', file => 'xeno.lock' );
 
 `Xeno` is the front door to a pure perl package manager.
 
-It finds, builds, and tracks libraries, headers, and build
-tools across local xenofiles, cached store slots, your host OS, and external ecosystems (`xrepo`, `vcpkg`, `conan`,
-`conda`, `github`, `nuget`, `cargo`, `go`, `uv`, `npm`, `nix`, `scoop`, `alien`, and OS managers like `apt`,
-`brew`, `dnf`, `pacman`, `apk`, `zypper`, `pkg`, and `winget`). When something needs to be built, the work is done in
-an isolated sandbox and gives you back a [Xeno::Receipt](https://metacpan.org/pod/Xeno%3A%3AReceipt) with all the include dirs, linker flags, shared libraries,
-and environment tweaks already sorted out.
+It finds, builds, and tracks libraries, headers, and build tools across local xenofiles, cached store slots, your host
+OS, and external ecosystems (`xrepo`, `vcpkg`, `conan`, `conda`, `github`, `nuget`, `cargo`, `go`, `uv`,
+`npm`, `nix`, `scoop`, `alien`, and OS managers like `apt`, `brew`, `dnf`, `pacman`, `apk`, `zypper`, `pkg`,
+and `winget`). When something needs to be built, the work is done in an isolated sandbox and gives you back a
+[Xeno::Receipt](https://metacpan.org/pod/Xeno%3A%3AReceipt) with all the include dirs, linker flags, shared libraries, and environment tweaks already sorted out.
 
 I've included a cli wrapper in `xeno` but there are two ways to call into `Xeno` from your own code:
 
@@ -167,8 +166,8 @@ own module if you ever want the full story:
 
     When you ask for a package without naming a provider, Xeno checks local and synced xenofiles first (still reusing a
     matching system package or store slot when allowed, unless `no_system` is set or you asked for `xeno::`/`dist::`).
-    If there's no xenofile, it checks your store, then probes the host system, and finally tries `fallback_providers` (which
-    defaults to `['xrepo']`). Build-time tools (`requires_tool`) always resolve for `host_abi`, even when you're
+    If there's no xenofile, it checks your store, then probes the host system, and finally tries `fallback_providers`
+    (which defaults to `['xrepo']`). Build-time tools (`requires_tool`) always resolve for `host_abi`, even when you're
     cross-compiling libraries for `target_abi`, and Xeno can auto-bootstrap missing tools like `cmake`, `ninja`, `uv`,
     `micromamba`, or `xmake` if needed.
 
@@ -201,8 +200,8 @@ own module if you ever want the full story:
 - **Sandboxed Builds & the Store** ([Xeno::Build](https://metacpan.org/pod/Xeno%3A%3ABuild), [Xeno::Store](https://metacpan.org/pod/Xeno%3A%3AStore))
 
     Every build runs in a fresh `.work/` staging directory and gets promoted atomically into a content-addressed slot
-    under the store (keyed by package name, version, ABI, and a SHA-256 digest of the xenofile hash, options, and dependency
-    digests). Stored receipts rewrite their install prefix to `${prefix}`, which makes slots relocatable for
+    under the store (keyed by package name, version, ABI, and a SHA-256 digest of the xenofile hash, options, and
+    dependency digests). Stored receipts rewrite their install prefix to `${prefix}`, which makes slots relocatable for
     `export_package()`, `import_package()`, and binary caches. Roots installed with `install()` get pinned in `.roots/`
     so `xeno gc` keeps them and everything they depend on while sweeping orphaned builds.
 
