@@ -380,11 +380,39 @@ class Xeno::Fetch v0.0.1 {
         return \%modes;
     }
 
+    method _extract_zip_external ( $archive, $dest_dir, $strip, $exclude_res = [] ) {
+        my $has_ex  = $exclude_res && @$exclude_res;
+        my $tmp_dir = ( $strip > 0 || $has_ex ) ? "$dest_dir.xeno-zip.$$." . ( ++$TMP_SEQ ) : $dest_dir;
+        Xeno::Util::ensure_dir($tmp_dir);
+        my $ok = false;
+        if ( my $unzip = find_bin( 'unzip', $os ) ) {
+            $ok = ( system( $unzip, '-q', '-o', $archive, '-d', $tmp_dir ) == 0 );
+        }
+        if ( !$ok && ( my $sevenz = find_bin( '7z', $os ) // find_bin( '7za', $os ) ) ) {
+            $ok = ( system( $sevenz, 'x', '-y', "-o$tmp_dir", $archive ) == 0 );
+        }
+        if ( !$ok && ( my $tar = find_bin( 'tar', $os ) ) ) {
+            $ok = ( system( $tar, '-xf', $archive, '-C', $tmp_dir ) == 0 );
+        }
+        if ( !$ok ) {
+            File::Path::remove_tree($tmp_dir) if $tmp_dir ne $dest_dir && -d $tmp_dir;
+            return undef;
+        }
+        _strip_and_move( $tmp_dir, $dest_dir, $strip, $exclude_res ) if $tmp_dir ne $dest_dir;
+        return ();
+    }
+
     method _extract_zip ( $archive, $dest_dir, $strip, $exclude_res = [] ) {
-        my $u     = IO::Uncompress::Unzip->new($archive) or die "Failed to open zip archive '$archive': $UnzipError\n";
+        my $u = IO::Uncompress::Unzip->new($archive);
+        if ( !defined $u ) {
+            my $fb = $self->_extract_zip_external( $archive, $dest_dir, $strip, $exclude_res );
+            return @$fb if defined $fb;
+            die "Failed to open zip archive '$archive': $UnzipError\n";
+        }
         my $modes = Xeno::Util::is_windows_os($os) ? {} : read_zip_unix_modes($archive);
         my @extracted;
         my $status = 1;
+        my $err_msg;
         while ( $status > 0 ) {
             my $hdr      = $u->getHeaderInfo() // last;
             my $raw_name = $hdr->{Name};
@@ -402,20 +430,25 @@ class Xeno::Fetch v0.0.1 {
                         my $buf;
                         while (1) {
                             my $n = $u->read( $buf, 65536 );
-                            die "Zip read error in '$archive': $UnzipError\n" if !defined($n) || $n < 0;
-                            last                                              if $n == 0;
+                            if ( !defined($n) || $n < 0 ) { $err_msg = "Zip read error in '$archive': $UnzipError\n"; last; }
+                            last if $n == 0;
                             print {$fh} $buf;
                         }
-                        close $fh or die "Failed to close '$out': $!\n";
-                        if ( !Xeno::Util::is_windows_os($os) && defined( my $m = $modes->{$raw_name} ) ) {
-                            chmod( $m, $out );
-                        }
+                        close $fh;
+                        last                               if defined $err_msg;
+                        chmod( $modes->{$raw_name}, $out ) if !Xeno::Util::is_windows_os($os) && defined $modes->{$raw_name};
                         push @extracted, $rel;
                     }
                 }
             }
             $status = $u->nextStream();
-            die "Zip stream error in '$archive': $UnzipError\n" if $status < 0;
+            if ( $status < 0 ) { $err_msg = "Zip stream error in '$archive': $UnzipError\n"; last; }
+        }
+        $u->close();
+        if ( defined $err_msg ) {
+            my $fb = $self->_extract_zip_external( $archive, $dest_dir, $strip, $exclude_res );
+            return @$fb if defined $fb;
+            die $err_msg;
         }
         return @extracted;
     }
