@@ -319,9 +319,10 @@ class Xeno::Store v0.0.1 {
         return \%dirs;
     }
     my sub _rewrite_stage_paths ( $content, $stage_dir, $slot_dir ) {
+        my $lead  = ( $stage_dir =~ m{\A([/\\])} ) ? '[\\\\/]' : '';
         my @parts = grep {length} split m{[/\\]+}, $stage_dir;
         return $content unless @parts;
-        my $re  = join '[\\\\/]', map { quotemeta($_) } @parts;
+        my $re  = $lead . join( '[\\\\/]', map { quotemeta($_) } @parts );
         my $fwd = $slot_dir;
         $fwd =~ s{\\}{/}g;
         my $seen = 0;
@@ -365,7 +366,10 @@ class Xeno::Store v0.0.1 {
                 }
             }
         }
-        my $stage_re = join '[\\\\/]', map { quotemeta($_) } grep {length} split m{[/\\]+}, $stage_dir;
+        my $lead  = ( $stage_dir =~ m{\A([/\\])} ) ? '[\\\\/]' : '';
+        my @parts = grep {length} split m{[/\\]+}, $stage_dir;
+        return unless @parts;
+        my $stage_re = $lead . join( '[\\\\/]', map { quotemeta($_) } @parts );
         return unless length $stage_re;
         find(
             {   no_chdir => 1,
