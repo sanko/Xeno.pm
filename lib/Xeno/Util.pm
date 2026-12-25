@@ -13,8 +13,9 @@ package Xeno::Util v0.0.1 {
         environment => [
             qw[is_windows_os detect_jobs find_in_env_path quote_flag default_cache_dir capture_cmd is_subhost git_windows_on_cygwin git_path_for_cmd git_url_for_cmd win_short_path]
         ],
-        file =>
-            [qw[find_bin copy copy_tree ensure_dir ensure_parent_dir find merge_move_tree remove_tree read_bytes write_bytes read_text write_text]],
+        file => [
+            qw[find_bin copy copy_file copy_tree ensure_dir ensure_parent_dir find merge_move_tree remove_tree read_bytes write_bytes read_text write_text]
+        ],
         json     => [qw[json_codec encode_json decode_json read_json write_json]],
         list     => [qw[dedup_first dedup_last]],
         equality => [qw[values_equal]]
@@ -103,6 +104,10 @@ package Xeno::Util v0.0.1 {
         return $flag unless $flag =~ /[\s"]/;
         my $escaped = $flag =~ s/"/\\"/gr;
         return qq{"$escaped"};
+    }
+
+    sub copy_file ( $src, $dst ) {
+        return copy( $src, $dst );
     }
 
     sub copy_tree ( $src, $dst ) {

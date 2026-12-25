@@ -68,7 +68,7 @@ class Xeno::Recipe v0.0.1 {
     our %_PRELOADED;
     my %VALID_KINDS       = map { $_ => true } qw[library header_only binary toolchain meta];
     my %VALID_OPT_TYPES   = map { $_ => true } qw[bool tristate enum path string];
-    my %PREREQ_OPT_KEYS   = map { $_ => true } qw[when private configs opts with without version];
+    my %PREREQ_OPT_KEYS   = map { $_ => true } qw[when private configs opts with without version components];
     my %BUILTIN_OPT_TYPES = ( pic => 'bool', lto => 'bool', asan => 'bool', vs_runtime => 'string', runtimes => 'string' );
     ADJUST {
         die "Recipe 'name' must be a non-empty string\n" unless defined $name && $name =~ /\S/;
@@ -633,10 +633,11 @@ class Xeno::Recipe v0.0.1 {
                     }
                     for my $s (@specs) {
                         my %ov;
-                        $ov{opts}    = $opts{configs} // $opts{opts} if defined( $opts{configs} ) || defined( $opts{opts} );
-                        $ov{with}    = $opts{with}                   if defined $opts{with};
-                        $ov{without} = $opts{without}                if defined $opts{without};
-                        $ov{version} = $opts{version}                if defined $opts{version};
+                        $ov{opts}       = $opts{configs} // $opts{opts} if defined( $opts{configs} ) || defined( $opts{opts} );
+                        $ov{with}       = $opts{with}                   if defined $opts{with};
+                        $ov{without}    = $opts{without}                if defined $opts{without};
+                        $ov{version}    = $opts{version}                if defined $opts{version};
+                        $ov{components} = $opts{components}             if defined $opts{components};
                         my $parsed = $s isa Xeno::Spec ? ( %ov ? $s->with_overrides(%ov) : $s ) : Xeno::Spec->parse( $s, %ov );
                         push @{ $CURRENT_DEF->{prereqs} },
                             { type => $ptype, spec => $parsed, when => $opts{when}, private => ( $opts{private} ? true : false ) };

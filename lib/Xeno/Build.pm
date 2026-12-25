@@ -753,6 +753,22 @@ class Xeno::Build {
         return @deps;
     }
 
+    sub _collect_tool_receipts ( $root_key, $plan, $receipts ) {
+        my ( %seen, @tools, @queue );
+        for my $e ( ( $plan->{nodes}{$root_key}{edges} // [] )->@* ) {
+            next unless $e->{role} eq 'tool';
+            push @queue, $e->{key};
+        }
+        while ( my $tk = shift @queue ) {
+            next if $seen{$tk}++;
+            push @tools, $receipts->{$tk} if defined $receipts->{$tk};
+            for my $e ( ( $plan->{nodes}{$tk}{edges} // [] )->@* ) {
+                push @queue, $e->{key};
+            }
+        }
+        return @tools;
+    }
+
     method build_plan ( $plan, %opts ) {
         die "build_plan() expects a resolver plan hashref\n" unless ref($plan) eq 'HASH' && ref( $plan->{order} ) eq 'ARRAY';
         my $pin_roots         = exists $opts{pin_roots} ? $opts{pin_roots} : true;
@@ -772,7 +788,7 @@ class Xeno::Build {
                 return $node->{receipt};
             }
             my @dep_receipts  = _collect_dep_receipts( $key, $plan, \%receipts );
-            my @tool_receipts = map { $receipts{ $_->{key} } } grep { $_->{role} eq 'tool' } ( $node->{edges} // [] )->@*;
+            my @tool_receipts = _collect_tool_receipts( $key, $plan, \%receipts );
             if ( $action eq 'provider_install' ) {
                 $on_event->( 'start', $node, "installing via $node->{provider}" ) if $on_event;
                 die "No provider_installer configured for '$node->{provider}::$node->{name}'\n" unless defined $provider_installer;
