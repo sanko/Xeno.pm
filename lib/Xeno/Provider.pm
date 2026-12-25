@@ -312,7 +312,9 @@ class Xeno::Provider v0.0.1 {
                     if ( $old =~ m{[\\/]\.work[\\/]} || $old =~ /<launcher_dir>\\python\.exe/ ) {
                         my $hdir = dirname($hit);
                         my $py_rel
-                            = ( -f File::Spec->catfile( $hdir, 'python.exe' ) ) ? '<launcher_dir>\\python.exe' : '<launcher_dir>\\..\\python.exe';
+                            = ( -f File::Spec->catfile( $d, 'python.exe' ) )       ? '<launcher_dir>\\python.exe' :
+                            ( -f File::Spec->catfile( $stage_dir, 'python.exe' ) ) ? '<launcher_dir>\\..\\python.exe' :
+                            undef;
                         my $orig_len = length($old);
                         my $eol      = $3;
                         my $target   = '#!"' . $py_rel . '"' . $2;
