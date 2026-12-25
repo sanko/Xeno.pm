@@ -564,6 +564,11 @@ class Xeno::Recipe v0.0.1 {
                 _parse_url_args( $CURRENT_DEF->{url_aliases}, $CURRENT_DEF->{url_alias_order}, @args );
             };
             my $add_configs = sub ( $opt_name, @rest ) {
+                my $opt_when;
+                if ( @rest >= 2 && !ref( $rest[-2] ) && defined( $rest[-2] ) && $rest[-2] eq 'when' ) {
+                    $opt_when = pop @rest;
+                    pop @rest;
+                }
                 my $norm;
                 if ( @rest == 0 ) {
                     $norm = { type => 'bool', default => false };
@@ -578,6 +583,7 @@ class Xeno::Recipe v0.0.1 {
                     $norm = {@rest};
                 }
                 $norm->{description} //= $norm->{desc} if defined $norm->{desc};
+                $norm->{when}        //= $opt_when     if defined $opt_when;
                 $norm->{type}        //= builtin::is_bool( $norm->{default} ) ? 'bool' : 'string';
                 die "Invalid option type '$norm->{type}' for '$opt_name'\n" unless $VALID_OPT_TYPES{ $norm->{type} };
                 $CURRENT_DEF->{options}{$opt_name} = $norm;
@@ -1137,7 +1143,10 @@ class Xeno::Recipe v0.0.1 {
                 $out->{url} = "https://github.com/$github/releases/download/$tag/$asset";
             }
         }
-        $out->{git_url} //= $git_url if !defined $out->{url} && defined $out->{tag} && defined $git_url;
+        $out->{git_url} //= $git_url
+            if !defined $out->{url} &&
+            defined $git_url &&
+            ( defined $out->{tag} || defined $out->{ref} || defined $out->{commit} || defined $out->{branch} );
         return $out;
     }
 
