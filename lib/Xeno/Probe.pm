@@ -120,6 +120,8 @@ class Xeno::Probe v0.0.1 {
                 "$root/usr/lib64/pkgconfig", "$root/usr/lib/pkgconfig",
                 "$root/usr/share/pkgconfig"
                 );
+            push @dirs, "$root/usr/local/libdata/pkgconfig", "$root/usr/libdata/pkgconfig"
+                if $target_abi->os eq 'freebsd' || $target_abi->os eq 'dragonfly';
         }
         elsif ( $target_abi->is_mingw && defined $ENV{MINGW_PREFIX} && $ENV{MINGW_PREFIX} ne '' ) {
             push @dirs, File::Spec->catdir( $ENV{MINGW_PREFIX}, 'lib', 'pkgconfig' ), File::Spec->catdir( $ENV{MINGW_PREFIX}, 'share', 'pkgconfig' );
