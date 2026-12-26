@@ -42,3 +42,7 @@ eg/lib/*.pm
 TODO.md
 CMakeFiles/
 t/CMakeFiles/
+eg/Raylib
+xrepo/
+compile*.c
+docs/spec.md

@@ -9,36 +9,31 @@ use v5.40;
 use Xeno ':dsl';
 
 # Quick scripts and one-liners (uses the shared default instance)
-my $receipt = install( 'zlib@^1.3' );
+my $receipt = install('zlib@^1.3');
 say $receipt->cflags_string;
 say $receipt->libs_string;
 
 # Plug native libraries straight into ExtUtils::MakeMaker or Module::Build
-my %mm_args = xs_args( 'fmt@^11.0' );
-my %mb_args = mb_args( 'libsdl3@^3.4[+wayland,-x11]' );
+my %mm_args = xs_args('raylib');
+my %mb_args = mb_args('libsdl3');
 
 # Or pull requirements directly from x_xeno in META.json / MYMETA.json
-my %meta_mm = xs_args_from_meta( );
+my %meta_mm = xs_args_from_meta();
 
 # Grab shared library paths for Affix or even FFI::Platypus
-my @shared = ffi_libs( 'sqlite3' );
+my @shared = ffi_libs('sqlite3');
 
 # Or spin up an isolated session with your own store, xenofiles, or cross-ABI target
-my $xeno = Xeno->new(
-    target_abi  => Xeno::ABI->parse('linux-a64-gnu-libstdcxx-static'),
-    xeno_dirs => ['./xenofiles'],
-    no_system   => true
-);
-
-my $r = $xeno->install( 'zlib@^1.3' );
+my $xeno = Xeno->new( target_abi => Xeno::ABI->parse('linux-a64-gnu-libstdcxx-static'), xeno_dirs => ['./xenofiles'], no_system => true );
+my $r    = $xeno->install('zlib@^1.3');
 $xeno->lock( 'zlib@^1.3', file => 'xeno.lock' );
 ```
 
 # DESCRIPTION
 
-`Xeno` is the front door to a pure perl package manager.
+`Xeno` is the pure perl front door to your system's package managers.
 
-It finds, builds, and tracks libraries, headers, and build tools across local xenofiles, cached store slots, your host
+It finds, builds, and tracks libraries, headers, and tools across local xenofiles, cached store slots, your host
 OS, and external ecosystems (`xrepo`, `vcpkg`, `conan`, `conda`, `github`, `nuget`, `cargo`, `go`, `uv`,
 `npm`, `nix`, `scoop`, `alien`, and OS managers like `apt`, `brew`, `dnf`, `pacman`, `apk`, `zypper`, `pkg`,
 and `winget`). When something needs to be built, the work is done in an isolated sandbox and gives you back a
@@ -94,6 +89,8 @@ xeno providers --all                  # List available package providers
 xeno doctor                           # Diagnose compilers, tools, FFI, and store health
 xeno new mylib --github owner/mylib   # Scaffold a new xenofile
 ```
+
+Once installed, just type `xeno help` for more.
 
 # PACKAGE SPECS & VERSIONS
 
