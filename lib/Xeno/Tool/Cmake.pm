@@ -29,6 +29,7 @@ class Xeno::Tool::Cmake v0.0.2 {
     }
 
     method cmake_bin ($ctx) {
+        return '/usr/bin/cmake' if $^O eq 'cygwin' && -x '/usr/bin/cmake';
         return $ctx->tool_bin('cmake') // 'cmake';
     }
 
