@@ -292,7 +292,10 @@
       ".tidyallrc",
       ".gitignore",
       ".clang-format",
-      ".github/**"
+      ".github/**",
+      "docs/**",
+      "eg/Raylib/**",
+      "TODO.md"
    ],
    "x_plugins" : [
       "GitHubActions"
