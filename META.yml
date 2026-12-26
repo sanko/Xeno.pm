@@ -205,7 +205,10 @@ provides:
 requires:
   Data::Dump: '0'
 resources:
+  bugtracker: https://github.com/sanko/Xeno.pm/issues
+  homepage: https://github.com/sanko/Xeno.pm
   license: http://www.perlfoundation.org/artistic_license_2_0
+  repository: git://github.com/sanko/Xeno.pm.git
 version: v0.0.2
 x_custom_builder: 0
 x_ignore:

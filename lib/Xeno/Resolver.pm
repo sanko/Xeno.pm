@@ -741,6 +741,7 @@ class Xeno::Resolver v0.0.2 {
                 ) :
                 undef;
             my @cands = $xenofile->matching_versions( $con, $probe_ctx );
+            @cands = ('0.0.0') if !@cands && !$xenofile->available_versions && !defined($con);
             die "No matching version found in xenofile '$name'" . ( defined($con) ? " for constraint '$con'" : '' ) . "\n" unless @cands;
             my $chosen_ver;
             if ( defined( my $pin_v = $pinned_versions->{ $req->{key} } ) ) {
