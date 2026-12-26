@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno v0.0.2 {
+class Xeno v0.0.3 {
     use builtin qw[blessed weaken];
     use Exporter;
     use Xeno::ABI;

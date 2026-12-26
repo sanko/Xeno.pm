@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Tool::Autotools v0.0.2 {
+class Xeno::Tool::Autotools v0.0.3 {
     use File::Basename qw[basename dirname];
     use File::Find;
     use File::Path qw[make_path];

@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[builtin];
 #
-package xenofile v0.0.2 {
+package xenofile v0.0.3 {
     use Digest::SHA    qw[sha256_hex];
     use File::Basename qw[basename dirname];
     use File::Spec;

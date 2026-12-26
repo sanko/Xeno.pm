@@ -1,6 +1,6 @@
 use v5.40;
 use experimental qw[class builtin];
-class Xeno::Lockfile v0.0.2 {
+class Xeno::Lockfile v0.0.3 {
     use Digest::SHA qw[sha256_hex];
     use Xeno::ABI;
     use Xeno::Probe;

@@ -285,10 +285,18 @@
    },
    "release_status" : "stable",
    "resources" : {
+      "bugtracker" : {
+         "web" : "https://github.com/sanko/Xeno.pm/issues"
+      },
+      "homepage" : "https://github.com/sanko/Xeno.pm",
       "license" : [
          "http://www.perlfoundation.org/artistic_license_2_0"
       ],
-      "repository" : {}
+      "repository" : {
+         "type" : "git",
+         "url" : "git://github.com/sanko/Xeno.pm.git",
+         "web" : "https://github.com/sanko/Xeno.pm"
+      }
    },
    "version" : "v0.0.2",
    "x_custom_builder" : 0,

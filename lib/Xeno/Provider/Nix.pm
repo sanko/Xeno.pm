@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Provider::Nix v0.0.2 : isa(Xeno::Provider::System) {
+class Xeno::Provider::Nix v0.0.3 : isa(Xeno::Provider::System) {
     use File::Spec;
     use Xeno::Provider;
     use Xeno::Provider::System;

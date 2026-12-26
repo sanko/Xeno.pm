@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Provider::Go v0.0.2 : isa(Xeno::Provider) {
+class Xeno::Provider::Go v0.0.3 : isa(Xeno::Provider) {
     use Config qw[%Config];
     use Cwd;
     use File::Basename qw[dirname];

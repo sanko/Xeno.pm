@@ -1,6 +1,6 @@
 use v5.40;
 use experimental qw[class builtin];
-class Xeno::Tool::Cmake v0.0.2 {
+class Xeno::Tool::Cmake v0.0.3 {
     use File::Spec;
     use Xeno::Util qw[find_in_env_path];
     my sub norm_opt_list ($v) {
@@ -29,6 +29,7 @@ class Xeno::Tool::Cmake v0.0.2 {
     }
 
     method cmake_bin ($ctx) {
+        return '/usr/bin/cmake' if $^O eq 'cygwin' && -x '/usr/bin/cmake';
         return $ctx->tool_bin('cmake') // 'cmake';
     }
 
@@ -59,7 +60,15 @@ class Xeno::Tool::Cmake v0.0.2 {
                 die "Required build tool 'cmake' is not installed or not on PATH$hint\n";
             }
         }
-        my $cmake  = $self->cmake_bin($ctx);
+        my $cmake = $self->cmake_bin($ctx);
+        if ( $^O eq 'cygwin' && $cmake =~ m{\A/cygdrive/}i ) {
+            if ( !grep {/\A-DCMAKE_C_COMPILER=/} @extra_args && defined( my $gcc = find_in_env_path( 'gcc.exe', $ctx->env, $ctx->host_abi ) ) ) {
+                push @extra_args, '-DCMAKE_C_COMPILER=' . to_cmake_path( $gcc, $cmake );
+            }
+            if ( !grep {/\A-DCMAKE_CXX_COMPILER=/} @extra_args && defined( my $gxx = find_in_env_path( 'g++.exe', $ctx->env, $ctx->host_abi ) ) ) {
+                push @extra_args, '-DCMAKE_CXX_COMPILER=' . to_cmake_path( $gxx, $cmake );
+            }
+        }
         my $s_path = to_cmake_path( $src_root,       $cmake );
         my $b_path = to_cmake_path( $ctx->build_dir, $cmake );
         my $p_path = to_cmake_path( $ctx->stage_dir, $cmake );
