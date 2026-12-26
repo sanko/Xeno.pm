@@ -97,22 +97,23 @@ class Xeno::Tool::Autotools v0.0.1 {
     method _touch_timestamps ($src_root) {
         my $configure = File::Spec->catfile( $src_root, 'configure' );
         return unless -f $configure;
-
-        my $now  = time();
-        my $past = $now - 7200;
+        my $now       = time();
+        my $past      = $now - 7200;
         my %generated = map { $_ => true } qw[configure aclocal.m4 config.h.in config.in.h stamp-h.in stamp-h2.in Makefile.in];
         File::Find::find(
-            {   no_chdir => 1,
-                preprocess => sub { grep { $_ !~ /\A(?:\.git|\.svn|\.hg)\z/ } @_ },
-                wanted   => sub {
+            {   no_chdir   => 1,
+                preprocess => sub {
+                    grep { $_ !~ /\A(?:\.git|\.svn|\.hg)\z/ } @_;
+                },
+                wanted => sub {
                     my $p = $File::Find::name;
                     return unless -f $p;
                     my $base = basename($p);
                     if ( $generated{$base} ) {
                         utime( $now, $now, $p );
                     }
-                    elsif ( $base =~ /\A(?:configure\.ac|configure\.in|Makefile\.am|acinclude\.m4)\z/
-                        || ( $base =~ /\.m4\z/ && $p =~ m{[/\\]m4[/\\]} ) ) {
+                    elsif ( $base =~ /\A(?:configure\.ac|configure\.in|Makefile\.am|acinclude\.m4)\z/ ||
+                        ( $base =~ /\.m4\z/ && $p =~ m{[/\\]m4[/\\]} ) ) {
                         utime( $past, $past, $p );
                     }
                 }
