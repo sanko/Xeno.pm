@@ -123,13 +123,13 @@ class Xeno::Probe v0.0.3 {
             my @multis   = $self->_linux_multiarch_tuples;
             push @dirs, ( map {"$root/usr/local/lib/$_/pkgconfig"} @multis ), "$root/usr/local/lib/pkgconfig", "$root/usr/local/share/pkgconfig",
                 ( map {"$root/usr/lib/$_/pkgconfig"} @multis ), "$root/usr/lib64/pkgconfig", "$root/usr/lib/pkgconfig", "$root/usr/share/pkgconfig";
-            push @dirs, "$root/usr/X11R7/lib/pkgconfig", "$root/usr/X11R7/share/pkgconfig" if $target_abi->os eq 'netbsd';
-            push @dirs, "$root/usr/X11R6/lib/pkgconfig", "$root/usr/X11R6/share/pkgconfig" if $target_abi->os eq 'openbsd';
+            push @dirs, "$root/usr/X11R7/lib/pkgconfig",    "$root/usr/X11R7/share/pkgconfig" if $target_abi->os eq 'netbsd';
+            push @dirs, "$root/usr/X11R6/lib/pkgconfig",    "$root/usr/X11R6/share/pkgconfig" if $target_abi->os eq 'openbsd';
+            push @dirs, "$root/usr/local/lib/64/pkgconfig", "$root/usr/lib/64/pkgconfig"      if $target_abi->is_sunos;
         }
         elsif ( $target_abi->is_mingw && defined $ENV{MINGW_PREFIX} && $ENV{MINGW_PREFIX} ne '' ) {
             push @dirs, File::Spec->catdir( $ENV{MINGW_PREFIX}, 'lib', 'pkgconfig' ), File::Spec->catdir( $ENV{MINGW_PREFIX}, 'share', 'pkgconfig' );
         }
-        push @dirs, "$root/usr/local/lib/64/pkgconfig", "$root/usr/lib/64/pkgconfig" if $target_abi->is_sunos;
         return Xeno::Util::dedup_first(@dirs);
     }
 
