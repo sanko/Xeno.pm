@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Provider::Github v0.0.2 : isa(Xeno::Provider) {
+class Xeno::Provider::Github v0.0.3 : isa(Xeno::Provider) {
     use File::Basename qw[basename];
     use File::Copy qw[copy];
     use File::Path qw[make_path remove_tree];

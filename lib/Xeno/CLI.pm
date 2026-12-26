@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::CLI v0.0.2 {
+class Xeno::CLI v0.0.3 {
     use Encode;
     use Getopt::Long   qw[GetOptionsFromArray :config no_auto_abbrev no_ignore_case pass_through];
     use File::Basename qw[basename];

@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Tool::Cargo v0.0.2 {
+class Xeno::Tool::Cargo v0.0.3 {
     use File::Copy qw[copy];
     use File::Path qw[make_path];
     use File::Spec;

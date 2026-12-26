@@ -1,6 +1,6 @@
 use v5.40;
 use experimental qw[class builtin];
-class Xeno::Fetch v0.0.2 {
+class Xeno::Fetch v0.0.3 {
     use Archive::Tar;
     use Digest::SHA;
     use File::Basename qw[basename dirname];

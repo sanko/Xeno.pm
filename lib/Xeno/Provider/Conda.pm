@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Provider::Conda v0.0.2 : isa(Xeno::Provider) {
+class Xeno::Provider::Conda v0.0.3 : isa(Xeno::Provider) {
     use File::Spec;
     use Xeno::ABI;
     use Xeno::Provider;

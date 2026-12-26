@@ -1,6 +1,6 @@
 use v5.40;
 use experimental 'class';
-class Xeno::Version::Constraint v0.0.2 {
+class Xeno::Version::Constraint v0.0.3 {
     use overload
         '""' => sub ( $self, @ ) { $self->raw },
     fallback => true;

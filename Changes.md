@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Allow unversioned (meta) xenofiles
+- Allow unversioned xenofiles
+- Some platform fixes (not enough but some...)
 
 ## [v0.0.2] - 2026-12-26
 

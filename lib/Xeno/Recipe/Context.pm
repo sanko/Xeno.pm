@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Recipe::Context v0.0.2 {
+class Xeno::Recipe::Context v0.0.3 {
     use Config qw[%Config];
     use File::Basename;
     use File::Spec;

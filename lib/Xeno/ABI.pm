@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::ABI v0.0.2 {
+class Xeno::ABI v0.0.3 {
     use Config;
     use overload
         '""' => sub ( $self, @ ) { $self->abi_key },

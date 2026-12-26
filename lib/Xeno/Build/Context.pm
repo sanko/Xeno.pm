@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Build::Context v0.0.2 {
+class Xeno::Build::Context v0.0.3 {
     use Config qw[%Config];
     use Cwd;
     use File::Path qw[make_path remove_tree];

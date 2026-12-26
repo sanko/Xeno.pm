@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Repo v0.0.2 {
+class Xeno::Repo v0.0.3 {
     use File::Basename qw[basename];
     use File::Path qw[make_path remove_tree];
     use File::Spec;
