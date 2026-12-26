@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Store v0.0.1 {
+class Xeno::Store v0.0.2 {
     use Archive::Tar ();
     use Digest::SHA    qw[sha256_hex];
     use Fcntl          qw[:flock];

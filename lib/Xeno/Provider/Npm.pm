@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Provider::Npm v0.0.1 : isa(Xeno::Provider) {
+class Xeno::Provider::Npm v0.0.2 : isa(Xeno::Provider) {
     use File::Basename qw[basename];
     use File::Path qw[make_path];
     use File::Spec;

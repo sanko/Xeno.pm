@@ -2,7 +2,7 @@ use v5.40;
 use utf8;
 use experimental qw[class];
 #
-class Xeno::UX v0.0.1 {
+class Xeno::UX v0.0.2 {
     use Scalar::Util ();
     #
     field $is_windows = ( $^O eq 'MSWin32' );

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- ...release to PAUSE from the nice and neat main branch and not the garbage filled dev branch, stupid.
+
 ### Added
 
 - Everything.

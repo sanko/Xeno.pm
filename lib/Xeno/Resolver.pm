@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Resolver v0.0.1 {
+class Xeno::Resolver v0.0.2 {
     use builtin qw[load_module];
     use Xeno::ABI;
     use Xeno::Capabilities;

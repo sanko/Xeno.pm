@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Capabilities v0.0.1 {
+class Xeno::Capabilities v0.0.2 {
     use Config qw[%Config];
     use File::Basename qw[dirname];
     use File::Spec;

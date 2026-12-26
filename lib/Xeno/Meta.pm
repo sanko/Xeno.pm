@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Meta {
+class Xeno::Meta v0.0.2 {
     use File::Basename qw[dirname];
     use File::Spec;
     use Xeno::ABI;

@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Tool::Meson v0.0.1 {
+class Xeno::Tool::Meson v0.0.2 {
     use File::Path qw[make_path];
     use File::Spec;
     use Xeno::Util;

@@ -1,6 +1,6 @@
 use v5.40;
 use experimental qw[builtin class];
-class Xeno::Spec v0.0.1 {
+class Xeno::Spec v0.0.2 {
     use builtin qw[blessed is_bool];
     use Xeno::Version ();
     use overload

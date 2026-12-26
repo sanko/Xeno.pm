@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[builtin];
 
-package Xeno::Util v0.0.1 {
+package Xeno::Util v0.0.2 {
     use Encode         qw[encode FB_CROAK];
     use Exporter       qw[import];
     use File::Basename qw[basename dirname];

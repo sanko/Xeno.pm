@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Build::Context {
+class Xeno::Build::Context v0.0.2 {
     use Config qw[%Config];
     use Cwd;
     use File::Path qw[make_path remove_tree];
@@ -685,5 +685,4 @@ class Xeno::Build::Context {
     }
     method has_ctypes   ( $types, %opts ) { $self->_has_types( false, $types, %opts ) }
     method has_cxxtypes ( $types, %opts ) { $self->_has_types( true,  $types, %opts ) }
-}
-1;
+} 1;

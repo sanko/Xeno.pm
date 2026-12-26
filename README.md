@@ -33,10 +33,10 @@ $xeno->lock( 'zlib@^1.3', file => 'xeno.lock' );
 
 `Xeno` is the pure perl front door to your system's package managers.
 
-It finds, builds, and tracks libraries, headers, and tools across local xenofiles, cached store slots, your host
-OS, and external ecosystems (`xrepo`, `vcpkg`, `conan`, `conda`, `github`, `nuget`, `cargo`, `go`, `uv`,
-`npm`, `nix`, `scoop`, `alien`, and OS managers like `apt`, `brew`, `dnf`, `pacman`, `apk`, `zypper`, `pkg`,
-and `winget`). When something needs to be built, the work is done in an isolated sandbox and gives you back a
+It finds, builds, and tracks libraries, headers, and tools across local xenofiles, cached store slots, your host OS,
+and external ecosystems (`xrepo`, `vcpkg`, `conan`, `conda`, `github`, `nuget`, `cargo`, `go`, `uv`, `npm`,
+`nix`, `scoop`, `alien`, and OS managers like `apt`, `brew`, `dnf`, `pacman`, `apk`, `zypper`, `pkg`, and
+`winget`). When something needs to be built, the work is done in an isolated sandbox and gives you back a
 [Xeno::Receipt](https://metacpan.org/pod/Xeno%3A%3AReceipt) with all the include dirs, linker flags, shared libraries, and environment tweaks already sorted out.
 
 I've included a cli wrapper in `xeno` but there are two ways to call into `Xeno` from your own code:

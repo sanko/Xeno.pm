@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Tool::Ninja v0.0.1 {
+class Xeno::Tool::Ninja v0.0.2 {
     use File::Spec;
     #
     my sub norm_opt_list ($v) {
