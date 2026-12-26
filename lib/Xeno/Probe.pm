@@ -129,6 +129,7 @@ class Xeno::Probe v0.0.2 {
         elsif ( $target_abi->is_mingw && defined $ENV{MINGW_PREFIX} && $ENV{MINGW_PREFIX} ne '' ) {
             push @dirs, File::Spec->catdir( $ENV{MINGW_PREFIX}, 'lib', 'pkgconfig' ), File::Spec->catdir( $ENV{MINGW_PREFIX}, 'share', 'pkgconfig' );
         }
+        push @dirs, "$root/usr/local/lib/64/pkgconfig", "$root/usr/lib/64/pkgconfig" if $target_abi->is_sunos;
         return Xeno::Util::dedup_first(@dirs);
     }
 
