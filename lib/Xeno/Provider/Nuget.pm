@@ -57,15 +57,15 @@ class Xeno::Provider::Nuget v0.0.1 : isa(Xeno::Provider) {
         my $url  = $info->metadata->{nupkg_url} // $info->env->{XENO_NUPKG_URL};
         my $rid  = nuget_rid_for($abi);
         return $self->install_staged(
-            name        => $spec->name,
-            version     => $ver,
-            kind        => 'library',
-            abi         => $abi,
-            options     => $spec->options,
-            recipe_hash => "nuget:$url",
-            homepage    => $info->homepage,
-            metadata    => { nupkg_url => $url },
-            builder     => sub ($work) {
+            name      => $spec->name,
+            version   => $ver,
+            kind      => 'library',
+            abi       => $abi,
+            options   => $spec->options,
+            xeno_hash => "nuget:$url",
+            homepage  => $info->homepage,
+            metadata  => { nupkg_url => $url },
+            builder   => sub ($work) {
                 my $stage_dir = $work->{stage};
                 $self->fetch->fetch_and_extract( $url, $stage_dir, format => 'zip' );
                 my ( @inc_dirs, @lib_dirs, @bin_dirs, @shared_libs, @static_libs );

@@ -137,15 +137,15 @@ class Xeno::Provider::Go v0.0.1 : isa(Xeno::Provider) {
             // die "Go module '" . $spec->to_string . "' not found" . ( defined($_last_error) && $_last_error ne '' ? ": $_last_error" : '' ) . "\n";
         my $tag = $info->metadata->{go_tag} // $info->env->{XENO_GO_TAG} // ( 'v' . $info->version );
         return $self->install_staged(
-            name        => $spec->name,
-            version     => $info->version,
-            kind        => 'binary',
-            abi         => $abi,
-            options     => $spec->options,
-            recipe_hash => "go:$tag",
-            homepage    => $info->homepage,
-            metadata    => { go_tag => $tag },
-            builder     => sub ($work) {
+            name      => $spec->name,
+            version   => $info->version,
+            kind      => 'binary',
+            abi       => $abi,
+            options   => $spec->options,
+            xeno_hash => "go:$tag",
+            homepage  => $info->homepage,
+            metadata  => { go_tag => $tag },
+            builder   => sub ($work) {
                 my $stage_dir = $work->{stage};
                 my $bin_dir   = File::Spec->catdir( $stage_dir, 'bin' );
                 make_path($bin_dir);

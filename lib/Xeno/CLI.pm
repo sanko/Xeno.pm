@@ -351,13 +351,13 @@ class Xeno::CLI v0.0.1 {
                     Command options (install):
                         --locked                Install strictly from lockfile (xeno.lock).
                         --lock, --lockfile=FILE Path to lockfile (default: xeno.lock).
-                        --strict / --no-strict  Verify recipe_hash matches lockfile (default: --strict).
+                        --strict / --no-strict  Verify xeno_hash matches lockfile (default: --strict).
                         --menu / --no-menu      Interactive feature toggle menu when TTY is attached.
                         --dry-run               Print resolution plan without building or installing.
                         -j, --parallel=N        Build independent dependency branches concurrently (POSIX).
                         --binary-cache=DIR|URL  Check local dir or HTTP/file binary cache before building.
                         --force                 Force reinstall/rebuild even when cached in store.
-                        --skip-test             Skip running recipe on_test verification hooks.
+                        --skip-test             Skip running xenofile on_test verification hooks.
                         --cflags/--ldflags/--libs/--ffi/--bin
                                                 Print projected flags or paths for installed roots.
                         --json                  Output receipt(s) as JSON.
@@ -469,7 +469,7 @@ class Xeno::CLI v0.0.1 {
                 summary => 'Clear download/repo caches or prune unreferenced store slots and work directories.',
                 body    => <<~'END'
                     Command options (clean):
-                        --cache                 Purge download, raw-recipe, and repo caches instead of store gc.
+                        --cache                 Purge download, raw-xenofile, and repo caches instead of store gc.
                         -n, --dry-run           Show what would be removed without deleting files.
                         --work                  Prune only stale .work/* staging directories.
                         --keep-latest           Keep the newest version of every installed package/ABI.
@@ -518,10 +518,10 @@ class Xeno::CLI v0.0.1 {
             },
             search => {
                 usage   => 'xeno search [options] [patterns...]',
-                summary => 'Search recipes and external providers (supports wildcards and provider::query).',
+                summary => 'Search xenofiles and external providers (supports wildcards and provider::query).',
                 body    => <<~'END'
                     Command options (search):
-                        -a, --all               Also query fallback providers even when recipes match.
+                        -a, --all               Also query fallback providers even when xenofiles match.
                         --json                  Output search results as JSON.
 
                     Examples:
@@ -607,7 +607,7 @@ class Xeno::CLI v0.0.1 {
             },
             test => {
                 usage   => 'xeno test [options] <spec>',
-                summary => 'Force a rebuild of a recipe-backed package and strictly execute its on_test hook.',
+                summary => 'Force a rebuild of a xenofile-backed package and strictly execute its on_test hook.',
                 spec    => 1,
                 body    => <<~'END'
                     Command options (test):
@@ -624,7 +624,7 @@ class Xeno::CLI v0.0.1 {
                 body    => <<~'END'
                     Command options (upgrade):
                         -n, --dry-run           Show available upgrades without building.
-                        --no-update             Skip syncing remote recipe repositories first.
+                        --no-update             Skip syncing remote xenofile repositories first.
                         -f, --force             Force rebuild even if version is already installed.
                         --skip-test             Skip running on_test verification hooks.
                         --json                  Output upgrade results as JSON.
@@ -649,7 +649,7 @@ class Xeno::CLI v0.0.1 {
             },
             repo => {
                 usage   => 'xeno repo <list|add|remove|sync> [args...]',
-                summary => 'Manage remote recipe repositories (aliases: add-repo, list-repo, rm-repo, update-repo, update).',
+                summary => 'Manage remote xenofile repositories (aliases: add-repo, list-repo, rm-repo, update-repo, update).',
                 body    => <<~'END'
                     Subcommands & aliases:
                         xeno repo list [--json]            (alias: list-repo)
@@ -675,7 +675,7 @@ class Xeno::CLI v0.0.1 {
             },
             new => {
                 usage   => 'xeno new <pkg-name> [options]',
-                summary => 'Scaffold a new recipe template (xenofile.pl).',
+                summary => 'Scaffold a new xenofile template (xenofile.pl).',
                 body    => <<~'END'
                     Command options (new):
                         --github=OWNER/REPO     Pre-populate GitHub archive/git URLs.
@@ -687,7 +687,7 @@ class Xeno::CLI v0.0.1 {
                         --desc=TEXT             Short package description.
                         --license=LIC           SPDX license identifier.
                         --out=PATH              Explicit output file path.
-                        --force                 Overwrite existing recipe file.
+                        --force                 Overwrite existing xenofile file.
 
                     Examples:
                         xeno new mylib --github owner/mylib --version 1.2.0 --license MIT
@@ -726,7 +726,7 @@ class Xeno::CLI v0.0.1 {
                 lock           Generate or update xeno.lock.
                 providers      List available package providers.
                 remove, rm     Remove the given packages.
-                repo           Manage remote recipe repositories.
+                repo           Manage remote xenofile repositories.
                 scan           Scan the given or all installed packages.
                 search         Search the given packages.
                 shell          Spawn an interactive shell with package environment active.
@@ -738,7 +738,7 @@ class Xeno::CLI v0.0.1 {
                 rm-repo        Remove the given remote repository.
                 update-repo    Update the local repositories from remote.
                 doctor         Check environment, compiler, tools, and store integrity.
-                new            Scaffold a new recipe file template.
+                new            Scaffold a new xenofile file template.
 
             END_MAIN
         $text
@@ -780,13 +780,10 @@ class Xeno::CLI v0.0.1 {
         return 0;
     }
     my sub _meta_overrides ( $session, $meta, $resolved ) {
-        my @dist_dirs  = ( $meta->base_dir, ( $session->dist_dirs ? $session->dist_dirs->@* : () ) );
-        my @dist_rdirs = ( ( defined( $resolved->{recipes_dir} ) && $resolved->{recipes_dir} ne '' ? ( $resolved->{recipes_dir} ) : () ) );
-        my @rdirs      = ( @dist_rdirs, ( defined( $session->recipe_dirs ) ? $session->recipe_dirs->@* : () ) );
-        return (
-            dist_dirs => \@dist_dirs,
-            ( @dist_rdirs ? ( dist_recipe_dirs => \@dist_rdirs ) : () ), ( @rdirs ? ( recipe_dirs => \@rdirs ) : () )
-        );
+        my @dist_dirs = ( $meta->base_dir, ( $session->dist_dirs ? $session->dist_dirs->@* : () ) );
+        my @dist_rdirs = ( ( defined( $resolved->{xeno_dir} ) && $resolved->{xeno_dir} ne '' ? ( $resolved->{xeno_dir} ) : () ) );
+        my @rdirs = ( @dist_rdirs, ( defined( $session->xeno_dirs ) ? $session->xeno_dirs->@* : () ) );
+        return ( dist_dirs => \@dist_dirs, ( @dist_rdirs ? ( dist_xeno_dirs => \@dist_rdirs ) : () ), ( @rdirs ? ( xeno_dirs => \@rdirs ) : () ) );
     }
 
     method cmd_install ( $session, @args ) {
@@ -881,8 +878,8 @@ class Xeno::CLI v0.0.1 {
         if ( $menu && $ux->is_interactive && @specs == 1 ) {
             my $root_key  = ( $plan->{roots} // [] )->[0];
             my $root_node = defined($root_key) ? $plan->{nodes}{$root_key} : undef;
-            if ( defined($root_node) && defined $root_node->{recipe} && %{ $root_node->{recipe}->options_spec } ) {
-                my $ospec = $root_node->{recipe}->options_spec;
+            if ( defined($root_node) && defined $root_node->{xeno} && %{ $root_node->{xeno}->options_spec } ) {
+                my $ospec = $root_node->{xeno}->options_spec;
                 my @tree_items;
                 for my $k ( sort keys %$ospec ) {
                     my $meta = $ospec->{$k};
@@ -914,8 +911,9 @@ class Xeno::CLI v0.0.1 {
         if ( $ux->is_interactive && !$flags->{force} && !$flags->{json} ) {
             $ux->task_reset();
             for my $k ( $plan->{order}->@* ) {
-                my $n = $plan->{nodes}{$k};
-                $ux->task_add( $n->{name}, "$n->{name}\@" . ( $n->{version} // 'latest' ) );
+                my $n   = $plan->{nodes}{$k};
+                my $tag = ( ( $n->{role} // 'target' ) eq 'tool' ) ? ' [tool]' : '';
+                $ux->task_add( $n->{key} // $n->{name}, "$n->{name}\@" . ( $n->{version} // 'latest' ) . $tag );
             }
             $built = $builder->build_plan(
                 $plan,
@@ -924,9 +922,16 @@ class Xeno::CLI v0.0.1 {
                 skip_test => $flags->{skip_test},
                 %plan_extra,
                 on_event => sub ( $event, $node, $detail = '' ) {
-                    if    ( $event eq 'start' ) { $ux->task_update( $node->{name}, 'run',  "[$detail]" ); }
-                    elsif ( $event eq 'pass' )  { $ux->task_update( $node->{name}, 'pass', $detail ); }
-                    elsif ( $event eq 'fail' )  { $ux->task_pause(); $ux->task_update( $node->{name}, 'fail', $detail ); }
+                    my $tid = $node->{key} // $node->{name};
+                    if    ( $event eq 'start' ) { $ux->task_update( $tid, 'run',  "[$detail]" ); }
+                    elsif ( $event eq 'pass' )  { $ux->task_update( $tid, 'pass', $detail ); }
+                    elsif ( $event eq 'fail' ) {
+                        $ux->task_pause();
+                        $ux->task_update( $tid, 'fail', $detail );
+                        $ux->task_render();
+                        $ux->task_finish();
+                        return;
+                    }
                     elsif ( $event eq 'log' ) {
                         $ux->task_log($detail);
                         if ( $detail eq 'building artifacts...' ) {
@@ -1023,9 +1028,9 @@ class Xeno::CLI v0.0.1 {
             $self->_out( "  -> provider:    " . ( $info->{provider} // '-' ) );
             $self->_out( "  -> installed:   " . ( $info->{installed} ? 'yes' : 'no' ) );
             $self->_out( "  -> driver:      " . $info->{driver} )     if defined $info->{driver};
-            $self->_out( "  -> installdir:  " . $info->{installdir} ) if defined $info->{installdir};
-            $self->_out( "  -> digest:      " . $r->{digest} )        if $r && defined $r->{digest};
-            $self->_out( "  -> recipe:      " . $info->{file} )       if defined $info->{file};
+            $self->_out( '  -> installdir:  ' . $info->{installdir} ) if defined $info->{installdir};
+            $self->_out( '  -> digest:      ' . $r->{digest} )        if $r && defined $r->{digest};
+            $self->_out( '  -> xenofile:    ' . $info->{file} )       if defined $info->{file};
             my $src_info = ref( $info->{source_info} ) eq 'HASH' ? $info->{source_info} : undef;
 
             if ( $src_info && defined $src_info->{url} ) {
@@ -1318,14 +1323,10 @@ class Xeno::CLI v0.0.1 {
         my $spec_opts = $parsed{spec_opts};
         my $json      = $parsed{flags}{json};
         die "Usage: xeno env [--shell sh|fish|pwsh|cmd] [--json] [options] <spec>...\n" unless @args;
-
-        if ( @args >= 2 && $args[1] !~ /[\@:\[]/ && $args[1] !~ /\A\+/ && $args[1] !~ /\A-/ ) {
-            my $spec = shift @args;
-            return $self->cmd_exec( $session, $spec, '--', @args );
-        }
         my $eff_ses = $self->_session_for( $session, $spec_opts );
         my ( undef, $merged, $delta ) = $eff_ses->env_for( \@args, $spec_opts->%* );
         my $chosen = $all_vars ? $merged : $delta;
+
         if ($json) {
             $self->_out( json_encode($chosen) );
             return 0;
@@ -1392,7 +1393,7 @@ class Xeno::CLI v0.0.1 {
             for my $item ( $g->{results}->@* ) {
                 my $nv = $item->{name} . ( defined( $item->{version} ) ? "-$item->{version}" : '' );
                 my $ds = defined( $item->{description} ) && $item->{description} ne '' ? ": $item->{description}" : '';
-                my $in = $item->{repo} // $item->{provider} // 'recipe';
+                my $in = $item->{repo} // $item->{provider} // 'xeno';
                 $self->_out("      -> $nv$ds (in $in)");
             }
         }
@@ -1459,7 +1460,7 @@ class Xeno::CLI v0.0.1 {
         for my $spec_str (@args) {
             my $info = $resolver->info( $spec_str, $spec_opts->%* );
             my $src  = $info->{source_info};
-            die "Cannot download '$spec_str': no source URL defined in recipe\n"
+            die "Cannot download '$spec_str': no source URL defined in xenofile\n"
                 unless ref($src) eq 'HASH' && ( defined( $src->{url} ) || defined( $src->{git_url} ) );
             if ( defined $src->{url} && !$fetcher->is_git_url( $src->{url} ) ) {
                 ( my $clean = $src->{url} ) =~ s/[?#].*\z//;
@@ -1818,9 +1819,9 @@ class Xeno::CLI v0.0.1 {
         $driver  //= ( defined $github ? 'cmake' : 'custom' );
         $version //= '1.0.0';
         if ( !defined $out_file ) {
-            if ( -d './recipes' ) {
+            if ( -d './xenofilexenofiles' ) {
                 my $shard = Xeno::Recipe->shard_for($name);
-                $out_file = File::Spec->catfile( 'recipes', $shard, $name, 'xenofile.pl' );
+                $out_file = File::Spec->catfile( 'xenofiles', $shard, $name, 'xenofile.pl' );
             }
             else {
                 $out_file = File::Spec->catfile( '.', "$name.pl" );
@@ -1829,13 +1830,13 @@ class Xeno::CLI v0.0.1 {
         if ( -f $out_file && !$force ) {
             die "Recipe file '$out_file' already exists. Pass --force to overwrite.\n";
         }
-        my $code = "use v5.40;\nuse File::Spec ();\nuse Xeno::Recipe;\n\n";
+        my $code = "use File::Spec ();\nuse xenofile;\n\n";
         $code .= "name '$name';\n";
-        $code .= "kind '$kind';\n"                                  if $kind ne 'library';
-        $code .= "description '" . ( $desc =~ s/'/\\'/gr ) . "';\n" if defined $desc;
-        $code .= "license '$license';\n"                            if defined $license;
-        $code .= "github '$github';\n"                              if defined $github;
-        $code .= "driver '$driver';\n"                              if defined $driver && $driver ne 'custom';
+        $code .= "kind '$kind';\n"                                         if $kind ne 'library';
+        $code .= "description '" . ( $desc =~ s/([\\'])/\\$1/gr ) . "';\n" if defined $desc;
+        $code .= "license '$license';\n"                                   if defined $license;
+        $code .= "github '$github';\n"                                     if defined $github;
+        $code .= "driver '$driver';\n"                                     if defined $driver && $driver ne 'custom';
         $code .= "\n";
 
         if ( defined $url ) {
@@ -1877,7 +1878,7 @@ class Xeno::CLI v0.0.1 {
         $code .= "};\n";
         Xeno::Util::ensure_parent_dir($out_file);
         Xeno::Util::write_text( $out_file, $code );
-        $self->_out( sprintf( "Created recipe template for '%s' -> %s", $name, $out_file ) );
+        $self->_out( sprintf( "Created xenofile template for '%s' -> %s", $name, $out_file ) );
         return 0;
     }
 
@@ -1934,8 +1935,12 @@ class Xeno::CLI v0.0.1 {
         my @targets = @args;
 
         if ( !@targets ) {
+            my $lib_ak = $eff_ses->target_abi->abi_key('library');
+            my $bin_ak = $eff_ses->target_abi->abi_key('binary');
             my %seen_spec;
             for my $rt ( $eff_ses->store->list_roots ) {
+                my $rak = $rt->{abi_key};
+                next if defined $rak && $rak ne '' && $rak ne 'noarch' && $rak ne $lib_ak && $rak ne $bin_ak;
                 my $sp = $rt->{spec} // $rt->{name} // next;
                 next if $seen_spec{$sp}++;
                 push @targets, $sp;
@@ -1946,7 +1951,7 @@ class Xeno::CLI v0.0.1 {
             return 0;
         }
         my @specs    = apply_spec_overrides( \@targets, $spec_opts );
-        my $resolver = $eff_ses->_make_resolver( $spec_opts->%* );
+        my $resolver = $eff_ses->_make_resolver( $spec_opts->%*, no_system => true );
         my $plan     = $resolver->plan(@specs);
         my @upgraded;
         if ($dry_run) {

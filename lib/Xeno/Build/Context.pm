@@ -12,20 +12,20 @@ class Xeno::Build::Context {
     #
     my $SNIPPET_SEQ = 0;
     #
-    field $abi        : param : reader;
-    field $host_abi   : param : reader //= Xeno::ABI->host_abi;
-    field $name       : param : reader;
-    field $version    : param : reader;
-    field $kind       : param : reader = 'library';
-    field $src_dir    : param : reader;
-    field $build_dir  : param : reader;
-    field $recipe_dir : param : reader = undef;
-    field $stage_dir  : param : reader;
-    field $prefix     : param : reader //= $stage_dir;
-    field $options    : param = {};
-    field $deps       : param = [];
-    field $tools      : param = [];
-    field $env        : param = {};
+    field $abi       : param : reader;
+    field $host_abi  : param : reader //= Xeno::ABI->host_abi;
+    field $name      : param : reader;
+    field $version   : param : reader;
+    field $kind      : param : reader = 'library';
+    field $src_dir   : param : reader;
+    field $build_dir : param : reader;
+    field $xeno_dir  : param : reader = undef;
+    field $stage_dir : param : reader;
+    field $prefix    : param : reader //= $stage_dir;
+    field $options   : param = {};
+    field $deps      : param = [];
+    field $tools     : param = [];
+    field $env       : param = {};
     field $syslinks = [];
     field $jobs       : param : reader = 1;
     field $cmd_runner : param : reader = undef;
@@ -80,6 +80,7 @@ class Xeno::Build::Context {
     method is_windows ()  { $abi->is_windows }
     method is_apple ()    { $abi->is_apple }
     method is_darwin ()   { $abi->os eq 'macosx' }
+    method is_macos()     { $self->is_darwin; }
     method is_bsd ()      { $abi->is_bsd }
     method is_posix ()    { $abi->is_posix }
     method is_mingw ()    { $abi->is_mingw }
@@ -264,10 +265,10 @@ class Xeno::Build::Context {
             version     => $version,
             kind        => $kind,
             src_dir     => $src_dir,
-            build_dir   => $opts{build_dir}  // $build_dir,
-            recipe_dir  => $opts{recipe_dir} // $recipe_dir,
-            stage_dir   => $opts{stage_dir}  // $stage_dir,
-            prefix      => $opts{prefix}     // $prefix,
+            build_dir   => $opts{build_dir} // $build_dir,
+            xeno_dir    => $opts{xeno_dir}  // $xeno_dir,
+            stage_dir   => $opts{stage_dir} // $stage_dir,
+            prefix      => $opts{prefix}    // $prefix,
             options     => $options,
             deps        => $deps,
             tools       => $tools,
@@ -300,50 +301,8 @@ class Xeno::Build::Context {
     }
 
     method _with_zig_cc ( $caps = undef, %opts ) {
-        return $self if defined($cmd_runner) && !defined($caps);
-        if ( !defined $caps ) {
-            require Xeno::Capabilities;
-            $caps = Xeno::Capabilities->new( host_abi => $host_abi, env => $env );
-        }
-        my $cc_info     = $caps->c_compiler;
-        my $cxx_info    = $caps->cxx_compiler;
-        my $use_zig_c   = !$opts{skip_c}   && ( ( $cc_info->{via}  // '' ) eq 'zig-cc' );
-        my $use_zig_cxx = !$opts{skip_cxx} && ( ( $cxx_info->{via} // '' ) eq 'zig-c++' );
-        return $self unless $use_zig_c || $use_zig_cxx;
-        my $shimdir = File::Spec->catdir( $build_dir, '.xeno-zig-cc' );
-        my %env_ov;
-
-        if ( $host_abi->is_windows ) {
-            if ($use_zig_c) {
-                my $zig = $cc_info->{tool};
-                my $bat = File::Spec->catfile( $shimdir, 'zig-cc.bat' );
-                Xeno::Util::write_bytes( $bat, "\@echo off\r\n\"$zig\" cc %*\r\n" );
-                $env_ov{CC} = $bat;
-            }
-            if ($use_zig_cxx) {
-                my $zig = $cxx_info->{tool};
-                my $bat = File::Spec->catfile( $shimdir, 'zig-cxx.bat' );
-                Xeno::Util::write_bytes( $bat, "\@echo off\r\n\"$zig\" c++ %*\r\n" );
-                $env_ov{CXX} = $bat;
-            }
-        }
-        else {
-            if ($use_zig_c) {
-                my $zig = $cc_info->{tool};
-                my $sh  = File::Spec->catfile( $shimdir, 'zig-cc' );
-                Xeno::Util::write_bytes( $sh, "#!/bin/sh\nexec \"$zig\" cc \"\$@\"\n" );
-                chmod 0755, $sh;
-                $env_ov{CC} = $sh;
-            }
-            if ($use_zig_cxx) {
-                my $zig = $cxx_info->{tool};
-                my $sh  = File::Spec->catfile( $shimdir, 'zig-cxx' );
-                Xeno::Util::write_bytes( $sh, qq[#!/bin/sh\nexec "$zig" c++ "\$@"\n] );
-                chmod 0755, $sh;
-                $env_ov{CXX} = $sh;
-            }
-        }
-        return %env_ov ? $self->_with_driver_opts( env => \%env_ov ) : $self;
+        require Xeno::Tool::Zig;
+        return Xeno::Tool::Zig->new->with_zig_cc( $self, $caps, %opts );
     }
 
     method cmake_install ( $configs = [], %opts ) {
@@ -420,6 +379,20 @@ class Xeno::Build::Context {
         }
         return ( \%snippets, \%opts );
     }
+    my sub _adapt_snippet_flag ( $flag, $cbuilder_msvc ) {
+        return $flag unless defined $flag;
+        if ($cbuilder_msvc) {
+            return "/std:$1" if $flag =~ /\A-std=(c\+\+\S+)\z/i;
+            return "/D$1"    if $flag =~ /\A-D(.+)\z/;
+            return "/I$1"    if $flag =~ /\A-I(.+)\z/;
+        }
+        else {
+            return "-std=$1" if $flag =~ /\A\/std:(c\+\+\S+)\z/i;
+            return "-D$1"    if $flag =~ /\A\/D(.+)\z/;
+            return "-I$1"    if $flag =~ /\A\/I(.+)\z/;
+        }
+        return $flag;
+    }
 
     method _check_snippets ( $is_cxx, @args ) {
         my ( $snippets, $opts ) = parse_snippet_args(@args);
@@ -434,7 +407,10 @@ class Xeno::Build::Context {
             }
             return true;
         }
-        return true if $self->is_cross && !$opts->{allow_cross};
+        my $perl_abi     = Xeno::ABI->perl_abi;
+        my $perl_is_msvc = ( $perl_abi->os eq 'windows' && $perl_abi->libc eq 'msvc' ) ? true : false;
+        my $abi_mismatch = $abi->os ne $perl_abi->os || $abi->arch ne $perl_abi->arch || ( $self->is_msvc != $perl_is_msvc );
+        return true if ( $self->is_cross || $abi_mismatch ) && !$opts->{allow_cross};
         #
         require Xeno::Capabilities;
         my $caps     = Xeno::Capabilities->new( host_abi => $host_abi, env => $env );
@@ -479,22 +455,27 @@ class Xeno::Build::Context {
         my @inc_dirs   = ( $effective->include_dirs, norm_args( $opts->{include_dirs} ) );
         my @comp_flags = (
             ( map { $is_msvc ? "/D$_" : "-D$_" } ( $effective->defines, norm_args( $opts->{defines} ) ) ),
-            $effective->cflags,
-            norm_args( $opts->{cflags} ),
-            norm_args( $opts->{cxflags} ),
-            ( $is_cxx ? norm_args( $opts->{cxxflags} ) : () )
+            ( $is_cxx ? () : ( $effective->cflags, norm_args( $opts->{cflags} ) ) ),
+            ( map { _adapt_snippet_flag( $_, $is_msvc ) } norm_args( $opts->{cxflags} ) ),
+            +( $is_cxx ? ( map { _adapt_snippet_flag( $_, $is_msvc ) } norm_args( $opts->{cxxflags} ) ) : () )
         );
         my $static_link = $self->is_static;
         my @link_flags  = (
             ( map {"-L$_"} $effective->lib_dirs ),
             $effective->link_flags_list( msvc => $is_msvc, static => $static_link, os => $host_os, rpath => ( !$is_msvc && $host_os ne 'windows' ) ),
+            ( ( !$is_msvc && $host_os eq 'windows' ) ? ('-mconsole') : () ),
             norm_args( $opts->{ldflags} )
         );
         my $work = File::Spec->catdir( $build_dir, "xeno-snippet-$$-" . ++$SNIPPET_SEQ );
         make_path($work);
         my $ok = eval {
             local %ENV = $effective->build_env( $env, os => $host_os )->%*;
-            my $cb = ExtUtils::CBuilder->new( quiet => !( $opts->{verbose} // false ) );
+            my %cb_args = ( quiet => !( $opts->{verbose} // false ) );
+            if ( $is_cxx && defined( my $ccf = $Config{ccflags} ) ) {
+                ( my $clean_ccf = $ccf ) =~ s/(?:\A|\s)-std=(?:c|gnu)\d+\b//g;
+                $cb_args{config} = { ccflags => $clean_ccf } if $clean_ccf ne $ccf;
+            }
+            my $cb = ExtUtils::CBuilder->new(%cb_args);
             if ($is_cxx) {
                 unless ( $cb->have_cplusplus ) {
                     die "check_cxxsnippets requires a working C++ compiler\n" if $strict_test || $opts->{strict};
@@ -509,13 +490,18 @@ class Xeno::Build::Context {
                     return 1;
                 }
             }
-            my $ext     = $is_cxx ? 'cpp' : 'c';
-            my $do_link = $opts->{link} // !( $opts->{compile_only} // false );
-            my $do_run  = $opts->{run}  // $opts->{tryrun} // false;
+            my $ext    = $is_cxx ? 'cpp' : 'c';
+            my $do_run = $opts->{run} // $opts->{tryrun} // false;
+
+            # Default to compile-only: most snippet checks don't define main(); link/run only when requested.
+            my $do_link    = $opts->{link} // ( $do_run ? true : !( $opts->{compile_only} // true ) );
+            my @extra_incs = ref( $opts->{includes} ) eq 'ARRAY' ? $opts->{includes}->@* :
+                ( defined( $opts->{includes} ) && $opts->{includes} ne '' ? ( $opts->{includes} ) : () );
+            my $inc_hdr = join( '', map { /\A["<]/ ? "#include $_\n" : "#include <$_>\n" } grep { defined && $_ ne '' } @extra_incs );
             for my $sname ( sort keys $snippets->%* ) {
                 ( my $safe = $sname ) =~ s{[^A-Za-z0-9_.-]}{_}g;
                 my $src_file = File::Spec->catfile( $work, "$safe.$ext" );
-                Xeno::Util::write_bytes( $src_file, $snippets->{$sname} );
+                Xeno::Util::write_bytes( $src_file, $inc_hdr . $snippets->{$sname} );
                 my $obj = $cb->compile(
                     source               => $src_file,
                     'C++'                => ( $is_cxx ? 1 : 0 ),
@@ -567,7 +553,10 @@ class Xeno::Build::Context {
             1;
         };
         my $err = $@;
-        chdir($orig_cwd);
+        if ( !chdir($orig_cwd) ) {
+            die $err unless $ok;
+            die "Cannot restore cwd '$orig_cwd': $!\n";
+        }
         die $err unless $ok;
         die "Failed to execute '$exe': $!\n" if $rc == -1;
         die 'Command failed (exit ' . ( $rc >> 8 ) . "): @cmd\n" unless $rc == 0;
@@ -581,25 +570,25 @@ class Xeno::Build::Context {
     method run_src (@cmd) {
         return $self->run_in( $src_dir, @cmd );
     }
-    method scriptdir () {$recipe_dir}
+    method scriptdir () {$xeno_dir}
 
     method port_dir ( $sub = 'port' ) {
-        return undef unless defined $recipe_dir && $recipe_dir ne '';
-        my $d = File::Spec->catdir( $recipe_dir, $sub );
+        return undef unless defined $xeno_dir && $xeno_dir ne '';
+        my $d = File::Spec->catdir( $xeno_dir, $sub );
         return -d $d ? $d : undef;
     }
 
     method asset_path ($rel) {
-        return $rel unless defined $recipe_dir && $recipe_dir ne '' && !File::Spec->file_name_is_absolute($rel);
-        my $direct = File::Spec->catfile( $recipe_dir, $rel );
+        return $rel unless defined $xeno_dir && $xeno_dir ne '' && !File::Spec->file_name_is_absolute($rel);
+        my $direct = File::Spec->catfile( $xeno_dir, $rel );
         return $direct if -e $direct;
-        my $port = File::Spec->catfile( $recipe_dir, 'port', $rel );
+        my $port = File::Spec->catfile( $xeno_dir, 'port', $rel );
         return $port if -e $port;
         return $direct;
     }
 
     method copy_port ( $sub = 'port', $dest = $src_dir ) {
-        my $pdir = $self->port_dir($sub) // die "Port directory '$sub' not found next to recipe '$name'\n";
+        my $pdir = $self->port_dir($sub) // die "Port directory '$sub' not found next to xenofile '$name'\n";
         Xeno::Util::copy_tree( $pdir, $dest );
         return $dest;
     }
@@ -650,7 +639,7 @@ class Xeno::Build::Context {
     method _has_includes ( $is_cxx, $includes, %opts ) {
         my @incs = ref($includes) eq 'ARRAY' ? @$includes : ($includes);
         my $code = join( '', map {"#include <$_>\n"} @incs ) . "int main(void) { return 0; }\n";
-        return eval { $self->_check_snippets( $is_cxx, $code, %opts, compile_only => 1 ); 1 } ? true : false;
+        return eval { $self->_check_snippets( $is_cxx, $code, %opts, compile_only => 1, strict => ( $opts{strict} // true ) ); 1 } ? true : false;
     }
     method has_cincludes   ( $includes, %opts ) { $self->_has_includes( false, $includes, %opts ) }
     method has_cxxincludes ( $includes, %opts ) { $self->_has_includes( true,  $includes, %opts ) }
@@ -677,7 +666,9 @@ class Xeno::Build::Context {
         my $code = $hdr . "int main(void) {\n${body}    return 0;\n}\n";
         my %call = %opts;
         delete $call{includes};
-        return eval { $self->_check_snippets( $is_cxx, $code, %call ); 1 } ? true : false;
+
+        # Function checks need linking to confirm the symbol exists.
+        return eval { $self->_check_snippets( $is_cxx, $code, %call, link => 1, strict => ( $opts{strict} // true ) ); 1 } ? true : false;
     }
     method has_cfuncs   ( $funcs, %opts ) { $self->_has_funcs( false, $funcs, %opts ) }
     method has_cxxfuncs ( $funcs, %opts ) { $self->_has_funcs( true,  $funcs, %opts ) }
@@ -690,7 +681,7 @@ class Xeno::Build::Context {
         my $code  = $hdr . "int main(void) {\n${body}    return 0;\n}\n";
         my %call  = %opts;
         delete $call{includes};
-        return eval { $self->_check_snippets( $is_cxx, $code, %call, compile_only => 1 ); 1 } ? true : false;
+        return eval { $self->_check_snippets( $is_cxx, $code, %call, compile_only => 1, strict => ( $opts{strict} // true ) ); 1 } ? true : false;
     }
     method has_ctypes   ( $types, %opts ) { $self->_has_types( false, $types, %opts ) }
     method has_cxxtypes ( $types, %opts ) { $self->_has_types( true,  $types, %opts ) }

@@ -150,11 +150,38 @@ provides:
   Xeno::Store:
     file: lib/Xeno/Store.pm
     version: v0.0.1
+  Xeno::Tool::Autotools:
+    file: lib/Xeno/Tool/Autotools.pm
+    version: v0.0.1
+  Xeno::Tool::Cargo:
+    file: lib/Xeno/Tool/Cargo.pm
+    version: v0.0.1
   Xeno::Tool::Cmake:
     file: lib/Xeno/Tool/Cmake.pm
     version: v0.0.1
+  Xeno::Tool::Git:
+    file: lib/Xeno/Tool/Git.pm
+    version: v0.0.1
   Xeno::Tool::Make:
     file: lib/Xeno/Tool/Make.pm
+    version: v0.0.1
+  Xeno::Tool::Meson:
+    file: lib/Xeno/Tool/Meson.pm
+    version: v0.0.1
+  Xeno::Tool::Msbuild:
+    file: lib/Xeno/Tool/Msbuild.pm
+    version: v0.0.1
+  Xeno::Tool::Ninja:
+    file: lib/Xeno/Tool/Ninja.pm
+    version: v0.0.1
+  Xeno::Tool::Python:
+    file: lib/Xeno/Tool/Python.pm
+    version: v0.0.1
+  Xeno::Tool::Xmake:
+    file: lib/Xeno/Tool/Xmake.pm
+    version: v0.0.1
+  Xeno::Tool::Zig:
+    file: lib/Xeno/Tool/Zig.pm
     version: v0.0.1
   Xeno::UX:
     file: lib/Xeno/UX.pm

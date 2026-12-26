@@ -8,23 +8,12 @@ class Xeno::Provider::Cargo v0.0.1 : isa(Xeno::Provider) {
     use Xeno::Receipt;
     use Xeno::Spec;
     use Xeno::Version;
+    use Xeno::Tool::Cargo;
     #
     method id ()             {'cargo'}
     method supports_cross () {true}
     method available ()      { defined $self->find_bin('cargo') }
     #
-    my sub rust_triple_for ($abi) {
-        return undef unless defined $abi;
-        my %arch_map = ( x64 => 'x86_64', a64 => 'aarch64', x86 => 'i686', a32 => 'armv7' );
-        my $arch     = $arch_map{ $abi->arch } // $abi->arch;
-        my $os       = $abi->os;
-        my $crt      = $abi->libc // 'gnu';
-        return "$arch-unknown-linux-$crt"                                            if $os eq 'linux';
-        return ( $crt eq 'msvc' ? "$arch-pc-windows-msvc" : "$arch-pc-windows-gnu" ) if $os eq 'windows';
-        return "$arch-apple-darwin"                                                  if $os =~ /\A(?:macosx|darwin)\z/;
-        return "$arch-unknown-$os";
-    }
-
     method info ( $spec, %opts ) {
         $spec = Xeno::Spec->parse($spec) unless $spec isa Xeno::Spec;
         my $bin = $self->find_bin('cargo') // return undef;
@@ -75,19 +64,17 @@ class Xeno::Provider::Cargo v0.0.1 : isa(Xeno::Provider) {
         my $info = $self->info( $spec, %opts, abi => $abi ) // die "Package '" . $spec->to_string . "' not found in cargo\n";
         my $ver  = $info->version;
         return $self->install_staged(
-            name        => $spec->name,
-            version     => $ver,
-            kind        => 'binary',
-            abi         => $abi,
-            options     => $spec->options,
-            recipe_hash => "cargo:$ver",
-            builder     => sub ($work) {
+            name      => $spec->name,
+            version   => $ver,
+            kind      => 'binary',
+            abi       => $abi,
+            options   => $spec->options,
+            xeno_hash => "cargo:$ver",
+            builder   => sub ($work) {
                 my $stage_dir = $work->{stage};
                 make_path( File::Spec->catdir( $stage_dir, 'bin' ) );
                 my @cmd = ( $bin, 'install', $spec->name, '--version', $ver, '--root', $stage_dir );
-                if ( $abi->is_cross($host) ) {
-                    push @cmd, '--target', rust_triple_for($abi);
-                }
+                push @cmd, '--target', Xeno::Tool::Cargo->rust_triple_for($abi) if $abi->is_cross($host);
                 $self->run_cmd(@cmd) or die "cargo install failed for '" . $spec->to_string . "'\n";
                 return { bin_dirs => [ File::Spec->catdir( $stage_dir, 'bin' ) ] };
             }

@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 class Xeno::Tool::Cmake v0.0.1 {
-    use File::Spec ();
+    use File::Spec;
     use Xeno::Util qw[find_in_env_path];
     my sub norm_opt_list ($v) {
         return () unless defined $v;
@@ -50,6 +50,7 @@ class Xeno::Tool::Cmake v0.0.1 {
         my @extra_args = ( eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
         my $caps;
         if ( !$ctx->cmd_runner ) {
+            $ctx = $ctx->_with_msvc_env();
             require Xeno::Capabilities;
             $caps = Xeno::Capabilities->new( host_abi => $ctx->host_abi, env => $ctx->env );
             if ( !$caps->has_cmake && !defined( $ctx->tool_bin('cmake') ) ) {
@@ -67,12 +68,9 @@ class Xeno::Tool::Cmake v0.0.1 {
         push @cfg, "-DCMAKE_INSTALL_PREFIX=$p_path"                            unless grep {/\A-DCMAKE_INSTALL_PREFIX=/} @extra_args;
         push @cfg, '-DCMAKE_INSTALL_LIBDIR=lib'                                unless grep {/\A-DCMAKE_INSTALL_LIBDIR=/} @extra_args;
         push @cfg, '-DBUILD_SHARED_LIBS=' . ( $ctx->is_shared ? 'ON' : 'OFF' ) unless grep {/\A-DBUILD_SHARED_LIBS=/} @extra_args;
-
-        if ( my $prefix_path = $ctx->env->{CMAKE_PREFIX_PATH} ) {
-            push @cfg, "-DCMAKE_PREFIX_PATH=$prefix_path" unless grep {/\A-DCMAKE_PREFIX_PATH=/} @extra_args;
-        }
         my $gen = $opts{generator} // $src_meta->{cmake_generator} // $ctx->option('cmake_generator')
             // ( $ctx->policy('package.cmake_generator.ninja') ? 'Ninja' : undef );
+
         if ( !defined $gen && !$ctx->is_cross ) {
             my $msvc_ready
                 = !$abi->is_windows                  ||
@@ -82,6 +80,12 @@ class Xeno::Tool::Cmake v0.0.1 {
                 defined( find_in_env_path( 'cl', $ctx->env, $ctx->host_abi ) );
             if ( $msvc_ready && defined $ctx->tool_bin('ninja') ) {
                 $gen = 'Ninja';
+                if ( $abi->is_windows &&
+                    !$abi->is_mingw &&
+                    !defined( $ctx->env->{CC} ) &&
+                    defined( my $cl = find_in_env_path( 'cl', $ctx->env, $ctx->host_abi ) ) ) {
+                    push @extra_args, "-DCMAKE_C_COMPILER=$cl" unless grep {/\A-DCMAKE_C_COMPILER=/} @extra_args;
+                }
             }
             elsif ( $abi->is_windows && $abi->is_mingw ) {
                 $gen = 'MinGW Makefiles';
@@ -118,7 +122,7 @@ class Xeno::Tool::Cmake v0.0.1 {
                 unless ( $abi->is_windows && !$abi->is_mingw ) || grep {/\A-DCMAKE_SYSTEM_PROCESSOR=/} @extra_args;
             push @cfg, '-DCMAKE_SYSROOT=' . $abi->sysroot if defined $abi->sysroot && !grep {/\A-DCMAKE_SYSROOT=/} @extra_args;
         }
-        push @cfg, '-DCMAKE_TOOLCHAIN_FILE=' . $ctx->option('toolchain_file')
+        push @cfg, '-DCMAKE_TOOLCHAIN_FILE=' . to_cmake_path( $ctx->option('toolchain_file'), $cmake )
             if defined( $ctx->option('toolchain_file') ) && !grep {/\A-DCMAKE_TOOLCHAIN_FILE=/} @extra_args;
         $ctx = $self->_maybe_setup_zig_cc( $ctx, $caps, \@extra_args );
         if ( defined( my $pic = $ctx->option('pic') ) ) {
@@ -142,20 +146,18 @@ class Xeno::Tool::Cmake v0.0.1 {
             push @cxxflags, $asan_flag;
             push @ldflags,  '-fsanitize=address' unless $abi->is_windows && !$abi->is_mingw;
         }
+        my $env_sep      = $ctx->host_abi->is_windows ? ';' : ':';
+        my @prefix_paths = grep { defined && $_ ne '' } split /\Q$env_sep\E/, ( $ctx->env->{CMAKE_PREFIX_PATH} // '' );
         if ( !$ctx->is_windows ) {
             my @sys_prefixes = qw[/usr/local /usr/pkg /usr/X11R7 /usr/X11R6];
-            my @valid_pref   = grep { -d $_ } @sys_prefixes;
-            if (@valid_pref) {
-                my $cur = $ctx->env->{CMAKE_PREFIX_PATH} // '';
-                my $sep = ':';
-                my $add = join( $sep, @valid_pref );
-                push @cfg, '-DCMAKE_PREFIX_PATH=' . ( $cur ne '' ? "$cur$sep$add" : $add ) unless grep {/\A-DCMAKE_PREFIX_PATH=/} @extra_args;
-            }
+            push @prefix_paths, grep { -d $_ } @sys_prefixes;
         }
-        push @cfg, '-DCMAKE_C_FLAGS=' . join( ' ', @cflags )              if @cflags   && !grep {/\A-DCMAKE_C_FLAGS=/} @extra_args;
-        push @cfg, '-DCMAKE_CXX_FLAGS=' . join( ' ', @cxxflags )          if @cxxflags && !grep {/\A-DCMAKE_CXX_FLAGS=/} @extra_args;
-        push @cfg, '-DCMAKE_SHARED_LINKER_FLAGS=' . join( ' ', @ldflags ) if @ldflags  && !grep {/\A-DCMAKE_SHARED_LINKER_FLAGS=/} @extra_args;
-        push @cfg, '-DCMAKE_EXE_LINKER_FLAGS=' . join( ' ', @ldflags )    if @ldflags  && !grep {/\A-DCMAKE_EXE_LINKER_FLAGS=/} @extra_args;
+        @prefix_paths = Xeno::Util::dedup_first( map { to_cmake_path( $_, $cmake ) } @prefix_paths );
+        push @cfg, '-DCMAKE_PREFIX_PATH=' . join( ';', @prefix_paths )    if @prefix_paths && !grep {/\A-DCMAKE_PREFIX_PATH=/} @extra_args;
+        push @cfg, '-DCMAKE_C_FLAGS=' . join( ' ', @cflags )              if @cflags       && !grep {/\A-DCMAKE_C_FLAGS=/} @extra_args;
+        push @cfg, '-DCMAKE_CXX_FLAGS=' . join( ' ', @cxxflags )          if @cxxflags     && !grep {/\A-DCMAKE_CXX_FLAGS=/} @extra_args;
+        push @cfg, '-DCMAKE_SHARED_LINKER_FLAGS=' . join( ' ', @ldflags ) if @ldflags      && !grep {/\A-DCMAKE_SHARED_LINKER_FLAGS=/} @extra_args;
+        push @cfg, '-DCMAKE_EXE_LINKER_FLAGS=' . join( ' ', @ldflags )    if @ldflags      && !grep {/\A-DCMAKE_EXE_LINKER_FLAGS=/} @extra_args;
         push @cfg, @extra_args;
         return $ctx->run(@cfg);
     }

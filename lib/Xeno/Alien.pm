@@ -32,7 +32,7 @@ class Xeno::Alien v0.0.1 {
             my $x = delete $opts{xeno};
             *{"${caller}::xeno_instance"} = sub ($c) { ref($x) eq 'CODE' ? $x->($c) : $x };
         }
-        elsif ( my @xeno_keys = grep { exists $opts{$_} } qw[store target_abi host_abi no_system dist_dirs recipe_dirs repo_dir repo probe_opts] ) {
+        elsif ( my @xeno_keys = grep { exists $opts{$_} } qw[store target_abi host_abi no_system dist_dirs xeno_dirs repo_dir repo probe_opts] ) {
             my %xopts = map { $_ => $opts{$_} } @xeno_keys;
             *{"${caller}::xeno_instance"} = sub ($c) {
                 state $inst;

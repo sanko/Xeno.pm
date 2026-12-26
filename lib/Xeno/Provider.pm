@@ -2,8 +2,9 @@ use v5.40;
 use experimental qw[class builtin];
 #
 class Xeno::Provider v0.0.1 {
-    use File::Spec ();
-    use Xeno::Util ();
+    use File::Basename qw[dirname];
+    use File::Spec;
+    use Xeno::Util;
     #
     field $cmd_runner  : param : reader = undef;
     field $bin_path    : param : reader = undef;
@@ -27,8 +28,8 @@ class Xeno::Provider v0.0.1 {
 
     # Single source of truth for every provider's metadata, capabilities, and class
     my @REGISTRY = (
-        { id => 'recipe', name => 'recipe', kind => 'sandbox', mode => 'native', system_mutating => false, supports_cross => true, os => ['all'] },
-        { id => 'dist',   name => 'dist',   kind => 'sandbox', mode => 'native', system_mutating => false, supports_cross => true, os => ['all'] },
+        { id => 'xeno', name => 'xeno', kind => 'sandbox', mode => 'native', system_mutating => false, supports_cross => true, os => ['all'] },
+        { id => 'dist', name => 'dist', kind => 'sandbox', mode => 'native', system_mutating => false, supports_cross => true, os => ['all'] },
         {   id              => 'github',
             name            => 'github',
             class           => 'Xeno::Provider::Github',
@@ -311,7 +312,9 @@ class Xeno::Provider v0.0.1 {
                     if ( $old =~ m{[\\/]\.work[\\/]} || $old =~ /<launcher_dir>\\python\.exe/ ) {
                         my $hdir = dirname($hit);
                         my $py_rel
-                            = ( -f File::Spec->catfile( $hdir, 'python.exe' ) ) ? '<launcher_dir>\\python.exe' : '<launcher_dir>\\..\\python.exe';
+                            = ( -f File::Spec->catfile( $hdir, 'python.exe' ) )    ? '<launcher_dir>\\python.exe' :
+                            ( -f File::Spec->catfile( $r->prefix, 'python.exe' ) ) ? '<launcher_dir>\\..\\python.exe' :
+                            undef;
                         my $orig_len = length($old);
                         my $eol      = $3;
                         my $target   = '#!"' . $py_rel . '"' . $2;
@@ -440,21 +443,21 @@ class Xeno::Provider v0.0.1 {
     method install_staged (%args) {
         require Xeno::ABI;
         require Xeno::Receipt;
-        my $name        = $args{name}        // die "install_staged requires 'name'\n";
-        my $version     = $args{version}     // '0.0.0';
-        my $kind        = $args{kind}        // 'library';
-        my $abi         = $args{abi}         // Xeno::ABI->host_abi;
-        my $provider    = $args{provider}    // $self->id;
-        my $options     = $args{options}     // {};
-        my $recipe_hash = $args{recipe_hash} // "provider:$provider";
-        my $builder     = $args{builder}     // die "install_staged requires a 'builder' callback\n";
-        my $digest      = $self->store->compute_digest(
-            name        => $name,
-            version     => $version,
-            kind        => $kind,
-            recipe_hash => $recipe_hash,
-            abi         => $abi,
-            options     => $options
+        my $name      = $args{name}      // die "install_staged requires 'name'\n";
+        my $version   = $args{version}   // '0.0.0';
+        my $kind      = $args{kind}      // 'library';
+        my $abi       = $args{abi}       // Xeno::ABI->host_abi;
+        my $provider  = $args{provider}  // $self->id;
+        my $options   = $args{options}   // {};
+        my $xeno_hash = $args{xeno_hash} // "provider:$provider";
+        my $builder   = $args{builder}   // die "install_staged requires a 'builder' callback\n";
+        my $digest    = $self->store->compute_digest(
+            name      => $name,
+            version   => $version,
+            kind      => $kind,
+            xeno_hash => $xeno_hash,
+            abi       => $abi,
+            options   => $options
         );
         my $slot = $self->store->slot_dir( name => $name, version => $version, abi_key => $abi->abi_key($kind), digest => $digest );
         return $self->store->load_receipt($slot) if $self->store->has_slot($slot);
@@ -463,16 +466,16 @@ class Xeno::Provider v0.0.1 {
         my $fields = $builder->($work);
         die "install_staged builder must return a HASH ref\n" unless ref($fields) eq 'HASH';
         my $receipt = Xeno::Receipt->new(
-            name        => $name,
-            version     => $version,
-            kind        => $kind,
-            source      => 'sandbox',
-            provider    => $provider,
-            abi_key     => $abi->abi_key($kind),
-            digest      => $digest,
-            prefix      => $stage,
-            recipe_hash => $recipe_hash,
-            options     => $options,
+            name      => $name,
+            version   => $version,
+            kind      => $kind,
+            source    => 'sandbox',
+            provider  => $provider,
+            abi_key   => $abi->abi_key($kind),
+            digest    => $digest,
+            prefix    => $stage,
+            xeno_hash => $xeno_hash,
+            options   => $options,
             ( defined $args{description} ? ( description => $args{description} ) : () ),
             ( defined $args{homepage}    ? ( homepage    => $args{homepage} ) : () ), ( defined $args{license} ? ( license => $args{license} ) : () ),
             ( ref( $args{authors} ) eq 'ARRAY' ? ( authors  => $args{authors} )  : () ),

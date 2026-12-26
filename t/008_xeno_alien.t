@@ -11,7 +11,7 @@ use Xeno::Store;
 use Xeno::Util qw[ensure_dir write_text write_bytes];
 #
 my $tmp  = tempdir( CLEANUP => 1 );
-my $rdir = File::Spec->catdir( $tmp, 'recipes' );
+my $rdir = File::Spec->catdir( $tmp, 'xenofiles' );
 my $sdir = File::Spec->catdir( $tmp, 'store' );
 ensure_dir($rdir);
 #
@@ -37,12 +37,12 @@ write_text( File::Spec->catfile( $rdir, 'demolib.pl' ), <<~'PL' );
     PL
 #
 my $test_xeno = Xeno->new(
-    store       => Xeno::Store->new( root_dir => $sdir ),
-    target_abi  => Xeno::ABI->perl_abi,
-    host_abi    => Xeno::ABI->host_abi,
-    recipe_dirs => [$rdir],
-    repo_dir    => '',
-    no_system   => true
+    store      => Xeno::Store->new( root_dir => $sdir ),
+    target_abi => Xeno::ABI->perl_abi,
+    host_abi   => Xeno::ABI->host_abi,
+    xeno_dirs  => [$rdir],
+    repo_dir   => '',
+    no_system  => true
 );
 #
 subtest 'Declarative package subclass: use Xeno::Alien <spec>' => sub {
@@ -98,7 +98,7 @@ subtest 'Declarative package subclass: use Xeno::Alien <spec>' => sub {
     is Alien::DemoPkg->config('version'), '2.3.1', 'config(version) delegates to runtime_prop';
 
     # Component projection via alt()
-    is [ Alien::DemoPkg->alt_names ], [ 'core', 'net' ], 'alt_names lists recipe components';
+    is [ Alien::DemoPkg->alt_names ], [ 'core', 'net' ], 'alt_names lists xenofile components';
     ok Alien::DemoPkg->alt_exists('net'),   'alt_exists(net) true';
     ok !Alien::DemoPkg->alt_exists('nope'), 'alt_exists(nope) false';
     my $net = Alien::DemoPkg->alt('net');
@@ -123,7 +123,7 @@ subtest 'Alien::Build alienfile integration (share + post-gc independence)' => s
     skip_all 'Alien::Build and Test::Alien::Build are required for alienfile test'
         unless eval { require Alien::Build; require Test::Alien::Build; 1 };
     my $af_tmp    = tempdir( CLEANUP => 1 );
-    my $af_rdir   = File::Spec->catdir( $af_tmp, 'recipes' );
+    my $af_rdir   = File::Spec->catdir( $af_tmp, 'xenofiles' );
     my $af_sdir   = File::Spec->catdir( $af_tmp, 'store' );
     my $ab_root   = File::Spec->catdir( $af_tmp, '_alien' );
     my $ab_stage  = File::Spec->catdir( $af_tmp, 'stage' );
@@ -158,7 +158,7 @@ subtest 'Alien::Build alienfile integration (share + post-gc independence)' => s
             'afdemo@^1.4',
             xeno => Xeno->new(
             store       => Xeno::Store->new( root_dir => '%s' ),
-            recipe_dirs => ['%s'],
+            xeno_dirs => ['%s'],
             repo_dir    => '',
             no_system   => true
             )

@@ -26,7 +26,7 @@ Xeno::Lockfile - Deterministic, multi-target lockfiles (C<xeno.lock>)
 
 =head1 DESCRIPTION
 
-C<Xeno::Lockfile> freezes the output of a L<Xeno::Resolver> plan—exact versions, SHA-256 store digests, recipe
+C<Xeno::Lockfile> freezes the output of a L<Xeno::Resolver> plan—exact versions, SHA-256 store digests, xenofile
 hashes, git commits, resolved options, sources, default components, and dependency edges—into a portable JSON file
 (usually C<xeno.lock>).
 
@@ -147,8 +147,8 @@ Expected parameters:
     my $updated = $old_lock->merge( $new_lock, overwrite => true );
 
 Returns a new C<Xeno::Lockfile> combining requests (deduplicated by spec + ABI) and entries from both lockfiles. If
-both lockfiles have the same entry key with a different digest, version, or recipe hash, this dies unless C<overwrite>
-is true.
+both lockfiles have the same entry key with a different digest, version, or xenofile hash, this dies unless
+C<overwrite> is true.
 
 Expected parameters:
 
@@ -165,17 +165,17 @@ dying. Defaults to false.
 
     my $warnings = $lock->verify( $resolver, strict => false );
 
-Checks every C<recipe> / C<dist> entry that carries a C<recipe_hash> against the recipe file on disk (falling back to
-the evaluated recipe hash for that entry's ABI, version, and options if patches alter the effective hash). Returns an
+Checks every C<xenofile> / C<dist> entry that carries a C<xeno_hash> against the xenofile file on disk (falling back to
+the evaluated xenofile hash for that entry's ABI, version, and options if patches alter the effective hash). Returns an
 arrayref of warning strings (empty when everything matches).
 
 Expected parameters:
 
 =over
 
-=item C<$resolver> - Required L<Xeno::Resolver> used to locate recipe files and determine default ABIs.
+=item C<$resolver> - Required L<Xeno::Resolver> used to locate xenofiles and determine default ABIs.
 
-=item C<strict> - Optional boolean. When true, any missing recipe, evaluation error, or hash mismatch dies
+=item C<strict> - Optional boolean. When true, any missing xenofile, evaluation error, or hash mismatch dies
 immediately (suggesting C<--no-strict>). When false, issues are collected into the returned warnings arrayref.
 Defaults to true.
 
@@ -189,14 +189,14 @@ Verifies the lockfile and turns the entries matching C<target_abi> and C<host_ab
 plan hashref ready for L<Xeno::Build/build_plan>.
 
 Along the way it topologically orders dependencies, re-probes C<reuse_system> entries on the current host (dying if a
-locked system package isn't there), reuses already-built store slots (C<reuse_store>), schedules missing recipe/dist
+locked system package isn't there), reuses already-built store slots (C<reuse_store>), schedules missing xenofile/dist
 digests as C<build>, and leaves external provider entries as C<provider_install>.
 
 Expected parameters:
 
 =over
 
-=item C<$resolver> - Required L<Xeno::Resolver> providing the store, probe settings, recipe lookup, and default
+=item C<$resolver> - Required L<Xeno::Resolver> providing the store, probe settings, xenofile lookup, and default
 ABIs.
 
 =item C<strict> - Optional boolean forwarded to C<verify()>. Defaults to true.

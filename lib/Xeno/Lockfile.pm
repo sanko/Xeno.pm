@@ -75,13 +75,14 @@ class Xeno::Lockfile {
             my $n         = $plan->{nodes}{$nk};
             my $ek        = $node_to_ekey{$nk};
             my $r         = $n->{receipt};
-            my $digest    = $n->{digest}      // ( defined($r) ? $r->digest      : undef );
-            my $rhash     = $n->{recipe_hash} // ( defined($r) ? $r->recipe_hash : undef );
+            my $digest    = $n->{digest}    // ( defined($r) ? $r->digest    : undef );
+            my $rhash     = $n->{xeno_hash} // ( defined($r) ? $r->xeno_hash : undef );
             my $commit    = defined($r)                                       ? $r->commit  : undef;
             my $ver       = ( $n->{action} eq 'reuse_system' && defined($r) ) ? $r->version : $n->{version};
             my $sources   = $n->{sources} // [];
             my $opts      = $n->{options} // ( defined($r) ? $r->options : {} );
             my @dep_ekeys = map { $node_to_ekey{ $_->{key} } // () } ( $n->{edges} // [] )->@*;
+            my @priv_keys = map { $node_to_ekey{ $_->{key} } // () } grep { $_->{private} } ( $n->{edges} // [] )->@*;
             my @dep_digs  = ( $n->{dep_digests} // [] )->@*;
             $lock_entries{$ek} = {
                 name               => $n->{name},
@@ -92,13 +93,14 @@ class Xeno::Lockfile {
                 provider           => $n->{provider},
                 action             => $n->{action},
                 digest             => $digest,
-                recipe_hash        => $rhash,
+                xeno_hash          => $rhash,
                 commit             => $commit,
                 options            => { $opts->%* },
                 sources            => [ map { ref($_) eq 'HASH' ? {%$_} : $_ } @$sources ],
                 default_components => [ ( $n->{default_components} // [] )->@* ],
-                dependencies       => \@dep_ekeys,
-                dep_digests        => \@dep_digs
+                ( @priv_keys ? ( private_dependencies => \@priv_keys ) : () ),
+                dependencies => \@dep_ekeys,
+                dep_digests  => \@dep_digs
             };
         }
         return $class->new( schema_version => 1, requests => \@reqs, entries => \%lock_entries );
@@ -123,7 +125,7 @@ class Xeno::Lockfile {
                 my $same
                     = ( ( $ce->{digest} // '' ) eq ( $oe->{digest} // '' ) ) &&
                     ( ( $ce->{version} // '' ) eq ( $oe->{version} // '' ) ) &&
-                    ( ( $ce->{recipe_hash} // '' ) eq ( $oe->{recipe_hash} // '' ) );
+                    ( ( $ce->{xeno_hash} // '' ) eq ( $oe->{xeno_hash} // '' ) );
                 if ( !$same && !$overwrite ) {
                     die "Lockfile merge conflict for '$ek': " .
                         "existing ($ce->{version} / " .
@@ -145,27 +147,27 @@ class Xeno::Lockfile {
         my @warnings;
         for my $ek ( sort keys $entries->%* ) {
             my $e    = $entries->{$ek};
-            my $prov = $e->{provider} // 'recipe';
-            if ( defined $e->{recipe_hash} && $e->{recipe_hash} ne '' && ( $prov eq 'recipe' || $prov eq 'dist' ) ) {
-                my $rpath = $resolver->_find_recipe( $e->{name}, $prov );
+            my $prov = $e->{provider} // 'xeno';
+            if ( defined $e->{xeno_hash} && $e->{xeno_hash} ne '' && ( $prov eq 'xeno' || $prov eq 'dist' ) ) {
+                my $rpath = $resolver->_find_xenofile( $e->{name}, $prov );
                 if ( !defined $rpath ) {
-                    my $msg = "Lockfile verification failed for '$e->{name}': recipe file not found";
+                    my $msg = "Lockfile verification failed for '$e->{name}': xenofile file not found";
                     die "$msg\n" if $strict;
                     push @warnings, $msg;
                     next;
                 }
-                my $recipe      = Xeno::Recipe->load_file($rpath);
-                my $actual_hash = $recipe->recipe_hash // sha256_hex( Xeno::Util::read_bytes($rpath) );
-                if ( $actual_hash ne $e->{recipe_hash} ) {
+                my $xenofile    = Xeno::Recipe->load_file($rpath);
+                my $actual_hash = $xenofile->xeno_hash // sha256_hex( Xeno::Util::read_bytes($rpath) );
+                if ( $actual_hash ne $e->{xeno_hash} ) {
                     my $abi
                         = ( defined( $e->{abi_key} ) && $e->{abi_key} ne '' && $e->{abi_key} ne 'noarch' ) ?
                         ( eval { Xeno::ABI->parse( $e->{abi_key} ) } // $resolver->target_abi ) :
                         ( ( ( $e->{role} // 'target' ) eq 'tool' ) ? $resolver->host_abi : $resolver->target_abi );
                     my $eval_res = eval {
-                        $recipe->evaluate( $abi, host_abi => $resolver->host_abi, version => $e->{version}, options => $e->{options} // {} );
+                        $xenofile->evaluate( $abi, host_abi => $resolver->host_abi, version => $e->{version}, options => $e->{options} // {} );
                     };
-                    if ( ref($eval_res) eq 'HASH' && defined $eval_res->{recipe_hash} ) {
-                        $actual_hash = $eval_res->{recipe_hash};
+                    if ( ref($eval_res) eq 'HASH' && defined $eval_res->{xeno_hash} ) {
+                        $actual_hash = $eval_res->{xeno_hash};
                     }
                     elsif ($@) {
                         my $msg = "Lockfile verification failed for '$e->{name}': $@";
@@ -175,9 +177,9 @@ class Xeno::Lockfile {
                         next;
                     }
                 }
-                if ( $actual_hash ne $e->{recipe_hash} ) {
-                    my $msg = "Lockfile verification failed for '$e->{name}': recipe_hash mismatch " .
-                        "(expected $e->{recipe_hash}, got $actual_hash). Pass --no-strict to bypass";
+                if ( $actual_hash ne $e->{xeno_hash} ) {
+                    my $msg = "Lockfile verification failed for '$e->{name}': xeno_hash mismatch " .
+                        "(expected $e->{xeno_hash}, got $actual_hash). Pass --no-strict to bypass";
                     die "$msg\n" if $strict;
                     push @warnings, $msg;
                 }
@@ -229,13 +231,14 @@ class Xeno::Lockfile {
             my $e        = $active_entries{$ek};
             my $role     = $e->{role} // 'target';
             my $abi      = $role eq 'tool' ? $host_abi : $target_abi;
-            my $prov     = $e->{provider} // 'recipe';
+            my $prov     = $e->{provider} // 'xeno';
             my $spec_ver = $e->{version};
             if ( ( $e->{action} // '' ) eq 'reuse_system' && defined $spec_ver && $spec_ver ne '' ) {
                 my $norm = Xeno::Version->normalize_distro($spec_ver) // $spec_ver;
                 $spec_ver = eval { Xeno::Version::Constraint->parse($norm); $norm } // undef;
             }
-            my $node = {
+            my %priv_map = map { $_ => true } ( $e->{private_dependencies} // [] )->@*;
+            my $node     = {
                 key                => $ek,
                 name               => $e->{name},
                 role               => $role,
@@ -245,7 +248,7 @@ class Xeno::Lockfile {
                 version            => $e->{version},
                 provider           => $prov,
                 digest             => $e->{digest},
-                recipe_hash        => $e->{recipe_hash},
+                xeno_hash          => $e->{xeno_hash},
                 default_components => [ ( $e->{default_components}                             // [] )->@* ],
                 options            => { ( $e->{options}                                        // {} )->%* },
                 sources            => [ map { ref($_) eq 'HASH' ? {%$_} : $_ } ( $e->{sources} // [] )->@* ],
@@ -253,11 +256,11 @@ class Xeno::Lockfile {
                 edges              => [
                     map {
                         my $de = $active_entries{$_};
-                        { key => $_, role => ( $de->{role} // 'target' ), optional => false }
+                        { key => $_, role => ( $de->{role} // 'target' ), optional => false, private => ( $priv_map{$_} ? true : false ) }
                     } ( $e->{dependencies} // [] )->@*
                 ],
                 spec => Xeno::Spec->new(
-                    provider => ( ( $prov eq 'recipe' || $prov eq 'dist' ) ? undef : $prov ),
+                    provider => ( ( $prov eq 'xeno' || $prov eq 'dist' ) ? undef : $prov ),
                     name     => $e->{name},
                     version  => $spec_ver,
                     options  => $e->{options} // {}
@@ -277,12 +280,13 @@ class Xeno::Lockfile {
                     $node->{action}  = 'reuse_store';
                     $node->{receipt} = $store->load_receipt($slot);
                 }
-                elsif ( $prov eq 'recipe' || $prov eq 'dist' ) {
-                    my $rpath  = $resolver->_find_recipe( $e->{name}, $prov ) // die "Cannot build locked package '$e->{name}': recipe not found\n";
-                    my $recipe = Xeno::Recipe->load_file($rpath);
-                    my $eval   = $recipe->evaluate( $abi, host_abi => $host_abi, version => $e->{version}, options => $e->{options} // {} );
+                elsif ( $prov eq 'xeno' || $prov eq 'dist' ) {
+                    my $rpath = $resolver->_find_xenofile( $e->{name}, $prov )
+                        // die "Cannot build locked package '$e->{name}': xenofile not found\n";
+                    my $xenofile = Xeno::Recipe->load_file($rpath);
+                    my $eval     = $xenofile->evaluate( $abi, host_abi => $host_abi, version => $e->{version}, options => $e->{options} // {} );
                     $node->{action}     = 'build';
-                    $node->{recipe}     = $recipe;
+                    $node->{xenofile}   = $xenofile;
                     $node->{evaluation} = $eval;
                 }
                 else {

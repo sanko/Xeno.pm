@@ -194,7 +194,7 @@ class Xeno::Fetch v0.0.1 {
                         }
                         else {
                             my $extra = $is_ssl_gap ? ' (IO::Socket::SSL is missing and no curl/wget/fetch/powershell fallback succeeded)' : '';
-                            die "Failed to download '$url': HTTP " . ( $res->{status} // '?' . ' ' . ( $res->{reason} // '' ) ) . "$extra\n";
+                            die "Failed to download '$url': HTTP " . ( $res->{status} // '?' ) . ' ' . ( $res->{reason} // '' ) . "$extra\n";
                         }
                     }
                 }
@@ -312,8 +312,9 @@ class Xeno::Fetch v0.0.1 {
     }
 
     method _extract_tar ( $archive, $dest_dir, $strip, $exclude_res = [] ) {
-        my $tar = Archive::Tar->new;
-        $tar->read($archive) or die "Failed to read tar archive '$archive': " . ( $tar->error // 'unknown error' ) . "\n";
+        my $tar     = Archive::Tar->new;
+        my $read_ok = eval { $tar->read($archive) };
+        return $self->_extract_external( $archive, $dest_dir, 'tar', $strip, $exclude_res ) unless $read_ok;
         my @extracted;
         for my $entry ( $tar->get_files ) {
             next if _is_excluded( $entry->full_path, undef, $exclude_res );
@@ -321,7 +322,7 @@ class Xeno::Fetch v0.0.1 {
             next unless defined $rel;
             next if _is_excluded( $entry->full_path, $rel, $exclude_res );
             my $out = File::Spec->catfile( $dest_dir, $rel );
-            if ( $entry->is_dir ) {
+            if ( $entry->is_dir || ( -d $out && !-f $out ) ) {
                 Xeno::Util::ensure_dir($out);
             }
             elsif ( $entry->is_symlink ) {
@@ -336,6 +337,7 @@ class Xeno::Fetch v0.0.1 {
                 push @extracted, $rel;
             }
             elsif ( $entry->is_file ) {
+                next if -d $out;
                 Xeno::Util::write_bytes( $out, $entry->get_content );
                 if ( !Xeno::Util::is_windows_os($os) && defined $entry->mode ) {
                     chmod( $entry->mode & 0777, $out );
@@ -378,11 +380,39 @@ class Xeno::Fetch v0.0.1 {
         return \%modes;
     }
 
+    method _extract_zip_external ( $archive, $dest_dir, $strip, $exclude_res = [] ) {
+        my $has_ex  = $exclude_res && @$exclude_res;
+        my $tmp_dir = ( $strip > 0 || $has_ex ) ? "$dest_dir.xeno-zip.$$." . ( ++$TMP_SEQ ) : $dest_dir;
+        Xeno::Util::ensure_dir($tmp_dir);
+        my $ok = false;
+        if ( my $unzip = find_bin( 'unzip', $os ) ) {
+            $ok = ( system( $unzip, '-q', '-o', $archive, '-d', $tmp_dir ) == 0 );
+        }
+        if ( !$ok && ( my $sevenz = find_bin( '7z', $os ) // find_bin( '7za', $os ) ) ) {
+            $ok = ( system( $sevenz, 'x', '-y', "-o$tmp_dir", $archive ) == 0 );
+        }
+        if ( !$ok && ( my $tar = find_bin( 'tar', $os ) ) ) {
+            $ok = ( system( $tar, '-xf', $archive, '-C', $tmp_dir ) == 0 );
+        }
+        if ( !$ok ) {
+            File::Path::remove_tree($tmp_dir) if $tmp_dir ne $dest_dir && -d $tmp_dir;
+            return undef;
+        }
+        _strip_and_move( $tmp_dir, $dest_dir, $strip, $exclude_res ) if $tmp_dir ne $dest_dir;
+        return ();
+    }
+
     method _extract_zip ( $archive, $dest_dir, $strip, $exclude_res = [] ) {
-        my $u     = IO::Uncompress::Unzip->new($archive) or die "Failed to open zip archive '$archive': $UnzipError\n";
+        my $u = IO::Uncompress::Unzip->new($archive);
+        if ( !defined $u ) {
+            my $fb = $self->_extract_zip_external( $archive, $dest_dir, $strip, $exclude_res );
+            return @$fb if defined $fb;
+            die "Failed to open zip archive '$archive': $UnzipError\n";
+        }
         my $modes = Xeno::Util::is_windows_os($os) ? {} : read_zip_unix_modes($archive);
         my @extracted;
         my $status = 1;
+        my $err_msg;
         while ( $status > 0 ) {
             my $hdr      = $u->getHeaderInfo() // last;
             my $raw_name = $hdr->{Name};
@@ -400,20 +430,25 @@ class Xeno::Fetch v0.0.1 {
                         my $buf;
                         while (1) {
                             my $n = $u->read( $buf, 65536 );
-                            die "Zip read error in '$archive': $UnzipError\n" if !defined($n) || $n < 0;
-                            last                                              if $n == 0;
+                            if ( !defined($n) || $n < 0 ) { $err_msg = "Zip read error in '$archive': $UnzipError\n"; last; }
+                            last if $n == 0;
                             print {$fh} $buf;
                         }
-                        close $fh or die "Failed to close '$out': $!\n";
-                        if ( !Xeno::Util::is_windows_os($os) && defined( my $m = $modes->{$raw_name} ) ) {
-                            chmod( $m, $out );
-                        }
+                        close $fh;
+                        last                               if defined $err_msg;
+                        chmod( $modes->{$raw_name}, $out ) if !Xeno::Util::is_windows_os($os) && defined $modes->{$raw_name};
                         push @extracted, $rel;
                     }
                 }
             }
             $status = $u->nextStream();
-            die "Zip stream error in '$archive': $UnzipError\n" if $status < 0;
+            if ( $status < 0 ) { $err_msg = "Zip stream error in '$archive': $UnzipError\n"; last; }
+        }
+        $u->close();
+        if ( defined $err_msg ) {
+            my $fb = $self->_extract_zip_external( $archive, $dest_dir, $strip, $exclude_res );
+            return @$fb if defined $fb;
+            die $err_msg;
         }
         return @extracted;
     }
@@ -491,6 +526,26 @@ class Xeno::Fetch v0.0.1 {
                     while ( read( $in, $buf, 65536 ) ) { print {$out} $buf }
                     close $out;
                     close $in or die "$decomp exited non-zero\n";
+                    $self->_extract_tar( $tmp_tar, $dest_dir, $strip, $exclude_res );
+                    1;
+                };
+                unlink $tmp_tar if -f $tmp_tar;
+                return ()       if $ok;
+            }
+            if ( $format eq 'tar.xz' && eval { require IO::Uncompress::UnXz; 1 } ) {
+                my $tmp_tar = "$dest_dir.xeno.$$." . ( ++$TMP_SEQ ) . '.tar';
+                my $ok      = eval {
+                    IO::Uncompress::UnXz::unxz( $archive => $tmp_tar ) or die "unxz failed: $IO::Uncompress::UnXz::UnXzError\n";
+                    $self->_extract_tar( $tmp_tar, $dest_dir, $strip, $exclude_res );
+                    1;
+                };
+                unlink $tmp_tar if -f $tmp_tar;
+                return ()       if $ok;
+            }
+            if ( $format eq 'tar.bz2' && eval { require IO::Uncompress::Bunzip2; 1 } ) {
+                my $tmp_tar = "$dest_dir.xeno.$$." . ( ++$TMP_SEQ ) . '.tar';
+                my $ok      = eval {
+                    IO::Uncompress::Bunzip2::bunzip2( $archive => $tmp_tar ) or die "bunzip2 failed: $IO::Uncompress::Bunzip2::Bunzip2Error\n";
                     $self->_extract_tar( $tmp_tar, $dest_dir, $strip, $exclude_res );
                     1;
                 };

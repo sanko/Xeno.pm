@@ -13,8 +13,9 @@ package Xeno::Util v0.0.1 {
         environment => [
             qw[is_windows_os detect_jobs find_in_env_path quote_flag default_cache_dir capture_cmd is_subhost git_windows_on_cygwin git_path_for_cmd git_url_for_cmd win_short_path]
         ],
-        file =>
-            [qw[find_bin copy copy_tree ensure_dir ensure_parent_dir find merge_move_tree remove_tree read_bytes write_bytes read_text write_text]],
+        file => [
+            qw[find_bin copy copy_file copy_tree ensure_dir ensure_parent_dir find merge_move_tree remove_tree read_bytes write_bytes read_text write_text]
+        ],
         json     => [qw[json_codec encode_json decode_json read_json write_json]],
         list     => [qw[dedup_first dedup_last]],
         equality => [qw[values_equal]]
@@ -105,6 +106,10 @@ package Xeno::Util v0.0.1 {
         return qq{"$escaped"};
     }
 
+    sub copy_file ( $src, $dst ) {
+        return copy( $src, $dst );
+    }
+
     sub copy_tree ( $src, $dst ) {
         return unless defined $src && -d $src;
         ensure_dir($dst);
@@ -125,7 +130,9 @@ package Xeno::Util v0.0.1 {
             elsif ( -f $sp ) {
                 copy( $sp, $dp ) or die "Cannot copy '$sp' to '$dp': $!\n";
                 my $mode = ( stat($sp) )[2];
-                chmod( $mode & 0777, $dp ) if defined $mode && !is_windows_os($^O);
+                if ( defined $mode && !is_windows_os($^O) ) {
+                    chmod( $mode & 0777, $dp ) == 1 or die "Cannot chmod '$dp': $!\n";
+                }
             }
         }
     }
@@ -189,7 +196,8 @@ package Xeno::Util v0.0.1 {
     sub write_bytes ( $path, $bytes ) {
         ensure_parent_dir($path);
         my $mode = -e $path ? ( stat($path) )[2] & 07777 : undef;
-        my $tmp  = "$path.tmp.$$." . ( ++$TMP_SEQ );
+        remove_tree($path) if -d $path;
+        my $tmp = "$path.tmp.$$." . ( ++$TMP_SEQ );
         eval {
             open my $fh, '>:raw', $tmp or die "Failed to open '$tmp' for writing: $!\n";
             print {$fh} ( $bytes // '' ) or die "Failed to write '$tmp': $!\n";

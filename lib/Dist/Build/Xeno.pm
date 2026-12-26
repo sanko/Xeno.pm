@@ -1,3 +1,5 @@
+use lib '../../../lib';
+
 package Dist::Build::Xeno v0.0.1 {
     use v5.40;
     use experimental qw[builtin];
@@ -93,9 +95,9 @@ package Dist::Build::Xeno v0.0.1 {
                     push @specs,      @{ $resolved->{requires}      // [] };
                     push @tool_specs, @{ $resolved->{requires_tool} // [] };
                     $meta_ov{dist_dirs} = [ $xeno_meta->base_dir ];
-                    if ( defined( $resolved->{recipes_dir} ) && $resolved->{recipes_dir} ne '' ) {
-                        $meta_ov{dist_recipe_dirs} = [ $resolved->{recipes_dir} ];
-                        $meta_ov{recipe_dirs}      = [ $resolved->{recipes_dir} ];
+                    if ( defined( $resolved->{xeno_dir} ) && $resolved->{xeno_dir} ne '' ) {
+                        $meta_ov{dist_xeno_dirs} = [ $resolved->{xeno_dir} ];
+                        $meta_ov{xeno_dirs}      = [ $resolved->{xeno_dir} ];
                     }
                 }
 
@@ -165,10 +167,10 @@ package Dist::Build::Xeno v0.0.1 {
 
                 # Install/resolve Xeno library specs (xs_abi)
                 if ( !$skip_install && @specs ) {
-                    my $xeno = Xeno->default;
-                    my $msvc = ( $xs_abi->is_windows && !$xs_abi->is_mingw ) ? true : false;
-                    for my $spec_str (@specs) {
-                        my $receipt = $xeno->install( $spec_str, abi => $xs_abi, %meta_ov );
+                    my $xeno    = Xeno->default;
+                    my $msvc    = ( $xs_abi->is_windows && !$xs_abi->is_mingw ) ? true : false;
+                    my $receipt = scalar $xeno->install( \@specs, abi => $xs_abi, %meta_ov );
+                    if ( defined $receipt ) {
                         push @include_dirs, $receipt->include_dirs;
                         push @cflags,       $receipt->cflags;
                         _add_define( \%defines, $_ ) for $receipt->defines;
@@ -201,7 +203,7 @@ package Dist::Build::Xeno v0.0.1 {
                     }
                 }
 
-                # 6. Extra caller flags
+                # Extra caller flags
                 push @cflags,  @$extra_cc if $extra_cc && ref($extra_cc) eq 'ARRAY';
                 push @ldflags, @$extra_ld if $extra_ld && ref($extra_ld) eq 'ARRAY';
                 @include_dirs = Xeno::Util::dedup_first(@include_dirs);

@@ -6,27 +6,27 @@ use blib;
 use Xeno::Repo;
 use Xeno::Util qw[ensure_dir write_text];
 #
-sub write_recipe ( $dir, $shard, $name, $body ) {
+sub write_xenofile ( $dir, $shard, $name, $body ) {
     my $base = File::Spec->catdir( $dir, $shard );
     ensure_dir($base);
     write_text( File::Spec->catfile( $base, "$name.pl" ), $body );
 }
 #
-subtest 'Local recipe discovery, list, search, and details' => sub {
+subtest 'Local xenofile discovery, list, search, and details' => sub {
     my $tmp = tempdir( CLEANUP => 1 );
-    my $rd  = File::Spec->catdir( $tmp, 'recipes' );
-    write_recipe( $rd, 'z', 'zlib',
+    my $rd  = File::Spec->catdir( $tmp, 'xenofiles' );
+    write_xenofile( $rd, 'z', 'zlib',
         qq{name 'zlib';\ndescription 'zlib compression library';\nhomepage 'https://zlib.net';\n} .
             qq{add_version '1.2.13' => { url => 'https://e/z-1.2.13.tgz' };\n} .
             qq{add_version '1.3.1'  => { url => 'https://e/z-1.3.1.tgz' };\n} );
-    write_recipe( $rd, 'f', 'fmt',     qq{name 'fmt';\ndescription 'formatting library';\nadd_version '10.2.1' => {};\n} );
-    write_recipe( $rd, '',  'flatpkg', qq{name 'flatpkg';\nadd_version '0.1' => {};\n} );
+    write_xenofile( $rd, 'f', 'fmt',     qq{name 'fmt';\ndescription 'formatting library';\nadd_version '10.2.1' => {};\n} );
+    write_xenofile( $rd, '',  'flatpkg', qq{name 'flatpkg';\nadd_version '0.1' => {};\n} );
     my $repo = Xeno::Repo->new( cache_dir => $tmp, local_dirs => [$rd], repos => [], offline => 1 );
-    like $repo->find_recipe_file('zlib'), qr/\Q@{[ File::Spec->catfile( $rd, 'z' ) ]}\E/, 'sharded recipe found';
-    my $flat = $repo->find_recipe_file('flatpkg');
-    ok defined $flat, 'flat recipe found in local dir';
-    is $repo->find_recipe_file('missing'), undef, 'missing recipe returns undef';
-    is join( '|', $repo->list_names ),   'flatpkg|fmt|zlib', 'list_names discovers sharded and flat recipes';
+    like $repo->find_xenofile('zlib'), qr/\Q@{[ File::Spec->catfile( $rd, 'z' ) ]}\E/, 'sharded xenofile found';
+    my $flat = $repo->find_xenofile('flatpkg');
+    ok defined $flat, 'flat xenofile found in local dir';
+    is $repo->find_xenofile('missing'), undef, 'missing xenofile returns undef';
+    is join( '|', $repo->list_names ),   'flatpkg|fmt|zlib', 'list_names discovers sharded and flat xenofiles';
     is join( '|', $repo->search('z*') ), 'zlib',             'wildcard search matches names';
     is join( '|', $repo->search('LI') ), 'zlib',             'substring search is case-insensitive';
     my @details = $repo->search_details('zlib');
@@ -34,7 +34,7 @@ subtest 'Local recipe discovery, list, search, and details' => sub {
     is $details[0]{name},        'zlib',                     'details name';
     is $details[0]{version},     '1.3.1',                    'details latest stable version';
     is $details[0]{description}, 'zlib compression library', 'details description';
-    is $details[0]{provider},    'recipe',                   'details provider';
+    is $details[0]{provider},    'xeno',                     'details provider';
 };
 subtest 'Repository registry save/load and removal' => sub {
     my $tmp  = tempdir( CLEANUP => 1 );
@@ -57,7 +57,7 @@ subtest 'Repository registry save/load and removal' => sub {
     my $reloaded = Xeno::Repo->new( cache_dir => $tmp, local_dirs => [], offline => 1 );
     is join( '|', map { $_->{name} } $reloaded->list_repos ), 'beta', 'removal persisted';
 };
-subtest 'Raw HTTPS fallback uses configured raw_url and caches downloaded recipe' => sub {
+subtest 'Raw HTTPS fallback uses configured raw_url and caches downloaded xenofile' => sub {
     my $tmp       = tempdir( CLEANUP => 1 );
     my $body      = "name 'remote';\nadd_version '1.0' => {};\n";
     my $fake_http = bless { seen => [], body => $body }, 'FakeHTTP';
@@ -74,19 +74,19 @@ subtest 'Raw HTTPS fallback uses configured raw_url and caches downloaded recipe
         local_dirs         => [],
         offline            => 0,
         http_client        => $fake_http,
-        repos              => [ { name => 'r', raw_url => 'https://example.invalid/recipes/' } ],
+        repos              => [ { name => 'r', raw_url => 'https://example.invalid/xenofiles/' } ],
         allow_raw_fallback => 1
     );
-    my $path = $repo->find_recipe_file('remote');
-    is $path,                 File::Spec->catfile( $tmp, 'raw', 'r', 'r', 'remote', 'xenofile.pl' ), 'raw recipe cached under shard/pkg/xenofile.pl';
-    is $fake_http->{seen}[0], 'https://example.invalid/recipes/r/remote/xenofile.pl',                'raw URL built from raw_url and shard';
-    ok -f $path, 'raw recipe written to disk';
+    my $path = $repo->find_xenofile('remote');
+    is $path, File::Spec->catfile( $tmp, 'raw', 'r', 'r', 'remote', 'xenofile.pl' ),    'raw xenofile cached under shard/pkg/xenofile.pl';
+    is $fake_http->{seen}[0], 'https://example.invalid/xenofiles/r/remote/xenofile.pl', 'raw URL built from raw_url and shard';
+    ok -f $path, 'raw xenofile written to disk';
 
     # Flat .pl fallback when xenofile.pl is absent (404)
     $fake_http->{seen} = [];
-    $fake_http->{only} = 'https://example.invalid/recipes/l/legacy.pl';
+    $fake_http->{only} = 'https://example.invalid/xenofiles/l/legacy.pl';
     $fake_http->{body} = "name 'legacy';\nadd_version '1.0' => {};\n";
-    my $legacy_path = $repo->find_recipe_file('legacy');
+    my $legacy_path = $repo->find_xenofile('legacy');
     is $legacy_path, File::Spec->catfile( $tmp, 'raw', 'r', 'l', 'legacy.pl' ), 'flat .pl fallback cached under shard';
     ok -f $legacy_path, 'flat .pl fallback written to disk';
 };

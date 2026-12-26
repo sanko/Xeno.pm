@@ -37,7 +37,7 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
         my $score = 0;
         if ( $os eq 'windows' ) {
             return -1 if $name =~ /(?<![A-Za-z0-9])(?:linux|darwin|macos|osx|freebsd|android|ios)(?![A-Za-z0-9])/i;
-            if ( $name =~ /(?<![A-Za-z0-9])(?:win|windows|win64|win32|pc-windows)(?![A-Za-z0-9])/i || $name =~ /\.exe\z/i ) {
+            if ( $name =~ /(?<![A-Za-z0-9])(?:win|windows|win64|win32|pc-windows|mingw(?:32|64)?)(?![A-Za-z0-9])/i || $name =~ /\.exe\z/i ) {
                 $score += 40;
             }
             else {
@@ -76,7 +76,7 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
         }
         if ( $arch eq 'x64' || $arch eq 'x86_64' ) {
             return -1 if $name =~ /(?<![A-Za-z0-9])(?:aarch64|arm64|armv\d[a-z]*|i[3-6]86|x86_32|win32)(?![A-Za-z0-9])/i;
-            $score += 40 if $name =~ /(?<![A-Za-z0-9])(?:x86_64|amd64|x64|win64|64[-_]?bit)(?![A-Za-z0-9])/i;
+            $score += 40 if $name =~ /(?<![A-Za-z0-9])(?:x86_64|amd64|x64|win64|64[-_]?bit|universal)(?![A-Za-z0-9])/i;
         }
         elsif ( $arch eq 'a64' || $arch eq 'arm64' ) {
             return -1 if $name =~ /(?<![A-Za-z0-9])(?:x86_64|amd64|x64|i[3-6]86|x86_32|x86|win32)(?![A-Za-z0-9])/i;
@@ -204,7 +204,10 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
             my $dst = File::Spec->catfile( $stage_bin, $e );
             next if $seen->{$dst}++;
             copy( $p, $dst ) or die "Failed to copy '$p' to '$dst': $!\n";
-            chmod 0755, $dst if $^O ne 'MSWin32' && $is_exec;
+
+            if ( $^O ne 'MSWin32' && $is_exec ) {
+                chmod( 0755, $dst ) == 1 or die "Failed to chmod '$dst': $!\n";
+            }
         }
         return;
     }
@@ -225,7 +228,7 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
             kind        => 'binary',
             abi         => $abi,
             options     => $spec->options,
-            recipe_hash => "github:$url",
+            xeno_hash   => "github:$url",
             description => $info->description,
             homepage    => $info->homepage,
             license     => $info->license,
@@ -247,6 +250,12 @@ class Xeno::Provider::Github v0.0.1 : isa(Xeno::Provider) {
                     };
                     my $content_root
                         = ( @top == 1 && -d File::Spec->catdir( $extract, $top[0] ) ) ? File::Spec->catdir( $extract, $top[0] ) : $extract;
+                    if ( !-d File::Spec->catdir( $content_root, 'bin' ) && $abi->is_apple ) {
+                        opendir my ($adh), $content_root;
+                        my @apps = $adh ? grep { /\.app\z/i && -d File::Spec->catdir( $content_root, $_, 'Contents', 'bin' ) } readdir($adh) : ();
+                        closedir $adh                                                             if $adh;
+                        $content_root = File::Spec->catdir( $content_root, $apps[0], 'Contents' ) if @apps == 1;
+                    }
                     my $has_bin_dir     = -d File::Spec->catdir( $content_root, 'bin' );
                     my $has_runtime_dir = grep { -d File::Spec->catdir( $content_root, $_ ) } qw[core modules platforms winenv lib share];
                     my $has_root_exe    = -f File::Spec->catfile( $content_root, $short ) || -f File::Spec->catfile( $content_root, "$short.exe" );

@@ -11,16 +11,16 @@ use Xeno::Store;
 use Xeno::Util qw[ensure_dir write_text write_bytes];
 #
 subtest 'from_plan, write_file / read_file, and all_digests' => sub {
-    my $tmp        = tempdir( CLEANUP => 1 );
-    my $recipe_dir = File::Spec->catdir( $tmp, 'recipes' );
-    my $store_dir  = File::Spec->catdir( $tmp, 'store' );
-    ensure_dir($recipe_dir);
-    write_text( File::Spec->catfile( $recipe_dir, 'hdr.pl' ), <<~'END' );
+    my $tmp       = tempdir( CLEANUP => 1 );
+    my $xeno_dir  = File::Spec->catdir( $tmp, 'xenofiles' );
+    my $store_dir = File::Spec->catdir( $tmp, 'store' );
+    ensure_dir($xeno_dir);
+    write_text( File::Spec->catfile( $xeno_dir, 'hdr.pl' ), <<~'END' );
         name 'hdr';
         kind 'header_only';
         add_version '1.0.0' => {};
         END
-    write_text( File::Spec->catfile( $recipe_dir, 'app.pl' ), <<~'END' );
+    write_text( File::Spec->catfile( $xeno_dir, 'app.pl' ), <<~'END' );
         name 'app';
         add_version '2.0.0' => {};
         add_deps 'hdr@^1.0';
@@ -30,8 +30,8 @@ subtest 'from_plan, write_file / read_file, and all_digests' => sub {
         END
     my $abi   = Xeno::ABI->parse('linux-x64-gnu');
     my $store = Xeno::Store->new( root_dir => $store_dir );
-    my $res   = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true, recipe_dirs => [$recipe_dir],
-        repo_dir => '' );
+    my $res
+        = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true, xeno_dirs => [$xeno_dir], repo_dir => '' );
     my $plan = $res->plan('app');
     my $lock = Xeno::Lockfile->from_plan($plan);
     isa_ok $lock, 'Xeno::Lockfile';
@@ -49,29 +49,29 @@ subtest 'from_plan, write_file / read_file, and all_digests' => sub {
     is $loaded->to_hash, $lock->to_hash, 'xeno.lock round-trips losslessly';
 };
 subtest 'merge() multi-target lockfiles & conflict handling' => sub {
-    my $tmp        = tempdir( CLEANUP => 1 );
-    my $recipe_dir = File::Spec->catdir( $tmp, 'recipes' );
-    ensure_dir $recipe_dir;
-    write_text File::Spec->catfile( $recipe_dir, 'hdr.pl' ), "name 'hdr'; kind 'header_only'; add_version '1.0.0' => {};\n";
-    write_text File::Spec->catfile( $recipe_dir, 'lib.pl' ), "name 'lib'; add_version '1.5.0' => {}; add_deps 'hdr';\n";
+    my $tmp      = tempdir( CLEANUP => 1 );
+    my $xeno_dir = File::Spec->catdir( $tmp, 'xenofiles' );
+    ensure_dir $xeno_dir;
+    write_text File::Spec->catfile( $xeno_dir, 'hdr.pl' ), "name 'hdr'; kind 'header_only'; add_version '1.0.0' => {};\n";
+    write_text File::Spec->catfile( $xeno_dir, 'lib.pl' ), "name 'lib'; add_version '1.5.0' => {}; add_deps 'hdr';\n";
     my $store   = Xeno::Store->new( root_dir => File::Spec->catdir( $tmp, 'store' ) );
     my $x64_abi = Xeno::ABI->parse('linux-x64-gnu');
     my $a64_abi = Xeno::ABI->parse('linux-a64-gnu');
     my $res_x64 = Xeno::Resolver->new(
-        store       => $store,
-        target_abi  => $x64_abi,
-        host_abi    => $x64_abi,
-        no_system   => true,
-        recipe_dirs => [$recipe_dir],
-        repo_dir    => ''
+        store      => $store,
+        target_abi => $x64_abi,
+        host_abi   => $x64_abi,
+        no_system  => true,
+        xeno_dirs  => [$xeno_dir],
+        repo_dir   => ''
     );
     my $res_a64 = Xeno::Resolver->new(
-        store       => $store,
-        target_abi  => $a64_abi,
-        host_abi    => $x64_abi,
-        no_system   => true,
-        recipe_dirs => [$recipe_dir],
-        repo_dir    => ''
+        store      => $store,
+        target_abi => $a64_abi,
+        host_abi   => $x64_abi,
+        no_system  => true,
+        xeno_dirs  => [$xeno_dir],
+        repo_dir   => ''
     );
     my $lock_x64 = Xeno::Lockfile->from_plan( $res_x64->plan('lib') );
     my $lock_a64 = Xeno::Lockfile->from_plan( $res_a64->plan('lib') );
@@ -81,42 +81,42 @@ subtest 'merge() multi-target lockfiles & conflict handling' => sub {
     is scalar( $merged->all_digests($a64_abi) ), 2, 'all_digests($a64_abi) returns a64 + noarch digests';
 
     # Conflicting update for same key dies unless overwrite => true
-    write_text( File::Spec->catfile( $recipe_dir, 'lib.pl' ), "name 'lib'; add_version '1.6.0' => {}; add_deps 'hdr';\n" );
+    write_text( File::Spec->catfile( $xeno_dir, 'lib.pl' ), "name 'lib'; add_version '1.6.0' => {}; add_deps 'hdr';\n" );
     my $lock_a64_v2 = Xeno::Lockfile->from_plan( $res_a64->plan('lib') );
     like dies { $merged->merge($lock_a64_v2) }, qr[merge conflict], 'merge conflict dies by default';
     my $overwritten = $merged->merge( $lock_a64_v2, overwrite => true );
     is $overwritten->entry( Xeno::Lockfile->entry_key( 'lib', 'target', $a64_abi->abi_key ) )->{version}, '1.6.0',
         'overwrite => true updates entry cleanly';
 };
-subtest 'verify() recipe_hash tampering detection & to_plan() locked build' => sub {
-    my $tmp        = tempdir( CLEANUP => 1 );
-    my $recipe_dir = File::Spec->catdir( $tmp, 'recipes' );
-    my $store_dir  = File::Spec->catdir( $tmp, 'store' );
-    ensure_dir($recipe_dir);
-    my $rfile       = File::Spec->catfile( $recipe_dir, 'pkg.pl' );
-    my $orig_recipe = <<~'END';
+subtest 'verify() xeno_hash tampering detection & to_plan() locked build' => sub {
+    my $tmp       = tempdir( CLEANUP => 1 );
+    my $xeno_dir  = File::Spec->catdir( $tmp, 'xenofiles' );
+    my $store_dir = File::Spec->catdir( $tmp, 'store' );
+    ensure_dir($xeno_dir);
+    my $rfile         = File::Spec->catfile( $xeno_dir, 'pkg.pl' );
+    my $orig_xenofile = <<~'END';
         name 'pkg';
         add_version '1.0.0' => {};
         on_install sub ($ctx) {
             Xeno::Util::write_bytes( File::Spec::Functions::catfile( $ctx->stage_dir, 'ok.txt' ), "locked\n" );
         };
         END
-    $orig_recipe = "use File::Spec::Functions ();\n$orig_recipe";
-    write_text $rfile, $orig_recipe;
+    $orig_xenofile = "use File::Spec::Functions ();\n$orig_xenofile";
+    write_text $rfile, $orig_xenofile;
     my $abi   = Xeno::ABI->host_abi;
     my $store = Xeno::Store->new( root_dir => $store_dir );
-    my $res   = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true, recipe_dirs => [$recipe_dir],
-        repo_dir => '' );
+    my $res
+        = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true, xeno_dirs => [$xeno_dir], repo_dir => '' );
     my $lock = Xeno::Lockfile->from_plan( $res->plan('pkg') );
 
-    # Tamper with recipe file on disk
-    write_text $rfile, $orig_recipe . "\n# tampered!\n";
-    like dies { $lock->verify($res) }, qr[recipe_hash mismatch], 'strict verify catches recipe_hash tampering';
+    # Tamper with xenofile file on disk
+    write_text $rfile, $orig_xenofile . "\n# tampered!\n";
+    like dies { $lock->verify($res) }, qr[xeno_hash mismatch], 'strict verify catches xeno_hash tampering';
     my $warns = $lock->verify( $res, strict => false );
     is scalar(@$warns), 1, 'non-strict verify returns warning instead of dying';
 
-    # Restore original recipe, reconstruct plan from lockfile, and build!
-    write_text( $rfile, $orig_recipe );
+    # Restore original xenofile, reconstruct plan from lockfile, and build!
+    write_text( $rfile, $orig_xenofile );
     my $locked_plan = $lock->to_plan($res);
     my $builder     = Xeno::Build->new( store => $store );
     my $built       = $builder->build_plan($locked_plan);

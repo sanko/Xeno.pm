@@ -29,7 +29,7 @@ Xeno::Version::Constraint - Version range, wildcard, OR-branch, and git-ref matc
 =head1 DESCRIPTION
 
 C<Xeno::Version::Constraint> parses and evaluates the version expressions that sit after C<@> in a L<Xeno::Spec> (and
-inside recipe C<add_patches> rules). It supports:
+inside xenofile C<add_patches> rules). It supports:
 
 =over
 

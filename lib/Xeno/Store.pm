@@ -17,6 +17,31 @@ class Xeno::Store v0.0.1 {
     field $root_dir : param : reader = undef;
     field $binary_caches : param = undef;
     #
+    my sub _openbsd_store_dir ($preferred) {
+        my ( $out, $rc ) = Xeno::Util::capture_cmd('mount');
+        return $preferred unless $rc == 0 && defined $out && $out ne '';
+        my ( %is_wx, @mounts );
+        for my $line ( split /\r?\n/, $out ) {
+            next unless $line =~ /\bon\s+(\S+)\s+type\s+\S+\s+\(([^)]*)\)/;
+            my ( $mp, $opts ) = ( $1, $2 );
+            $mp =~ s{/+\z}{} unless $mp eq '/';
+            push @mounts, $mp;
+            $is_wx{$mp} = true if $opts =~ /\bwxallowed\b/;
+        }
+        return $preferred unless %is_wx;
+        my $check = $preferred;
+        while ( !-e $check ) {
+            my $parent = dirname($check);
+            last if $parent eq $check;
+            $check = $parent;
+        }
+        my ($pref_mp) = sort { length($b) <=> length($a) } grep { $check eq $_ || $_ eq '/' || index( $check, "$_/" ) == 0 } @mounts;
+        return $preferred if defined $pref_mp && $is_wx{$pref_mp};
+        my ($best)
+            = sort { ( $b eq '/usr/local' ) <=> ( $a eq '/usr/local' ) || length($b) <=> length($a) }
+            grep { $_ ne '/' && -d $_ && -w $_ } keys %is_wx;
+        return defined $best ? File::Spec->catdir( $best, 'share', 'xeno', 'store' ) : $preferred;
+    }
     my sub default_root_dir () {
         return File::Spec->catdir( $ENV{XENO_DATA_HOME}, 'store' ) if defined $ENV{XENO_DATA_HOME} && $ENV{XENO_DATA_HOME} ne '';
         if ( Xeno::Util::is_windows_os($^O) ) {
@@ -26,12 +51,14 @@ class Xeno::Store v0.0.1 {
                 $base ne '' ? File::Spec->catdir( $base, 'xeno', 'store' ) : File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'store' );
         }
         my $xdg = $ENV{XDG_DATA_HOME};
-        return
-            defined($xdg) &&
+        my $preferred
+            = defined($xdg) &&
             $xdg ne '' ? File::Spec->catdir( $xdg, 'xeno', 'store' ) :
             ( defined( $ENV{HOME} ) &&
                 $ENV{HOME} ne '' ? File::Spec->catdir( $ENV{HOME}, '.local', 'share', 'xeno', 'store' ) :
                 File::Spec->catdir( File::Spec->tmpdir, 'xeno', 'store' ) );
+        return _openbsd_store_dir($preferred) if $^O eq 'openbsd';
+        return $preferred;
     }
     my sub sanitize_segment ( $val, $label ) {
         die "Store $label must be non-empty\n" unless defined $val && $val =~ /\S/;
@@ -60,12 +87,19 @@ class Xeno::Store v0.0.1 {
         return [ map { __SUB__->( $_, $from_list, $to ) } @$val ]                    if ref($val) eq 'ARRAY';
         return { map { $_ => __SUB__->( $val->{$_}, $from_list, $to ) } keys %$val } if ref($val) eq 'HASH';
         return $val unless defined $val && !ref($val);
-        my $out = $val;
+        my $out    = $val;
+        my $is_win = Xeno::Util::is_windows_os($^O);
         for my $from (@$from_list) {
             next unless defined $from && $from ne '';
             ( my $from_fwd = $from ) =~ s{\\}{/}g;
-            $out                     =~ s/\Q$from\E(?=[\\\/]|\z)/$to/g;
-            $out                     =~ s/\Q$from_fwd\E(?=[\\\/]|\z)/$to/g if $from_fwd ne $from;
+            if ($is_win) {
+                $out =~ s/\Q$from\E(?=[\\\/:; \t"']|\z)/$to/gi;
+                $out =~ s/\Q$from_fwd\E(?=[\\\/:; \t"']|\z)/$to/gi if $from_fwd ne $from;
+            }
+            else {
+                $out =~ s/\Q$from\E(?=[\\\/:; \t"']|\z)/$to/g;
+                $out =~ s/\Q$from_fwd\E(?=[\\\/:; \t"']|\z)/$to/g if $from_fwd ne $from;
+            }
         }
         return $out;
     }
@@ -185,13 +219,13 @@ class Xeno::Store v0.0.1 {
 
     # Canonical SHA-256 over identity, ABI, resolved options, and dependency Merkle digests
     method compute_digest (%args) {
-        my $name        = $args{name}    // die "compute_digest requires 'name'\n";
-        my $version     = $args{version} // '';
-        my $kind        = lc( $args{kind} // 'library' );
-        my $recipe_hash = $args{recipe_hash} // '';
-        my $abi         = $args{abi}         // $args{abi_key};
-        my $abi_key     = $abi isa Xeno::ABI ? $abi->abi_key($kind) : defined $abi ? $abi : Xeno::ABI->host_abi->abi_key($kind);
-        my $options     = $args{options} // {};
+        my $name      = $args{name}    // die "compute_digest requires 'name'\n";
+        my $version   = $args{version} // '';
+        my $kind      = lc( $args{kind} // 'library' );
+        my $xeno_hash = $args{xeno_hash} // '';
+        my $abi       = $args{abi}       // $args{abi_key};
+        my $abi_key   = $abi isa Xeno::ABI ? $abi->abi_key($kind) : defined $abi ? $abi : Xeno::ABI->host_abi->abi_key($kind);
+        my $options   = $args{options} // {};
         die "compute_digest 'options' must be a HASH ref\n" unless ref($options) eq 'HASH';
         my $raw_deps = $args{dependencies} // [];
         die "compute_digest 'dependencies' must be an ARRAY ref\n" unless ref($raw_deps) eq 'ARRAY';
@@ -201,7 +235,7 @@ class Xeno::Store v0.0.1 {
             name         => "$name",
             version      => "$version",
             kind         => $kind,
-            recipe_hash  => "$recipe_hash",
+            xeno_hash    => "$xeno_hash",
             abi_key      => "$abi_key",
             options      => $options,
             dependencies => \@dep_digests
@@ -284,7 +318,18 @@ class Xeno::Store v0.0.1 {
         Xeno::Util::ensure_dir( $dirs{$_} ) for qw[root src bld stage];
         return \%dirs;
     }
-    my sub _fixup_slot_shebangs ( $stage_dir, $slot_dir ) {
+    my sub _rewrite_stage_paths ( $content, $stage_dir, $slot_dir ) {
+        my $lead  = ( $stage_dir =~ m{\A([/\\])} ) ? '[\\\\/]' : '';
+        my @parts = grep {length} split m{[/\\]+}, $stage_dir;
+        return $content unless @parts;
+        my $re  = $lead . join( '[\\\\/]', map { quotemeta($_) } @parts );
+        my $fwd = $slot_dir;
+        $fwd =~ s{\\}{/}g;
+        my $seen = 0;
+        $content =~ s{($re)}{ $seen = 1; index($1, '\\') >= 0 ? $slot_dir : $fwd }ge;
+        return $seen ? $content : undef;
+    }
+    my sub _fixup_slot_paths ( $stage_dir, $slot_dir ) {
         for my $sub ( 'bin', 'Scripts', '' ) {
             my $d = $sub eq '' ? $stage_dir : File::Spec->catdir( $stage_dir, $sub );
             next unless -d $d;
@@ -300,33 +345,51 @@ class Xeno::Store v0.0.1 {
                         my $old_shebang = "$1$2$3";
                         my $orig_len    = length($old_shebang);
                         my $eol         = $3;
-                        my $py_rel = ( -f File::Spec->catfile( $d, 'python.exe' ) ) ? '<launcher_dir>\\python.exe' : '<launcher_dir>\\..\\python.exe';
-                        my $target = '#!"' . $py_rel . '"' . $2;
-                        if ( length($target) + length($eol) <= $orig_len ) {
-                            my $pad_len     = $orig_len - length($target) - length($eol);
-                            my $new_shebang = $target . ( ' ' x $pad_len ) . $eol;
-                            my $pos         = index( $bytes, $old_shebang );
-                            if ( $pos >= 0 ) {
-                                substr( $bytes, $pos, $orig_len, $new_shebang );
-                                eval { Xeno::Util::write_bytes( $path, $bytes ) };
+                        my $py_rel
+                            = ( -f File::Spec->catfile( $d, 'python.exe' ) )       ? '<launcher_dir>\\python.exe' :
+                            ( -f File::Spec->catfile( $stage_dir, 'python.exe' ) ) ? '<launcher_dir>\\..\\python.exe' :
+                            undef;
+                        if ( defined $py_rel ) {
+                            my $target = '#!"' . $py_rel . '"' . $2;
+                            if ( length($target) + length($eol) <= $orig_len ) {
+                                my $pad_len     = $orig_len - length($target) - length($eol);
+                                my $new_shebang = $target . ( ' ' x $pad_len ) . $eol;
+                                my $pos         = index( $bytes, $old_shebang );
+                                if ( $pos >= 0 ) {
+                                    substr( $bytes, $pos, $orig_len, $new_shebang );
+                                    eval { Xeno::Util::write_bytes( $path, $bytes ) };
+                                }
                             }
                         }
                     }
                 }
                 else {
-                    # POSIX scripts: rewrite shebangs pointing to stage_dir
                     my $content = eval { Xeno::Util::read_bytes($path) } // next;
-                    if ( $content =~ /\A(#!.+?\r?\n)/ ) {
-                        my $line = $1;
-                        if ( index( $line, $stage_dir ) >= 0 ) {
-                            ( my $new_line = $line ) =~ s{\Q$stage_dir\E}{$slot_dir}g;
-                            substr( $content, 0, length($line), $new_line );
-                            eval { Xeno::Util::write_bytes( $path, $content ) };
-                        }
-                    }
+                    next if length($content) > 8 * 1024 * 1024 || index( $content, "\0" ) >= 0;
+                    my $updated = _rewrite_stage_paths( $content, $stage_dir, $slot_dir );
+                    eval { Xeno::Util::write_bytes( $path, $updated ) } if defined $updated;
                 }
             }
         }
+        my $lead  = ( $stage_dir =~ m{\A([/\\])} ) ? '[\\\\/]' : '';
+        my @parts = grep {length} split m{[/\\]+}, $stage_dir;
+        return unless @parts;
+        my $stage_re = $lead . join( '[\\\\/]', map { quotemeta($_) } @parts );
+        return unless length $stage_re;
+        find(
+            {   no_chdir => 1,
+                wanted   => sub {
+                    return unless -f $_ && !-l $_;
+                    return if index( $_, File::Spec->catdir('.xeno') ) >= 0;
+                    my $content = eval { Xeno::Util::read_bytes($_) } // return;
+                    return if length($content) > 8 * 1024 * 1024 || index( $content, "\0" ) >= 0;
+                    return unless $content =~ /$stage_re/;
+                    my $updated = _rewrite_stage_paths( $content, $stage_dir, $slot_dir );
+                    eval { Xeno::Util::write_bytes( $_, $updated ) } if defined $updated;
+                }
+            },
+            $stage_dir
+        );
     }
 
     method promote ( $stage_dir, $receipt, %opts ) {
@@ -349,21 +412,41 @@ class Xeno::Store v0.0.1 {
                 }
                 remove_tree($slot) if -e $slot;
                 Xeno::Util::ensure_parent_dir($slot);
+                _fixup_slot_paths( $stage_dir, $slot );
 
                 # Write relocatable receipt inside stage_dir before atomic move
                 $self->write_slot_receipt( $stage_dir, $receipt, $slot );
-                _fixup_slot_shebangs( $stage_dir, $slot );
-
-                # Write relocatable receipt inside stage_dir before atomic move
-                $self->write_slot_receipt( $stage_dir, $receipt, $slot );
-                rename $stage_dir, $slot or die "Failed to promote '$stage_dir' to '$slot': $!\n";
+                my $moved        = rename $stage_dir, $slot;
+                my $used_copy_fb = false;
+                if ( !$moved && Xeno::Util::is_windows_os($^O) ) {
+                    require Time::HiRes;
+                    for my $delay ( 0.05, 0.1, 0.2, 0.4, 0.8 ) {
+                        Time::HiRes::sleep($delay);
+                        $moved = rename $stage_dir, $slot;
+                        last if $moved;
+                    }
+                    if ( !$moved ) {
+                        my $ok = eval {
+                            Xeno::Util::copy_tree( $stage_dir, $slot );
+                            $self->write_slot_receipt( $slot, $receipt, $stage_dir );
+                            1;
+                        };
+                        my $err = $@;
+                        if ($ok) { $moved = 1; $used_copy_fb = true; }
+                        else {
+                            eval { remove_tree($slot) };
+                            die $err;
+                        }
+                    }
+                }
+                die "Failed to promote '$stage_dir' to '$slot': $!\n" unless $moved;
 
                 # Clean up leftover .work/<digest12>/{src,bld} if staged inside work_root
                 my $wparent = dirname($stage_dir);
                 my $wroot   = $self->work_root;
                 my $in_work = Xeno::Util::is_windows_os($^O) ? ( lc( File::Spec->canonpath( dirname($wparent) ) ) eq lc($wroot) ) :
                     ( File::Spec->canonpath( dirname($wparent) ) eq $wroot );
-                remove_tree($wparent) if $in_work && -d $wparent;
+                remove_tree( $wparent, ( $used_copy_fb ? { error => \my $rm_err } : () ) ) if $in_work && -d $wparent;
                 $promoted = $self->load_receipt($slot);
             }
         );
@@ -693,7 +776,7 @@ class Xeno::Store v0.0.1 {
             name         => $receipt->name,
             version      => $ver,
             kind         => $receipt->kind,
-            recipe_hash  => "provider:$prov:" . ( $receipt->prefix // '' ),
+            xeno_hash    => "provider:$prov:" . ( $receipt->prefix // '' ),
             abi          => $ak,
             options      => $receipt->options,
             dependencies => [ $receipt->dependencies ]

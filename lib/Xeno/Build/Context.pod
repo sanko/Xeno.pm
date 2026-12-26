@@ -4,7 +4,7 @@
 
 =head1 NAME
 
-Xeno::Build::Context - Build, install, and test context passed to recipe hooks
+Xeno::Build::Context - Build, install, and test context passed to xenofile hooks
 
 =head1 SYNOPSIS
 
@@ -30,9 +30,9 @@ Xeno::Build::Context - Build, install, and test context passed to recipe hooks
 
 =head1 DESCRIPTION
 
-Whenever a recipe's C<on_download>, C<on_prepare>, C<on_configure>, C<on_install>, or C<on_test> hook runs, Xeno hands
-it a C<Xeno::Build::Context> as C<$ctx>. It bundles up everything you need inside a sandboxed build: target and host
-ABIs, resolved options and policies, directory paths, dependencies, tools, driver shortcuts (C<cmake_install>,
+Whenever a xenofile's C<on_download>, C<on_prepare>, C<on_configure>, C<on_install>, or C<on_test> hook runs, Xeno
+hands it a C<Xeno::Build::Context> as C<$ctx>. It bundles up everything you need inside a sandboxed build: target and
+host ABIs, resolved options and policies, directory paths, dependencies, tools, driver shortcuts (C<cmake_install>,
 C<meson_install>, C<autotools_install>), command runners, file helpers, receipt metadata setters, and C/C++
 compile/link snippet testers.
 
@@ -72,7 +72,7 @@ Expected parameters:
 
 =item C<stage_dir> - Required path string where built artifacts should be installed.
 
-=item C<recipe_dir> - Optional directory containing the recipe file (and any C<port/> or patch files).
+=item C<xeno_dir> - Optional directory containing the xenofile (and any C<port/> or patch files).
 
 =item C<prefix> - Optional prefix path string. Defaults to C<stage_dir>.
 
@@ -90,7 +90,7 @@ Expected parameters:
 
 =item C<builder> - Optional L<Xeno::Build> reference used by driver shortcut methods.
 
-=item C<policies> - Optional hashref of recipe policies. Defaults to C<{}>.
+=item C<policies> - Optional hashref of xenofile policies. Defaults to C<{}>.
 
 =item C<driver> - Optional active build driver name string.
 
@@ -111,7 +111,7 @@ if no usable compiler is available. Defaults to false.
 =head2 Readers
 
 Simple read-only accessors taking no parameters: C<abi()>, C<host_abi()>, C<name()>, C<version()>, C<kind()>,
-C<src_dir()>, C<build_dir()>, C<recipe_dir()>, C<stage_dir()>, C<prefix()>, C<jobs()>, C<cmd_runner()>, C<driver()>,
+C<src_dir()>, C<build_dir()>, C<xeno_dir()>, C<stage_dir()>, C<prefix()>, C<jobs()>, C<cmd_runner()>, C<driver()>,
 C<source()>, C<receipt()>, and C<strict_test()>.
 
 =head2 Platform & ABI Helpers
@@ -205,7 +205,7 @@ L<Xeno::Util/is_subhost>.
 
 =head2 Artifact Metadata Getters & Setters
 
-These let your recipe explicitly add flags, paths, libraries, and link groups to the generated L<Xeno::Receipt>.
+These let your xenofile explicitly add flags, paths, libraries, and link groups to the generated L<Xeno::Receipt>.
 
 List getters (no parameters): C<cflags()>, C<cxxflags()>, C<defines()>, C<ldflags()>, C<frameworks()>, C<libs()>,
 C<syslinks()>, C<include_dirs()>, C<lib_dirs()>, C<bin_dirs()>, C<shared_libs()>, C<static_libs()>, and
@@ -487,13 +487,13 @@ C++ counterpart to C<has_ctypes()>.
 
     my $dir = $ctx->scriptdir;
 
-Alias for C<recipe_dir()>. Takes no parameters.
+Alias for C<xeno_dir()>. Takes no parameters.
 
 =head2 C<port_dir( $sub )>
 
-    my $port = $ctx->port_dir;    # <recipe_dir>/port if it exists
+    my $port = $ctx->port_dir;    # <xeno_dir>/port if it exists
 
-Returns the path to a sibling directory (defaults to C<'port'>) next to the recipe, or C<undef> if it doesn't exist.
+Returns the path to a sibling directory (defaults to C<'port'>) next to the xenofile, or C<undef> if it doesn't exist.
 
 Expected parameters:
 
@@ -507,7 +507,7 @@ Expected parameters:
 
     my $cmake = $ctx->asset_path('CMakeLists.txt');
 
-Resolves a relative filename against C<recipe_dir> first, then C<< <recipe_dir>/port >> (returning absolute paths or
+Resolves a relative filename against C<xeno_dir> first, then C<< <xeno_dir>/port >> (returning absolute paths or
 missing relative paths as-is).
 
 Expected parameters:
@@ -520,7 +520,7 @@ Expected parameters:
 
 =head2 C<copy_port( $sub, $dest )>
 
-    $ctx->copy_port;    # copies <recipe_dir>/port into src_dir
+    $ctx->copy_port;    # copies <xeno_dir>/port into src_dir
 
 Copies a sibling port directory tree (e.g. a hand-written C<CMakeLists.txt> for a library without one) into C<$dest>,
 dying if the port directory doesn't exist. Returns C<$dest>.
@@ -529,7 +529,7 @@ Expected parameters:
 
 =over
 
-=item C<$sub> - Optional sibling directory name under C<recipe_dir>. Defaults to C<'port'>.
+=item C<$sub> - Optional sibling directory name under C<xeno_dir>. Defaults to C<'port'>.
 
 =item C<$dest> - Optional destination directory path. Defaults to C<< $ctx->src_dir >>.
 

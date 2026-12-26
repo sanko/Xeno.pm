@@ -46,11 +46,12 @@ class Xeno::Capabilities v0.0.1 {
     }
 
     method find_first (@names) {
-        for my $n (@names) {
+        for my $n ( grep { defined && length } @names ) {
+            ;
             my $hit = $self->find_tool($n);
             return wantarray ? ( $hit, $n ) : $hit if defined $hit;
         }
-        return wantarray ? ( undef, undef ) : undef;
+        return wantarray ? () : undef;
     }
 
     method _cbuilder_probe ($want_cxx) {
@@ -127,6 +128,7 @@ class Xeno::Capabilities v0.0.1 {
                 my @cands
                     = ( $host_abi->is_windows && $host_abi->libc eq 'msvc' ) ? qw[nmake make gmake mingw32-make] :
                     $host_abi->is_windows                                    ? qw[mingw32-make make gmake nmake] :
+                    $host_abi->is_bsd                                        ? qw[gmake make] :
                     qw[make gmake];
                 return scalar $self->find_first(@cands);
             }

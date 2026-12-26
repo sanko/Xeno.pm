@@ -12,12 +12,12 @@ use Xeno::Recipe::Context;
 use Xeno::Store;
 use Xeno::Util qw[ensure_dir write_text read_bytes];
 
-# A package-dir recipe (xrepo-style <shard>/<name>/xenofile.pl) whose patch lives next to it. This mirrors packages
+# A package-dir xenofile (xrepo-style <shard>/<name>/xenofile.pl) whose patch lives next to it. This mirrors packages
 # such as eabase/bitsery where the patch asset must be resolved relative to the recipe, not the CWD.
-my $tmp      = tempdir( CLEANUP => 1 );
-my $recipes  = File::Spec->catdir( $tmp,     'recipes' );
-my $pkgdir   = File::Spec->catdir( $recipes, 'p',       'pkgpatch' );
-my $patchdir = File::Spec->catdir( $pkgdir,  'patches', '1.0' );
+my $tmp       = tempdir( CLEANUP => 1 );
+my $xenofiles = File::Spec->catdir( $tmp,       'xenofiles' );
+my $pkgdir    = File::Spec->catdir( $xenofiles, 'p',       'pkgpatch' );
+my $patchdir  = File::Spec->catdir( $pkgdir,    'patches', '1.0' );
 ensure_dir($patchdir);
 #
 my $diff = <<~'DIFF';
@@ -38,19 +38,19 @@ write_text( File::Spec->catfile( $pkgdir, 'xenofile.pl' ), <<~"END" );
     on_install sub { };
     END
 #
-my $found  = Xeno::Recipe->find_recipe( 'pkgpatch', recipe_dirs => [$recipes], repo_dir => '' );
-my $recipe = defined($found) ? Xeno::Recipe->load_file($found) : undef;
-my $abi    = Xeno::ABI->host_abi;
+my $found    = Xeno::Recipe->find_xenofile( 'pkgpatch', xeno_dirs => [$xenofiles], repo_dir => '' );
+my $xenofile = defined($found) ? Xeno::Recipe->load_file($found) : undef;
+my $abi      = Xeno::ABI->host_abi;
 #
-subtest 'package-dir xenofile recipe with sibling patch is found and named' => sub {
+subtest 'package-dir xenofile xenofile with sibling patch is found and named' => sub {
     is $found, D(), 'found xenofile.pl in package dir';
-    like $found, qr[xenofile\.pl$], 'recipe path is xenofile.pl';
-    is $recipe,       D(),        'recipe loads';
-    is $recipe->name, 'pkgpatch', 'name derived from package dir when xenofile.pl is used';
+    like $found, qr[xenofile\.pl$], 'xenofile path is xenofile.pl';
+    is $xenofile,       D(),        'xenofile loads';
+    is $xenofile->name, 'pkgpatch', 'name derived from package dir when xenofile.pl is used';
 };
 subtest 'relative patch path resolves to sibling asset and keeps digest' => sub {
-    my $ctx     = Xeno::Recipe::Context->new( recipe => $recipe, abi => $abi );
-    my $patches = $recipe->resolve_patches( '1.0', $ctx );
+    my $ctx     = Xeno::Recipe::Context->new( xenofile => $xenofile, abi => $abi );
+    my $patches = $xenofile->resolve_patches( '1.0', $ctx );
     is scalar(@$patches), 1, 'one patch resolved for version 1.0';
     my $p = $patches->[0];
     ok -f $p->{path}, 'resolved patch path exists';
@@ -58,11 +58,11 @@ subtest 'relative patch path resolves to sibling asset and keeps digest' => sub 
     is $p->{sha256}, $sha, 'declared sha256 preserved';
     is $p->{strip},  1,    'default strip level applied';
 };
-subtest 'evaluate carries the patch and changes the effective recipe hash' => sub {
-    my $e = $recipe->evaluate( $abi, version => '1.0' );
+subtest 'evaluate carries the patch and changes the effective xenofile hash' => sub {
+    my $e = $xenofile->evaluate( $abi, version => '1.0' );
     is scalar( $e->{patches}->@* ), 1,                    'patch present in evaluated plan';
     is $e->{patches}[0]{sha256},    $sha,                 'evaluated patch keeps digest';
-    isnt $e->{recipe_hash},         $recipe->recipe_hash, 'patch changes effective recipe hash';
+    isnt $e->{xeno_hash},           $xenofile->xeno_hash, 'patch changes effective xenofile hash';
 };
 subtest 'sibling patch is applied to the source tree' => sub {
     my $src = File::Spec->catdir( $tmp, 'src' );
@@ -70,17 +70,17 @@ subtest 'sibling patch is applied to the source tree' => sub {
     write_text( File::Spec->catfile( $src, 'hello.c' ), "old\n" );
     my $store = Xeno::Store->new( root_dir => File::Spec->catdir( $tmp, 'store' ) );
     my $build = Xeno::Build->new( store    => $store );
-    my $ctx   = Xeno::Recipe::Context->new( recipe => $recipe, abi => $abi );
-    my $p     = $recipe->resolve_patches( '1.0', $ctx )->[0];
+    my $ctx   = Xeno::Recipe::Context->new( xenofile => $xenofile, abi => $abi );
+    my $p     = $xenofile->resolve_patches( '1.0', $ctx )->[0];
     $build->_apply_patch_item( $p->{path}, $src, strip => $p->{strip} );
     is read_bytes( File::Spec->catfile( $src, 'hello.c' ) ), "new\n", 'patch from sibling asset applied';
 };
-subtest 'ported eabase recipe resolves its real patch asset' => sub {
+subtest 'ported eabase xenofile resolves its real patch asset' => sub {
 SKIP: {
-        my $path = Xeno::Recipe->find_recipe( 'eabase', recipe_dirs => [ File::Spec->catdir('recipes') ], repo_dir => '' );
-        skip 'eabase recipe not present in this checkout', 3 unless defined $path && -f $path;
+        my $path = Xeno::Recipe->find_xenofile( 'eabase', xeno_dirs => [ File::Spec->catdir('xenofiles') ], repo_dir => '' );
+        skip 'eabase xenofile not present in this checkout', 3 unless defined $path && -f $path;
         my $r   = Xeno::Recipe->load_file($path);
-        my $ctx = Xeno::Recipe::Context->new( recipe => $r, abi => $abi );
+        my $ctx = Xeno::Recipe::Context->new( xenofile => $r, abi => $abi );
         my $p   = $r->resolve_patches( '2.09.05', $ctx )->[0];
         is -f $p->{path}, T(), 'eabase patch asset exists relative to its xenofile.pl';
         like $p->{path}, qr[add-arm64-windows\.patch\z], 'eabase patch path points to the expected file';

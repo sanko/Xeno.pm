@@ -64,7 +64,7 @@ class Xeno::Provider::Uv v0.0.1 : isa(Xeno::Provider) {
             kind        => 'binary',
             abi         => $abi,
             options     => $spec->options,
-            recipe_hash => "pypi:$ver",
+            xeno_hash   => "pypi:$ver",
             description => $info->description,
             homepage    => $info->homepage,
             license     => $info->license,

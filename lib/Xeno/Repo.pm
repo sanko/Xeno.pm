@@ -4,11 +4,11 @@ use experimental qw[class builtin];
 class Xeno::Repo v0.0.1 {
     use File::Basename qw[basename];
     use File::Path qw[make_path remove_tree];
-    use File::Spec ();
+    use File::Spec;
     use Xeno::Fetch;
-    use Xeno::Recipe  ();
-    use Xeno::Util    ();
-    use Xeno::Version ();
+    use Xeno::Recipe;
+    use Xeno::Util;
+    use Xeno::Version;
     #
     my $DEFAULT_REPO_URL = 'https://github.com/xenofiles/packages.git';
     my $DEFAULT_RAW_URL  = 'https://raw.githubusercontent.com/xenofiles/packages/refs/heads/main';
@@ -78,7 +78,7 @@ class Xeno::Repo v0.0.1 {
             if ($use_default_paths) {
                 my $sep = Xeno::Util::is_windows_os($^O) ? ';' : ':';
                 push @dirs, grep { $_ ne '' } split( /\Q$sep\E/, $ENV{XENO_RECIPES} // '' );
-                push @dirs, './recipes';
+                push @dirs, './xenofiles';
             }
             $local_dirs = \@dirs;
         }
@@ -96,10 +96,10 @@ class Xeno::Repo v0.0.1 {
         elsif ($use_default_paths) {
             $repos = [
                 {   name    => 'default',
-                    url     => $ENV{XENO_REPO_URL}    // 'https://github.com/xenofiles/packages.git',
+                    url     => $ENV{XENO_REPO_URL}    // $DEFAULT_REPO_URL,
                     branch  => $ENV{XENO_REPO_BRANCH} // 'main',
                     rev     => $ENV{XENO_REPO_REV},
-                    raw_url => $ENV{XENO_RAW_URL} // 'https://raw.githubusercontent.com/xenofiles/recipes/refs/heads/main'
+                    raw_url => $ENV{XENO_RAW_URL} // $DEFAULT_RAW_URL
                 }
             ];
         }
@@ -113,7 +113,7 @@ class Xeno::Repo v0.0.1 {
     method raw_cache_dir ($name) { File::Spec->catdir( $cache_dir, 'raw',   safe_repo_name($name) ) }
 
     method shard_for ($pkg) {
-        die "Invalid package name for recipe lookup: '" . ( $pkg // '' ) . "'\n" unless validate_pkg_name($pkg);
+        die "Invalid package name for xenofile lookup: '" . ( $pkg // '' ) . "'\n" unless validate_pkg_name($pkg);
         my $lower = lc($pkg);
         return $1 if $lower =~ /\A([a-z0-9])/;
         return '_';
@@ -201,7 +201,7 @@ class Xeno::Repo v0.0.1 {
         return @synced;
     }
 
-    method _repo_recipe_roots (%opts) {
+    method _repo_xenofile_roots (%opts) {
         my @roots;
         for my $entry ( $repos->@* ) {
             my $dir = $self->repo_dir( $entry->{name} );
@@ -213,13 +213,13 @@ class Xeno::Repo v0.0.1 {
                 }
             }
             next unless -d $dir;
-            my $sub_recipes = File::Spec->catdir( $dir, 'recipes' );
-            push @roots, ( -d $sub_recipes ? $sub_recipes : $dir );
+            my $sub_xenofiles = File::Spec->catdir( $dir, 'xenofiles' );
+            push @roots, ( -d $sub_xenofiles ? $sub_xenofiles : $dir );
         }
         return @roots;
     }
 
-    method _fetch_raw_recipe ( $pkg, $shard ) {
+    method _fetch_raw_xenofile ( $pkg, $shard ) {
         return undef if $offline && !defined($http_client);
         for my $entry ( $repos->@* ) {
             next unless defined $entry->{raw_url} && $entry->{raw_url} ne '';
@@ -245,7 +245,7 @@ class Xeno::Repo v0.0.1 {
         return undef;
     }
 
-    method _find_cached_raw_recipe ( $pkg, $shard ) {
+    method _find_cached_raw_xenofile ( $pkg, $shard ) {
         for my $entry ( $repos->@* ) {
             my $dir = File::Spec->catdir( $self->raw_cache_dir( $entry->{name} ), $shard );
             for my $p (
@@ -268,7 +268,7 @@ class Xeno::Repo v0.0.1 {
         return Xeno::Util::git_url_for_cmd( $url, $_git_is_win_on_cygwin );
     }
 
-    method find_recipe_file ( $pkg, %opts ) {
+    method find_xenofile ( $pkg, %opts ) {
         return undef unless validate_pkg_name($pkg);
         my $shard = $self->shard_for($pkg);
 
@@ -286,13 +286,13 @@ class Xeno::Repo v0.0.1 {
             }
         }
 
-        # Check local raw cache first (already downloaded individual recipes)
-        if ( my $cached = $self->_find_cached_raw_recipe( $pkg, $shard ) ) {
+        # Check local raw cache first (already downloaded individual xenofiles)
+        if ( my $cached = $self->_find_cached_raw_xenofile( $pkg, $shard ) ) {
             return $cached;
         }
 
         # Check already-synced Git repositories (local or remote)
-        for my $root ( $self->_repo_recipe_roots( %opts, auto_sync => false ) ) {
+        for my $root ( $self->_repo_xenofile_roots( %opts, auto_sync => false ) ) {
             for my $path (
                 File::Spec->catfile( $root, $shard, $pkg, 'xenofile.pl' ),
                 File::Spec->catfile( $root, $shard, $pkg, "$pkg.pl" ),
@@ -314,8 +314,8 @@ class Xeno::Repo v0.0.1 {
                     eval { $self->sync_repo( $entry, offline => false ) };
                 }
                 if ( -d $dir ) {
-                    my $sub_recipes = File::Spec->catdir( $dir, 'recipes' );
-                    my $root        = -d $sub_recipes ? $sub_recipes : $dir;
+                    my $sub_xenofiles = File::Spec->catdir( $dir, 'xenofiles' );
+                    my $root          = -d $sub_xenofiles ? $sub_xenofiles : $dir;
                     for my $path (
                         File::Spec->catfile( $root, $shard, $pkg, 'xenofile.pl' ),
                         File::Spec->catfile( $root, $shard, $pkg, "$pkg.pl" ),
@@ -332,15 +332,15 @@ class Xeno::Repo v0.0.1 {
 
         # Raw HTTP/HTTPS fallback across all configured raw_url endpoints
         if ( $opts{fetch_raw} // ( !defined($git_bin) || $allow_raw_fallback || $opts{allow_raw_fallback} ) ) {
-            my $raw = $self->_fetch_raw_recipe( $pkg, $shard ) // $self->_find_cached_raw_recipe( $pkg, $shard );
+            my $raw = $self->_fetch_raw_xenofile( $pkg, $shard ) // $self->_find_cached_raw_xenofile( $pkg, $shard );
             return $raw if defined $raw;
         }
-        return $self->_find_cached_raw_recipe( $pkg, $shard ) if $offline;
+        return $self->_find_cached_raw_xenofile( $pkg, $shard ) if $offline;
         return undef;
     }
 
     method load ( $pkg, %opts ) {
-        my $file = $self->find_recipe_file( $pkg, %opts ) // return undef;
+        my $file = $self->find_xenofile( $pkg, %opts ) // return undef;
         return Xeno::Recipe->load_file($file);
     }
 
@@ -396,7 +396,7 @@ class Xeno::Repo v0.0.1 {
             }
         };
         $scan_dir->($_) for $self->local_dirs;
-        $scan_dir->($_) for $self->_repo_recipe_roots(%opts);
+        $scan_dir->($_) for $self->_repo_xenofile_roots(%opts);
         my @names = sort keys %seen;
         return @names;
     }
@@ -452,12 +452,12 @@ class Xeno::Repo v0.0.1 {
                     version     => $latest,
                     description => $rec->description,
                     homepage    => $rec->homepage,
-                    provider    => 'recipe',
+                    provider    => 'xeno',
                     repo        => 'local'
                     };
             }
             else {
-                push @out, { name => $name, version => undef, description => undef, provider => 'recipe', repo => 'local' };
+                push @out, { name => $name, version => undef, description => undef, provider => 'xeno', repo => 'local' };
             }
         }
         return @out;

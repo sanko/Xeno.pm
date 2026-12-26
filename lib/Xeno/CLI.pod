@@ -22,7 +22,7 @@ Xeno::CLI - Command-line interface and subcommand dispatcher for C<xeno>
     my $cli = Xeno::CLI->new(
         stdout => $out,
         stderr => $err,
-        xeno   => Xeno->new( recipe_dirs => ['./recipes'] )
+        xeno   => Xeno->new( xeno_dirs => ['./xenofile/xenofiles'] )
     );
 
     my $rc = $cli->run( 'info', '--json', 'zlib' );
@@ -136,7 +136,7 @@ C<--dry-run>/C<-n>), or delegates to C<cmd_gc()>.
 =item C<cmd_gc( $session, @args )> - Mark-and-sweep store cleanup (C<--dry-run>/C<-n>, C<--work>, C<--keep-latest>,
 C<--keep-roots>, C<--lock>, C<--json>).
 
-=item C<cmd_search( $session, @args )> - Searches recipes and providers (C<--all>/C<-a>, C<--json>). Defaults to
+=item C<cmd_search( $session, @args )> - Searches xenofiles and providers (C<--all>/C<-a>, C<--json>). Defaults to
 C<'*'> when no pattern is passed.
 
 =item C<cmd_list( $session, @args )> - Lists installed store slots (optional package name, C<-v>/C<--verbose>,
@@ -156,9 +156,9 @@ C<--force!>, C<--pin!>).
 =item C<cmd_cache( $session, @args )> - Pushes an installed slot to a binary cache directory
 (C<push E<lt>specE<gt> [cache_dir]>).
 
-=item C<cmd_test( $session, @args )> - Rebuilds a recipe package and strictly runs its C<on_test> hook.
+=item C<cmd_test( $session, @args )> - Rebuilds a xenofile package and strictly runs its C<on_test> hook.
 
-=item C<cmd_update( $session, @args )> - Syncs all configured Git recipe repositories.
+=item C<cmd_update( $session, @args )> - Syncs all configured Git xenofile repositories.
 
 =item C<cmd_upgrade( $session, @args )> - Syncs repos (unless C<--no-update>) and upgrades pinned roots (or named
 specs). Supports C<-n>/C<--dry-run>, C<-f>/C<--force>, C<--skip-test>, and C<--json>.
@@ -180,7 +180,7 @@ C<sync>/C<update>).
 =item C<cmd_doctor( $session, @args )> - Reports Perl, ABIs, compilers, tools, terminal FFI, SSL/archive fallbacks,
 and store health (optional C<--json>).
 
-=item C<cmd_new( $session, @args )> - Scaffolds a new C<xenofile.pl> recipe template (C<--github>, C<--kind>,
+=item C<cmd_new( $session, @args )> - Scaffolds a new C<xenofile.pl> xenofile template (C<--github>, C<--kind>,
 C<--driver>, C<--version>, C<--url>, C<--sha256>, C<--desc>, C<--license>, C<--out>, C<--force!>).
 
 =back

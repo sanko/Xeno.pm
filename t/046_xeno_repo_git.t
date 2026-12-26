@@ -11,20 +11,20 @@ use Xeno::Util qw[ensure_dir write_text find_bin];
 #
 my $git = find_bin( 'git', $^O );
 plan skip_all => 'git binary is required for repo git testing' unless defined $git;
-subtest 'Sync and install recipe from an actual local Git repository' => sub {
+subtest 'Sync and install xenofile from an actual local Git repository' => sub {
     my $tmp        = tempdir( CLEANUP => 1 );
     my $origin_dir = File::Spec->catdir( $tmp, 'origin_repo' );
     my $cache_dir  = File::Spec->catdir( $tmp, 'cache' );
     my $store_dir  = File::Spec->catdir( $tmp, 'store' );
-    ensure_dir( File::Spec->catdir( $origin_dir, 'recipes', 'x' ) );
-    write_text( File::Spec->catfile( $origin_dir, 'recipes', 'x', 'xenodemo.pl' ), <<~'RECIPE' );
+    ensure_dir( File::Spec->catdir( $origin_dir, 'xenofiles', 'x' ) );
+    write_text( File::Spec->catfile( $origin_dir, 'xenofiles', 'x', 'xenodemo.pl' ), <<~'RECIPE' );
         use v5.40;
         use File::Spec;
         use Xeno::Recipe;
 
         name        'xenodemo';
         kind        'library';
-        description 'A demonstration library for testing Xeno recipe repositories';
+        description 'A demonstration library for testing Xeno xenofile repositories';
         license     'MIT';
 
         add_version '1.0.0' => {};
@@ -76,15 +76,15 @@ subtest 'Sync and install recipe from an actual local Git repository' => sub {
         repos             => [ { name => 'local-git', url => $git_url, branch => 'main' } ]
     );
     my $cloned_dir = $repo->sync_repo('local-git');
-    ok defined($cloned_dir) && -d $cloned_dir,       'cloned git recipe repository into cache';
+    ok defined($cloned_dir) && -d $cloned_dir,       'cloned git xenofile repository into cache';
     ok -d File::Spec->catdir( $cloned_dir, '.git' ), 'cloned repository has .git metadata';
-    my $recipe_file = $repo->find_recipe_file('xenodemo');
-    ok defined($recipe_file) && -f $recipe_file, 'found xenodemo.pl in cloned Git repository';
+    my $xenofile = $repo->find_xenofile('xenodemo');
+    ok defined($xenofile) && -f $xenofile, 'found xenodemo.pl in cloned Git repository';
     my $store = Xeno::Store->new( root_dir => $store_dir );
     my $xeno  = Xeno->new( store => $store, target_abi => Xeno::ABI->host_abi, host_abi => Xeno::ABI->host_abi, no_system => true, repo => $repo );
     my $info  = $xeno->info('xenodemo');
     isa_ok $info, 'Xeno::Receipt';
-    is $info->version, '1.0.0', 'info() retrieved correct version from git recipe';
+    is $info->version, '1.0.0', 'info() retrieved correct version from git xenofile';
     my $r = $xeno->install('xenodemo@^1.0');
     isa_ok $r, 'Xeno::Receipt';
     is $r->name,    'xenodemo', 'installed xenodemo';
@@ -95,7 +95,7 @@ subtest 'Sync and install recipe from an actual local Git repository' => sub {
     is scalar(@roots),  1,          'pinned 1 installed root';
     is $roots[0]{name}, 'xenodemo', 'pinned root is xenodemo';
 };
-subtest 'Sync and install recipe from live remote GitHub repository' => sub {
+subtest 'Sync and install xenofile from live remote GitHub repository' => sub {
     my $remote_url = 'https://github.com/xenofiles/packages.git';
     my $tmp        = tempdir( CLEANUP => 1 );
     my $cache_dir  = File::Spec->catdir( $tmp, 'remote_cache' );
@@ -110,19 +110,19 @@ subtest 'Sync and install recipe from live remote GitHub repository' => sub {
         skip_all "Could not clone remote repository at '$remote_url': $@";
     }
     pass "Successfully cloned remote repository from $remote_url";
-    my $found = $repo->find_recipe_file('xenodemo');
+    my $found = $repo->find_xenofile('xenodemo');
     if ( !defined $found ) {
         skip_all "Recipe 'xenodemo' not yet found in '$remote_url' (upload recipes/x/xenodemo.pl to enable this check)";
     }
-    my $recipe = eval {
+    my $xenofile = eval {
         local *STDERR;
         open STDERR, '>', File::Spec->devnull or die $!;
         Xeno::Recipe->load_file($found);
     };
-    if ( $@ || !$recipe ) {
+    if ( $@ || !$xenofile ) {
         my $err = $@ || 'unknown load error';
         $err =~ s/\s+/ /g;
-        skip_all "Remote recipe 'xenodemo' is not compatible with current Xeno DSL: $err";
+        skip_all "Remote xenofile 'xenodemo' is not compatible with current Xeno DSL: $err";
     }
     my $xeno = Xeno->new(
         store      => Xeno::Store->new( root_dir => $store_dir ),
@@ -135,7 +135,7 @@ subtest 'Sync and install recipe from live remote GitHub repository' => sub {
     if ( $@ || !$r ) {
         my $err = $@ || 'unknown install error';
         $err =~ s/\s+/ /g;
-        skip_all "Remote recipe 'xenodemo' could not be installed with current Xeno: $err";
+        skip_all "Remote xenofile 'xenodemo' could not be installed with current Xeno: $err";
     }
     isa_ok $r, 'Xeno::Receipt';
     is $r->name,    'xenodemo', 'installed xenodemo from remote Git repo';

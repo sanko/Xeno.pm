@@ -4,11 +4,11 @@
 
 =head1 NAME
 
-Xeno::Recipe - Perl recipe DSL loader, evaluator, and metadata model
+Xeno::Recipe - Perl xenofile DSL loader, evaluator, and metadata model
 
 =head1 SYNOPSIS
 
-    # Example recipe file: recipes/z/zlib/xenofile.pl
+    # Example xenofile: xenofiles/z/zlib/xenofile.pl
     use v5.40;
     use Xeno::Recipe;
 
@@ -37,18 +37,18 @@ Xeno::Recipe - Perl recipe DSL loader, evaluator, and metadata model
     };
 
     # Loading and evaluating from Perl code
-    my $recipe = Xeno::Recipe->load_file('recipes/z/zlib/xenofile.pl');
-    my $eval   = $recipe->evaluate( Xeno::ABI->host_abi, options => { shared => false } );
+    my $xenofile = Xeno::Recipe->load_file('xenofiles/z/zlib/xenofile.pl');
+    my $eval   = $xenofile->evaluate( Xeno::ABI->host_abi, options => { shared => false } );
 
 =head1 DESCRIPTION
 
-C<Xeno::Recipe> loads C<xenofile.pl> (or flat C<< <name>.pl >>) recipes in an isolated Perl namespace, gives them a
+C<Xeno::Recipe> loads C<xenofile.pl> (or flat C<< <name>.pl >>) xenofiles in an isolated Perl namespace, gives them a
 friendly declarative DSL, hashes the file contents for store digests and lockfiles, and evaluates everything against a
 target L<Xeno::ABI>, version, and option set.
 
 =head1 RECIPE DSL
 
-When C<load_file()> executes a recipe, these helper functions are installed into that recipe's private package:
+When C<load_file()> executes a xenofile, these helper functions are installed into that xenofile's private package:
 
 =head2 Metadata & Inheritance
 
@@ -75,8 +75,8 @@ Registers source/build scheme names and automatically creates a C<scheme> enum c
 
 =item C<set_base( $base_pkg )>
 
-Inherits metadata, options, versions, URLs, dependencies, flags, components, and hooks from another recipe (looking
-next to the current recipe first, then normal search paths).
+Inherits metadata, options, versions, URLs, dependencies, flags, components, and hooks from another xenofile (looking
+next to the current xenofile first, then normal search paths).
 
 =back
 
@@ -98,7 +98,7 @@ optional C<when> filters).
 =item C<add_versionfiles( @files, when => $pred )>
 
 Reads whitespace-separated C<< <version> <sha256> >> lines (skipping C<#> comments) from external files next to the
-recipe.
+xenofile.
 
 =item C<github_release( $asset, %opts )> / C<github_archive( %opts )>
 
@@ -112,7 +112,7 @@ Helper builders returning hashref entries for GitHub release assets or tag tarba
 
 =item C<add_config( $name, ... )> / C<add_configs( $name, ... )>
 
-Declares a recipe option with C<type> (C<'bool'>, C<'tristate'>, C<'enum'>, C<'path'>, or C<'string'>), C<default>
+Declares a xenofile option with C<type> (C<'bool'>, C<'tristate'>, C<'enum'>, C<'path'>, or C<'string'>), C<default>
 (value or coderef taking C<$ctx>), C<values> (for enums), C<readonly>, and C<description>/C<desc>. Built-in options
 C<shared>, C<build_type>, C<mode>, C<pic>, C<lto>, C<asan>, C<vs_runtime>, and C<runtimes> are also accepted without
 needing explicit declarations.
@@ -189,7 +189,7 @@ Taking no parameters:
 =over
 
 =item Scalar readers: C<name()>, C<description()>, C<homepage()>, C<license()>, C<kind()>, C<github()>,
-C<git_url()>, C<driver()>, C<driver_args()>, C<sourcedir()>, C<base_name()>, C<file_path()>, C<recipe_hash()>,
+C<git_url()>, C<driver()>, C<driver_args()>, C<sourcedir()>, C<base_name()>, C<file_path()>, C<xeno_hash()>,
 C<prereqs_spec()>, C<extsources_spec()>, C<source_hook()>, C<download_hook()>, C<check_hook()>, C<fetch_hook()>,
 C<prepare_hook()>, C<configure_hook()>, C<build_hook()>, and C<test_hook()>.
 
@@ -224,7 +224,7 @@ Class method returning C<< <cache_dir>/repos/default >>. Takes no parameters.
 
     my $dir = Xeno::Recipe->sync_repo;
 
-Class method that updates the default Git recipe repo via L<Xeno::Repo/sync_repo> and returns the repo directory.
+Class method that updates the default Git xenofile repo via L<Xeno::Repo/sync_repo> and returns the repo directory.
 
 Expected parameters:
 
@@ -239,11 +239,11 @@ C<'https://github.com/xenofiles/packages.git'>.
 
 =back
 
-=head2 C<find_recipe( $pkg_name, %opts )>
+=head2 C<find_xenofile( $pkg_name, %opts )>
 
-    my $path = Xeno::Recipe->find_recipe( 'zlib', recipe_dirs => ['./recipes'] );
+    my $path = Xeno::Recipe->find_xenofile( 'zlib', xeno_dirs => ['./xenofiles'] );
 
-Class method searching sharded and flat recipe layouts for C<$pkg_name>. Returns the first matching path or C<undef>.
+Class method searching sharded and flat xenofile layouts for C<$pkg_name>. Returns the first matching path or C<undef>.
 
 Expected parameters:
 
@@ -252,14 +252,14 @@ Expected parameters:
 =item C<$pkg_name> - Required package name string.
 
 =item C<dist> - Optional boolean; when true, searches distribution directories (C<dist_dirs> / C<$ENV{XENO_DIST_DIR}>
-/ C<'.'> and C<dist_recipe_dirs>).
+/ C<'.'> and C<dist_xeno_dirs>).
 
 =item C<dist_dirs> - Optional arrayref of distribution root directories.
 
-=item C<dist_recipe_dirs> - Optional arrayref of explicit distribution recipe directories.
+=item C<dist_xeno_dirs> - Optional arrayref of explicit distribution xenofile directories.
 
-=item C<recipe_dirs> - Optional arrayref of local recipe directories (defaults to C<$ENV{XENO_RECIPES}> plus
-C<'./recipes'>).
+=item C<xeno_dirs> - Optional arrayref of local xenofile directories (defaults to C<$ENV{XENO_DIR}> plus
+C<'./xenofiles'>).
 
 =item C<repo_dir> - Optional repository directory string (pass C<''> to skip repo lookup). Defaults to
 C<default_repo_dir()>.
@@ -268,7 +268,7 @@ C<default_repo_dir()>.
 
 =head2 C<load_file( $path )>
 
-    my $recipe = Xeno::Recipe->load_file('recipes/z/zlib/xenofile.pl');
+    my $xenofile = Xeno::Recipe->load_file('xenofiles/z/zlib/xenofile.pl');
 
 Class method that reads, SHA-256 hashes, evaluates, and returns a C<Xeno::Recipe> object. If the file is named
 C<xenofile.pl>, the default package name comes from its parent directory name.
@@ -277,13 +277,13 @@ Expected parameters:
 
 =over
 
-=item C<$path> - Required path string to an existing recipe file.
+=item C<$path> - Required path string to an existing xenofile file.
 
 =back
 
 =head2 C<urls( $ctx, $state )>
 
-    my @urls = $recipe->urls;
+    my @urls = $xenofile->urls;
 
 Returns all declared URLs across aliases (filtering by C<when> when C<$ctx> is given).
 
@@ -299,7 +299,7 @@ Expected parameters:
 
 =head2 C<urls_for( $alias, $ctx, $state )>
 
-    my @archive_urls = $recipe->urls_for('archive');
+    my @archive_urls = $xenofile->urls_for('archive');
 
 Returns URLs for a specific alias (falling back to all URLs for C<'default'> or C<'archive'> if that alias isn't
 declared).
@@ -318,7 +318,7 @@ Expected parameters:
 
 =head2 C<matching_versions( $constraint, $ctx, $state )>
 
-    my @vers = $recipe->matching_versions('^1.3');
+    my @vers = $xenofile->matching_versions('^1.3');
 
 Returns declared versions allowed for C<$ctx> that satisfy C<$constraint>, sorted newest-first (for C<#ref>
 constraints, returns C<'#ref'>).
@@ -337,7 +337,7 @@ Expected parameters:
 
 =head2 C<select_version( $constraint, $ctx, $state )>
 
-    my $best = $recipe->select_version('^1.3');
+    my $best = $xenofile->select_version('^1.3');
 
 Returns the first (highest) version from C<matching_versions()>, or C<undef>.
 
@@ -351,7 +351,7 @@ Expected parameters:
 
 =head2 C<coerce_options( $user_opts, $abi, $host_abi )>
 
-    my ( $coerced, $explicit ) = $recipe->coerce_options( { shared => 'yes' }, $abi );
+    my ( $coerced, $explicit ) = $xenofile->coerce_options( { shared => 'yes' }, $abi );
 
 Applies option defaults (evaluating coderef defaults if needed), coerces booleans/tristates, validates enums and
 readonly options, and rejects unknown options. Returns C<( \%coerced, \%explicit )>.
@@ -371,7 +371,7 @@ C<< Xeno::ABI->host_abi >>.
 
 =head2 C<resolve_sources( $ver, $ctx, $state )>
 
-    my $sources = $recipe->resolve_sources( '1.3.1', $ctx );
+    my $sources = $xenofile->resolve_sources( '1.3.1', $ctx );
 
 Expands version entries, URL templates (C<$(version)>), GitHub release/archive helpers, C<#ref> git pins, or
 C<set_sourcedir> overrides into an arrayref of normalized source hashrefs.
@@ -390,7 +390,7 @@ Expected parameters:
 
 =head2 C<resolve_extsources( $target_abi, %opts )>
 
-    my @exts = $recipe->resolve_extsources($abi);
+    my @exts = $xenofile->resolve_extsources($abi);
 
 Returns the list of L<Xeno::Spec> external sources whose C<when> filters match C<$target_abi> and C<options>.
 
@@ -408,9 +408,9 @@ Expected parameters:
 
 =head2 C<resolve_patches( $ver, $ctx )>
 
-    my $patches = $recipe->resolve_patches( '1.3.1', $ctx );
+    my $patches = $xenofile->resolve_patches( '1.3.1', $ctx );
 
-Collects matching patches for C<$ver>, expands relative globs next to the recipe, and fills in SHA-256 checksums for
+Collects matching patches for C<$ver>, expands relative globs next to the xenofile, and fills in SHA-256 checksums for
 local patch files, patch directories, and inline patch content. Returns an arrayref of patch hashrefs.
 
 Expected parameters:
@@ -425,10 +425,10 @@ Expected parameters:
 
 =head2 C<evaluate( $target_abi, %opts )>
 
-    my $eval = $recipe->evaluate( $abi, constraint => '^1.3', options => { shared => true } );
+    my $eval = $xenofile->evaluate( $abi, constraint => '^1.3', options => { shared => true } );
 
 Runs the full evaluation phase: coerces options, invokes C<on_source> if present, picks a version, runs C<on_load> and
-C<on_component> hooks, resolves sources, dependencies, patches (folding patch digests into C<recipe_hash>), external
+C<on_component> hooks, resolves sources, dependencies, patches (folding patch digests into C<xeno_hash>), external
 sources, policies, flags, and components.
 
 Returns a rich hashref consumed by L<Xeno::Resolver> and L<Xeno::Build>.

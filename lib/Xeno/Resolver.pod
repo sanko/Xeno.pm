@@ -12,7 +12,7 @@ Xeno::Resolver - Dependency graph solver, conflict detector, and plan builder
     use Xeno::Resolver;
 
     my $resolver = Xeno::Resolver->new(
-        recipe_dirs        => ['./recipes'],
+        xeno_dirs        => ['./xenofiles'],
         fallback_providers => ['xrepo'],
     );
 
@@ -33,12 +33,12 @@ from. Given one or more package specs, it:
 
 =item * Separates target libraries (resolved for C<target_abi>) from build tools (resolved for C<host_abi>)
 
-=item * Checks recipes (with optional system reuse), store slots, read-only system probes, C<fallback_providers>,
+=item * Checks xenofiles (with optional system reuse), store slots, read-only system probes, C<fallback_providers>,
 and automatic build-tool bootstrapping (for tools like C<cmake>, C<ninja>, C<uv>, C<micromamba>, C<xmake>, C<zig>,
 C<meson>, C<conan>, C<go>, C<cargo>, C<git>, and C<vcpkg>)
 
 =item * Intersects version constraints across shared dependencies, rejects conflicting options/providers/declared
-C<conflicts>, breaks optional dependency cycles, and backtracks across older recipe versions when the newest one
+C<conflicts>, breaks optional dependency cycles, and backtracks across older xenofile versions when the newest one
 doesn't fit
 
 =item * Computes deterministic digests, checks the store for cached slots, optionally prunes build tools for reused
@@ -56,7 +56,7 @@ if a source build can't run on the host)
         host_abi           => $host,
         target_abi         => $target,
         no_system          => false,
-        recipe_dirs        => ['./recipes'],
+        xeno_dirs        => ['./xenofiles'],
         fallback_providers => ['xrepo'],
         preflight          => true,
     );
@@ -76,11 +76,11 @@ Expected parameters:
 =item C<no_system> - Optional boolean disabling host OS probing. Defaults to true if C<$ENV{XENO_NO_SYSTEM}> is set,
 else false.
 
-=item C<dist_dirs> - Optional arrayref of distribution root paths for C<dist::> recipes.
+=item C<dist_dirs> - Optional arrayref of distribution root paths for C<dist::> xenofiles.
 
-=item C<dist_recipe_dirs> - Optional arrayref of explicit distribution recipe directories.
+=item C<dist_xeno_dirs> - Optional arrayref of explicit distribution xenofile directories.
 
-=item C<recipe_dirs> - Optional arrayref of local recipe directories.
+=item C<xeno_dirs> - Optional arrayref of local xenofile directories.
 
 =item C<repo_dir> - Optional repository directory string (pass C<''> to disable default repo lookup).
 
@@ -91,7 +91,7 @@ else false.
 =item C<provider_resolver> - Optional coderef hook C<< ($spec, $abi, $role) -> $node >> overriding provider node
 creation (handy for tests).
 
-=item C<fallback_providers> - Optional arrayref of non-mutating provider IDs tried when no recipe or system package
+=item C<fallback_providers> - Optional arrayref of non-mutating provider IDs tried when no xenofile or system package
 matches. Defaults to C<[]> (note that L<Xeno> explicitly passes C<['xrepo']>).
 
 =item C<providers_map> - Optional hashref mapping provider IDs to pre-constructed provider objects. Defaults to C<{}>.
@@ -121,7 +121,7 @@ C<fallback_providers()>, and C<capabilities()>.
     my $repo = $resolver->repo;
 
 Returns the resolver's L<Xeno::Repo>, creating it lazily if one wasn't passed (or returning C<undef> if C<repo_dir> is
-C<''> and no C<recipe_dirs> were given). Takes no parameters.
+C<''> and no C<xeno_dirs> were given). Takes no parameters.
 
 =head2 C<known_providers()>
 
@@ -166,7 +166,7 @@ Expected parameters:
     my $hit = $resolver->probe_satisfied( $spec, $abi );
 
 Checks whether C<$spec> is already satisfied by the store first, or (unless C<no_system> is set) by a direct system
-probe, a recipe's read-only C<extsources>, or its C<fetch_hook>. Returns a L<Xeno::Receipt> or C<undef>.
+probe, a xenofile's read-only C<extsources>, or its C<fetch_hook>. Returns a L<Xeno::Receipt> or C<undef>.
 
 Expected parameters:
 
@@ -176,9 +176,9 @@ Expected parameters:
 
 =item C<$abi> - Required target L<Xeno::ABI>.
 
-=item C<recipe> - Optional already-loaded L<Xeno::Recipe> object.
+=item C<xenofile> - Optional already-loaded L<Xeno::Recipe> object.
 
-=item C<kind> - Optional package kind string (defaults to the recipe's kind or C<'library'>).
+=item C<kind> - Optional package kind string (defaults to the xenofile's kind or C<'library'>).
 
 =back
 
@@ -187,9 +187,9 @@ Expected parameters:
     my $info = $resolver->info('curl@^8.0');
 
 Performs a read-only metadata lookup without building or installing anything. Checks explicit probe providers
-(including MetaCPAN fallback for C<alien::>), explicit external/system providers, recipes, store matches, read-only
+(including MetaCPAN fallback for C<alien::>), explicit external/system providers, xenofiles, store matches, read-only
 system probes, and finally C<fallback_providers>. Returns a rich metadata hashref (including C<installed>, C<version>,
-C<provider>, C<receipt>, C<abi>, and recipe details when applicable).
+C<provider>, C<receipt>, C<abi>, and xenofile details when applicable).
 
 Expected parameters:
 
@@ -209,9 +209,9 @@ Expected parameters:
 
     my @groups = $resolver->search( ['sdl*', 'xrepo::fmt'], all => true );
 
-Runs one or more search queries against recipes and/or explicit C<provider::query> providers. When C<all> is true (or
-recipes returned nothing), also queries C<fallback_providers>. Returns a list of C<< { query => $q, results => \@hits }
->> hashrefs.
+Runs one or more search queries against xenofiles and/or explicit C<provider::query> providers. When C<all> is true (or
+denofiles returned nothing), also queries C<fallback_providers>. Returns a list of C<< { query => $q, results => \@hits
+} >> hashrefs.
 
 Expected parameters:
 
@@ -219,7 +219,7 @@ Expected parameters:
 
 =item C<$queries> - Required (or empty/undef to default to C<'*'>) search string or arrayref of query strings.
 
-=item C<all> - Optional boolean forcing fallback providers to be queried even when recipes already matched. Defaults
+=item C<all> - Optional boolean forcing fallback providers to be queried even when xenofiles already matched. Defaults
 to false.
 
 =item C<%opts> - Optional flags forwarded to provider C<search()> methods.

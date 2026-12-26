@@ -22,11 +22,11 @@ my sub file_uri ($path) {
 }
 #
 subtest 'End-to-end build_plan: header_only, archive, custom + test_hook, and store caching' => sub {
-    my $tmp        = tempdir( CLEANUP => 1 );
-    my $recipe_dir = File::Spec->catdir( $tmp, 'recipes' );
-    my $src_cache  = File::Spec->catdir( $tmp, 'src_archives' );
-    my $store_dir  = File::Spec->catdir( $tmp, 'store' );
-    ensure_dir($recipe_dir);
+    my $tmp       = tempdir( CLEANUP => 1 );
+    my $xeno_dir  = File::Spec->catdir( $tmp, 'xenofiles' );
+    my $src_cache = File::Spec->catdir( $tmp, 'src_archives' );
+    my $store_dir = File::Spec->catdir( $tmp, 'store' );
+    ensure_dir($xeno_dir);
     ensure_dir($src_cache);
 
     # Create a real .tar.gz for header-only jsonpkg
@@ -37,16 +37,16 @@ subtest 'End-to-end build_plan: header_only, archive, custom + test_hook, and st
     my $hdr_sha = sha256_hex( read_bytes($hdr_tgz) );
     ( my $hdr_uri = File::Spec->rel2abs($hdr_tgz) ) =~ s{\\}{/}g;
     $hdr_uri = $hdr_uri =~ m{\A/} ? "file://$hdr_uri" : "file:///$hdr_uri";
-    write_text( File::Spec->catfile( $recipe_dir, 'jsonpkg.pl' ), <<~"END" );
+    write_text( File::Spec->catfile( $xeno_dir, 'jsonpkg.pl' ), <<~"END" );
         name    'jsonpkg';
         kind    'header_only';
         driver  'header_only';
         add_version '1.0.0' => { url => '$hdr_uri', sha256 => '$hdr_sha', strip_components => 1 };
         END
 
-    # Custom library recipe depending on jsonpkg + DESTDIR un-nesting + test hook
+    # Custom library xenofile depending on jsonpkg + DESTDIR un-nesting + test hook
     my $test_ran = 0;
-    write_text( File::Spec->catfile( $recipe_dir, 'mylib.pl' ), <<~'END' );
+    write_text( File::Spec->catfile( $xeno_dir, 'mylib.pl' ), <<~'END' );
         name 'mylib';
         add_version '2.1.0' => {};
         add_deps 'jsonpkg@^1.0';
@@ -65,14 +65,14 @@ subtest 'End-to-end build_plan: header_only, archive, custom + test_hook, and st
         };
         END
 
-    # Add File::Spec::Functions inside the test recipe cleanly
-    my $mylib_txt = "use File::Spec::Functions ();\n" . do { open my $fh, '<', File::Spec->catfile( $recipe_dir, 'mylib.pl' ); local $/; <$fh> };
-    write_text( File::Spec->catfile( $recipe_dir, 'mylib.pl' ), $mylib_txt );
-    my $abi      = Xeno::ABI->host_abi;
-    my $store    = Xeno::Store->new( root_dir     => $store_dir );
-    my $fetcher  = Xeno::Fetch->new( download_dir => File::Spec->catdir( $tmp, 'dl' ), offline => true );
-    my $resolver = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true, recipe_dirs => [$recipe_dir],
-        repo_dir => '' );
+    # Add File::Spec::Functions inside the test xenofile cleanly
+    my $mylib_txt = "use File::Spec::Functions ();\n" . do { open my $fh, '<', File::Spec->catfile( $xeno_dir, 'mylib.pl' ); local $/; <$fh> };
+    write_text( File::Spec->catfile( $xeno_dir, 'mylib.pl' ), $mylib_txt );
+    my $abi     = Xeno::ABI->host_abi;
+    my $store   = Xeno::Store->new( root_dir     => $store_dir );
+    my $fetcher = Xeno::Fetch->new( download_dir => File::Spec->catdir( $tmp, 'dl' ), offline => true );
+    my $resolver
+        = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true, xeno_dirs => [$xeno_dir], repo_dir => '' );
     my $plan    = $resolver->plan('mylib@^2.0');
     my $builder = Xeno::Build->new( store => $store, fetcher => $fetcher, jobs => 2 );
     my $res     = $builder->build_plan($plan);
@@ -94,11 +94,11 @@ subtest 'End-to-end build_plan: header_only, archive, custom + test_hook, and st
     is $plan2->{nodes}{ $plan2->{roots}[0] }{action}, 'reuse_store', 'subsequent plan hits store';
 };
 subtest 'Failing test_hook prevents store promotion' => sub {
-    my $tmp        = tempdir( CLEANUP => 1 );
-    my $recipe_dir = File::Spec->catdir( $tmp, 'recipes' );
-    my $store_dir  = File::Spec->catdir( $tmp, 'store' );
-    ensure_dir($recipe_dir);
-    write_text( File::Spec->catfile( $recipe_dir, 'badpkg.pl' ), <<~'END' );
+    my $tmp       = tempdir( CLEANUP => 1 );
+    my $xeno_dir  = File::Spec->catdir( $tmp, 'xenofiles' );
+    my $store_dir = File::Spec->catdir( $tmp, 'store' );
+    ensure_dir($xeno_dir);
+    write_text( File::Spec->catfile( $xeno_dir, 'badpkg.pl' ), <<~'END' );
         name 'badpkg';
         add_version '1.0.0' => {};
         on_install sub ($ctx) {
@@ -110,8 +110,8 @@ subtest 'Failing test_hook prevents store promotion' => sub {
         END
     my $abi   = Xeno::ABI->host_abi;
     my $store = Xeno::Store->new( root_dir => $store_dir );
-    my $res   = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true, recipe_dirs => [$recipe_dir],
-        repo_dir => '' );
+    my $res
+        = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true, xeno_dirs => [$xeno_dir], repo_dir => '' );
     my $b = Xeno::Build->new( store => $store );
     like dies { $b->build_plan( $res->plan('badpkg') ) }, qr/self-test exploded/, 'failing test hook dies';
     is scalar( $store->list_installed('badpkg') ), 0, 'failed package was NOT promoted into store';
@@ -202,11 +202,11 @@ subtest 'All built-in drivers (cmake, meson, autotools, make, cargo, zig, archiv
     is read_bytes( File::Spec->catfile( $actx->stage_dir, 'bin', 'mytool' ) ), 'ELF', 'archive driver mapped file cleanly';
 };
 subtest 'Build context reflects the source actually acquired from a fallback chain' => sub {
-    my $tmp        = tempdir( CLEANUP => 1 );
-    my $recipe_dir = File::Spec->catdir( $tmp, 'recipes' );
-    my $store_dir  = File::Spec->catdir( $tmp, 'store' );
-    my $src_cache  = File::Spec->catdir( $tmp, 'src_archives' );
-    ensure_dir($recipe_dir);
+    my $tmp       = tempdir( CLEANUP => 1 );
+    my $xeno_dir  = File::Spec->catdir( $tmp, 'xenofiles' );
+    my $store_dir = File::Spec->catdir( $tmp, 'store' );
+    my $src_cache = File::Spec->catdir( $tmp, 'src_archives' );
+    ensure_dir($xeno_dir);
     ensure_dir($src_cache);
     #
     my $tgz = File::Spec->catfile( $src_cache, 'fallback-1.0.0.tar.gz' );
@@ -217,7 +217,7 @@ subtest 'Build context reflects the source actually acquired from a fallback cha
     ( my $uri = File::Spec->rel2abs($tgz) ) =~ s{\\}{/}g;
     $uri = $uri =~ m{\A/} ? "file://$uri" : "file:///$uri";
     #
-    write_text( File::Spec->catfile( $recipe_dir, 'fallback.pl' ), <<~"END" );
+    write_text( File::Spec->catfile( $xeno_dir, 'fallback.pl' ), <<~"END" );
         use File::Spec::Functions ();
         name 'fallback';
         kind 'header_only';
@@ -234,11 +234,11 @@ subtest 'Build context reflects the source actually acquired from a fallback cha
         };
         END
     #
-    my $abi      = Xeno::ABI->host_abi;
-    my $store    = Xeno::Store->new( root_dir     => $store_dir );
-    my $fetcher  = Xeno::Fetch->new( download_dir => File::Spec->catdir( $tmp, 'dl' ), offline => true );
-    my $resolver = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true, recipe_dirs => [$recipe_dir],
-        repo_dir => '' );
+    my $abi     = Xeno::ABI->host_abi;
+    my $store   = Xeno::Store->new( root_dir     => $store_dir );
+    my $fetcher = Xeno::Fetch->new( download_dir => File::Spec->catdir( $tmp, 'dl' ), offline => true );
+    my $resolver
+        = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true, xeno_dirs => [$xeno_dir], repo_dir => '' );
     my $builder = Xeno::Build->new( store => $store, fetcher => $fetcher, jobs => 1 );
     my $res     = $builder->build_plan( $resolver->plan('fallback') );
     my $receipt = $res->{roots}[0];
@@ -247,7 +247,7 @@ subtest 'Build context reflects the source actually acquired from a fallback cha
 };
 subtest 'Transitive public target dep_receipts in build_plan (excluding dependency private deps)' => sub {
     my $tmp  = tempdir( CLEANUP => 1 );
-    my $rdir = File::Spec->catdir( $tmp, 'recipes' );
+    my $rdir = File::Spec->catdir( $tmp, 'xenofiles' );
     my $sdir = File::Spec->catdir( $tmp, 'store' );
     ensure_dir($rdir);
     write_text( File::Spec->catfile( $rdir, 'privc.pl' ), <<~'PL' );
@@ -289,8 +289,8 @@ subtest 'Transitive public target dep_receipts in build_plan (excluding dependen
         PL
     my $abi   = Xeno::ABI->host_abi;
     my $store = Xeno::Store->new( root_dir => $sdir );
-    my $res = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true, recipe_dirs => [$rdir], repo_dir => '' );
-    my $bld = Xeno::Build->new( store => $store );
+    my $res   = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true, xeno_dirs => [$rdir], repo_dir => '' );
+    my $bld   = Xeno::Build->new( store => $store );
     my $built = $bld->build_plan( $res->plan('topa') );
     is $built->{roots}[0]->name, 'topa', 'topa built cleanly with transitive public deps only';
 };
@@ -387,7 +387,7 @@ subtest 'xmake, ninja, msbuild drivers, detect_driver, and Tool::Make makefile/n
 };
 subtest 'Parallel DAG wave execution on POSIX (sequential fallback elsewhere)' => sub {
     my $tmp  = tempdir( CLEANUP => 1 );
-    my $rdir = File::Spec->catdir( $tmp, 'recipes' );
+    my $rdir = File::Spec->catdir( $tmp, 'xenofiles' );
     my $sdir = File::Spec->catdir( $tmp, 'store' );
     ensure_dir($rdir);
     for my $leaf (qw(leaf1 leaf2)) {
@@ -420,8 +420,8 @@ subtest 'Parallel DAG wave execution on POSIX (sequential fallback elsewhere)' =
         PL
     my $abi   = Xeno::ABI->host_abi;
     my $store = Xeno::Store->new( root_dir => $sdir );
-    my $res = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true, recipe_dirs => [$rdir], repo_dir => '' );
-    my $bld = Xeno::Build->new( store => $store );
+    my $res   = Xeno::Resolver->new( store => $store, target_abi => $abi, host_abi => $abi, no_system => true, xeno_dirs => [$rdir], repo_dir => '' );
+    my $bld   = Xeno::Build->new( store => $store );
     my $built = $bld->build_plan( $res->plan('root'), parallel_packages => 2 );
     is $built->{roots}[0]->name, 'root', 'parallel_packages => 2 completed DAG build cleanly';
     ok -f File::Spec->catfile( $built->{roots}[0]->prefix, 'include', 'root.h' ), 'root artifact promoted';

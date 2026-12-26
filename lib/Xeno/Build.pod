@@ -28,7 +28,7 @@ Xeno::Build - Sandboxed build engine and plan executor
 =head1 DESCRIPTION
 
 C<Xeno::Build> takes plans produced by L<Xeno::Resolver> (or L<Xeno::Lockfile>) and turns them into real artifacts
-inside L<Xeno::Store>. For each recipe-backed build node it:
+inside L<Xeno::Store>. For each xenofile-backed build node it:
 
 =over
 
@@ -250,14 +250,14 @@ for autotools, make, meson, ninja, and xmake.
         skip_test     => false,
     );
 
-Builds a single recipe-backed plan node from fetch through promotion and returns the resulting L<Xeno::Receipt>. If a
+Builds a single xenofile-backed plan node from fetch through promotion and returns the resulting L<Xeno::Receipt>. If a
 matching slot already exists and C<force> isn't true, returns the cached receipt immediately.
 
 Expected parameters:
 
 =over
 
-=item C<$node> - Required plan node hashref (must carry a C<recipe> object plus fields like C<version>, C<abi>,
+=item C<$node> - Required plan node hashref (must carry a C<xenofile> object plus fields like C<version>, C<abi>,
 C<sources>, C<options>, etc.).
 
 =item C<on_event> - Optional progress callback invoked as C<< ($event, $node, $message) >> for C<'log'> events.
@@ -270,7 +270,7 @@ C<sources>, C<options>, etc.).
 
 =item C<force> - Optional boolean forcing a rebuild even when the store slot already exists. Defaults to false.
 
-=item C<skip_test> - Optional boolean skipping the recipe's C<on_test> hook. Defaults to false.
+=item C<skip_test> - Optional boolean skipping the xenofile's C<on_test> hook. Defaults to false.
 
 =item C<strict_test> - Optional boolean passed into the test context so missing compilers fail instead of warning.
 Defaults to false.
@@ -314,7 +314,7 @@ before building from source.
 
 =item C<force> - Optional boolean disabling store/binary-cache reuse and forcing rebuilds. Defaults to false.
 
-=item C<skip_test> - Optional boolean skipping recipe C<on_test> hooks. Defaults to false.
+=item C<skip_test> - Optional boolean skipping xenofile C<on_test> hooks. Defaults to false.
 
 =item C<strict_test> - Optional boolean forwarded to C<build_node()>. Defaults to false.
 

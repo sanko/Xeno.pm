@@ -4,8 +4,8 @@
 
 =head1 NAME
 
-Xeno::Recipe::Context - Evaluation context passed to recipe C<on_source>, C<on_load>, C<on_component>, C<on_check>, and
-C<on_fetch> hooks
+Xeno::Recipe::Context - Evaluation context passed to xenofile C<on_source>, C<on_load>, C<on_component>, C<on_check>,
+and C<on_fetch> hooks
 
 =head1 SYNOPSIS
 
@@ -26,8 +26,8 @@ C<on_fetch> hooks
 
 While L<Xeno::Build::Context> runs during actual building and testing, C<Xeno::Recipe::Context> runs earlier—when
 L<Xeno::Recipe/evaluate> is figuring out what version, sources, options, dependencies, and flags a package needs. It
-exposes ABI predicates, option read/write helpers, dynamic source/dependency mutators, policy setters, and recipe path
-helpers.
+exposes ABI predicates, option read/write helpers, dynamic source/dependency mutators, policy setters, and xenofile
+path helpers.
 
 Note that C<dep()> always returns C<undef> during this phase because dependency receipts haven't been built or resolved
 yet.
@@ -50,7 +50,7 @@ Expected parameters:
 
 =item C<source> - Optional selected source hashref.
 
-=item C<recipe> - Optional parent L<Xeno::Recipe> instance (used by C<recipe_dir()> and C<asset_path()>).
+=item C<xenofile> - Optional parent L<Xeno::Recipe> instance (used by C<xeno_dir()> and C<asset_path()>).
 
 =item C<options> - Optional hashref of coerced options. Defaults to C<{}>.
 
@@ -64,7 +64,7 @@ Taking no parameters unless noted:
 
 =over
 
-=item Readers: C<abi()>, C<host_abi()>, C<version()>, C<source()>, C<recipe()>.
+=item Readers: C<abi()>, C<host_abi()>, C<version()>, C<source()>, C<xenofile()>.
 
 =item ABI fields: C<plat()>, C<os()>, C<arch()>, C<crt()>, C<linkage()> (returns C<< $abi->linkage >>), C<host_os()>,
 C<host_arch()>.
@@ -144,10 +144,10 @@ and C<add_version( @args )>.
 
 =over
 
-=item C<recipe_dir()> / C<scriptdir()> - Directory containing the recipe file, or C<undef>. Takes no parameters.
+=item C<xeno_dir()> / C<scriptdir()> - Directory containing the xenofile file, or C<undef>. Takes no parameters.
 
-=item C<asset_path( $rel )> - Resolves a relative filename against C<recipe_dir> first, then
-C<< <recipe_dir>/port >> (returning absolute paths unchanged).
+=item C<asset_path( $rel )> - Resolves a relative filename against C<xeno_dir> first, then
+C<< <xeno_dir>/port >> (returning absolute paths unchanged).
 
 =back
 

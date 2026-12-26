@@ -31,7 +31,7 @@ END_DIFF
     is( read_bytes( File::Spec->catfile( $dir, 'hello.c' ) ), "int main() {\n    return 1;\n}\n", 'reverse restored original' );
 };
 subtest 'recipe patch DSL supports xmake-style flat args and version ranges' => sub {
-    my $dir = File::Spec->catdir( $tmp, 'recipe' );
+    my $dir = File::Spec->catdir( $tmp, 'xeno' );
     ensure_dir($dir);
     my $p1 = File::Spec->catfile( $dir, 'a.patch' );
     my $p2 = File::Spec->catfile( $dir, 'b.patch' );
@@ -47,19 +47,19 @@ subtest 'recipe patch DSL supports xmake-style flat args and version ranges' => 
             qq{add_version '2.0.0' => { url => 'https://example.invalid/x.tar.gz' };\n} .
             qq{add_patches '>=1.0.0 <2.0.0', 'a.patch', '$sha1', 'b.patch', '$sha2', { reverse => 0 };\n} .
             qq{add_patches '2.0.0', 'b.patch', '$sha2', { reverse => 1 };\n} );
-    my $recipe = Xeno::Recipe->load_file($rfile);
-    my $ctx    = Xeno::Recipe::Context->new( recipe => $recipe, abi => Xeno::ABI->host_abi );
-    my $p123   = $recipe->resolve_patches( '1.2.3', $ctx );
+    my $xenofile = Xeno::Recipe->load_file($rfile);
+    my $ctx      = Xeno::Recipe::Context->new( xenofile => $xenofile, abi => Xeno::ABI->host_abi );
+    my $p123     = $xenofile->resolve_patches( '1.2.3', $ctx );
     is( scalar(@$p123),     2,     'range selects both patches for 1.2.3' );
     is( $p123->[0]{sha256}, $sha1, 'first sha preserved' );
     is( $p123->[1]{sha256}, $sha2, 'second sha preserved' );
     ok( !$p123->[0]{reverse}, 'reverse false/default' );
-    my $p200 = $recipe->resolve_patches( '2.0.0', $ctx );
+    my $p200 = $xenofile->resolve_patches( '2.0.0', $ctx );
     is( scalar(@$p200), 1, 'exact version selects patch' );
     ok( $p200->[0]{reverse}, 'reverse option captured' );
     is( $p200->[0]{sha256}, $sha2, 'sha preserved for exact patch' );
 };
-subtest 'local patch path is resolved relative to recipe dir and digest is computed' => sub {
+subtest 'local patch path is resolved relative to xenofile dir and digest is computed' => sub {
     my $dir = File::Spec->catdir( $tmp, 'reldir', 'pkg' );
     ensure_dir($dir);
     my $patch_dir = File::Spec->catdir( $dir, 'patches' );
@@ -69,14 +69,14 @@ subtest 'local patch path is resolved relative to recipe dir and digest is compu
     write_text( $rfile,
         "use v5.40; use Xeno::Recipe;\nname 'pkg'; add_version '1.0' => { url => 'https://example.invalid/x.tar.gz' }; add_patches '1.0', 'patches/fix.patch';\n"
     );
-    my $recipe = Xeno::Recipe->load_file($rfile);
-    my $ctx    = Xeno::Recipe::Context->new( recipe => $recipe, abi => Xeno::ABI->host_abi );
-    my $p      = $recipe->resolve_patches( '1.0', $ctx )->[0];
+    my $xenofile = Xeno::Recipe->load_file($rfile);
+    my $ctx      = Xeno::Recipe::Context->new( xenofile => $xenofile, abi => Xeno::ABI->host_abi );
+    my $p        = $xenofile->resolve_patches( '1.0', $ctx )->[0];
     ok( -f $p->{path}, 'resolved patch path exists' );
     like( $p->{path}, qr/fix\.patch$/, 'points to patch file' );
     is( $p->{sha256}, sha256_hex("hello\n"), 'sha256 computed from file' );
 };
-subtest 'patch changes invalidate effective recipe hash' => sub {
+subtest 'patch changes invalidate effective xenofile hash' => sub {
     my $dir = File::Spec->catdir( $tmp, 'hash' );
     ensure_dir($dir);
     my $p     = File::Spec->catfile( $dir, 'fix.patch' );
@@ -92,8 +92,8 @@ subtest 'patch changes invalidate effective recipe hash' => sub {
     my $e1 = $r1->evaluate( undef, version => '1.0' );
     my $r2 = $write->("two\n");
     my $e2 = $r2->evaluate( undef, version => '1.0' );
-    isnt( $e1->{recipe_hash}, $r1->recipe_hash,   'effective hash differs from raw recipe hash when patches exist' );
-    isnt( $e1->{recipe_hash}, $e2->{recipe_hash}, 'changing patch content changes effective recipe hash' );
+    isnt( $e1->{xeno_hash}, $r1->xeno_hash,   'effective hash differs from raw xenofile hash when patches exist' );
+    isnt( $e1->{xeno_hash}, $e2->{xeno_hash}, 'changing patch content changes effective xenofile hash' );
 };
 subtest 'directory patch bundle applies contained patch files' => sub {
     my $dir  = File::Spec->catdir( $tmp, 'dirpatch' );

@@ -166,11 +166,11 @@ class Xeno::Provider::Conan v0.0.1 : isa(Xeno::Provider) {
             ( defined($info) && defined( $info->description ) ? ( description => $info->description ) : () ),
             ( defined($info) && defined( $info->homepage )    ? ( homepage    => $info->homepage )    : () ),
             ( defined($info) && defined( $info->license )     ? ( license     => $info->license )     : () ),
-            kind        => 'library',
-            abi         => $abi,
-            options     => $spec->options,
-            recipe_hash => "conan:$ver",
-            builder     => sub ($work) {
+            kind      => 'library',
+            abi       => $abi,
+            options   => $spec->options,
+            xeno_hash => "conan:$ver",
+            builder   => sub ($work) {
                 my $stage_dir = $work->{stage};
                 my @cmd = ( $bin, 'install', '--requires=' . $spec->name . "/$ver", '-g', 'PkgConfigDeps', '-of=' . $stage_dir, '--build=missing' );
                 push @cmd, conan_settings_for($abi);

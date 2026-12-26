@@ -18,8 +18,8 @@ use Xeno::Recipe;
 use Xeno::Recipe::Context;
 use Xeno::Repo;
 #
-my $RECIPES_ROOT = $ENV{XENO_RECIPES} // './recipes';
-plan skip_all => "No recipes directory found at '$RECIPES_ROOT'" unless -d $RECIPES_ROOT;
+my $RECIPES_ROOT = $ENV{XENO_RECIPES} // './xenofiles';
+plan skip_all => "No xenofiles directory found at '$RECIPES_ROOT'" unless -d $RECIPES_ROOT;
 #
 my @ABIS = (
     { label => 'linux-x64',   abi => Xeno::ABI->parse('linux-x64-gnu'),    host => Xeno::ABI->parse('linux-x64-gnu') },
@@ -29,12 +29,12 @@ my @ABIS = (
     { label => 'mingw-x64',   abi => Xeno::ABI->parse('windows-x64-ucrt'), host => Xeno::ABI->parse('windows-x64-ucrt') }
 );
 #
-my @recipe_files;
+my @xenofiles;
 opendir my $dh_root, $RECIPES_ROOT or die "Cannot read '$RECIPES_ROOT': $!\n";
 for my $shard ( sort grep { $_ ne '.' && $_ ne '..' && $_ !~ /\A\./ } readdir $dh_root ) {
     my $shard_path = File::Spec->catdir( $RECIPES_ROOT, $shard );
     if ( -f $shard_path && $shard =~ /\.pl\z/ ) {
-        push @recipe_files, { name => ( $shard =~ s/\.pl\z//r ), path => $shard_path, shard => undef };
+        push @xenofiles, { name => ( $shard =~ s/\.pl\z//r ), path => $shard_path, shard => undef };
         next;
     }
     next unless -d $shard_path;
@@ -42,13 +42,13 @@ for my $shard ( sort grep { $_ ne '.' && $_ ne '..' && $_ !~ /\A\./ } readdir $d
     for my $entry ( sort grep { $_ ne '.' && $_ ne '..' } readdir $dh_shard ) {
         my $epath = File::Spec->catdir( $shard_path, $entry );
         if ( -f $epath && $entry =~ /\.pl\z/ ) {
-            push @recipe_files, { name => ( $entry =~ s/\.pl\z//r ), path => $epath, shard => $shard };
+            push @xenofiles, { name => ( $entry =~ s/\.pl\z//r ), path => $epath, shard => $shard };
         }
         elsif ( -d $epath ) {
             for my $fname ( 'xenofile.pl', "$entry.pl" ) {
                 my $cand = File::Spec->catfile( $epath, $fname );
                 if ( -f $cand ) {
-                    push @recipe_files, { name => $entry, path => $cand, shard => $shard };
+                    push @xenofiles, { name => $entry, path => $cand, shard => $shard };
                     last;
                 }
             }
@@ -58,38 +58,38 @@ for my $shard ( sort grep { $_ ne '.' && $_ ne '..' && $_ !~ /\A\./ } readdir $d
 }
 closedir $dh_root;
 #
-ok scalar(@recipe_files) > 0, "Discovered " . scalar(@recipe_files) . " recipe(s) under '$RECIPES_ROOT'";
+ok scalar(@xenofiles) > 0, "Discovered " . scalar(@xenofiles) . " xenofile(s) under '$RECIPES_ROOT'";
 #
-subtest 'Xeno::Repo discovery matches all filesystem recipes' => sub {
+subtest 'Xeno::Repo discovery matches all filesystem xenofiles' => sub {
     my $repo  = Xeno::Repo->new( local_dirs => [$RECIPES_ROOT], repos => [], offline => 1 );
     my @names = $repo->list_names;
     my %got   = map { $_ => 1 } @names;
-    for my $rf (@recipe_files) {
+    for my $rf (@xenofiles) {
         ok $got{ $rf->{name} }, "Repo::list_names includes '$rf->{name}'";
-        is $repo->find_recipe_file( $rf->{name} ), $rf->{path}, "Repo::find_recipe_file resolves '$rf->{name}'";
+        is $repo->find_xenofile( $rf->{name} ), $rf->{path}, "Repo::find_xenofile resolves '$rf->{name}'";
     }
 };
 #
-for my $rf (@recipe_files) {
+for my $rf (@xenofiles) {
     subtest "Recipe: $rf->{name}" => sub {
         if ( defined $rf->{shard} ) {
             is Xeno::Recipe->shard_for( $rf->{name} ), $rf->{shard}, "shard directory matches '$rf->{name}'";
         }
-        my $recipe = eval { Xeno::Recipe->load_file( $rf->{path} ) };
+        my $xenofile = eval { Xeno::Recipe->load_file( $rf->{path} ) };
         is $@, '', "load_file('$rf->{path}') succeeded";
-        isa_ok $recipe, 'Xeno::Recipe';
-        is $recipe->name, $rf->{name}, 'recipe name matches directory/filename';
+        isa_ok $xenofile, 'Xeno::Recipe';
+        is $xenofile->name, $rf->{name}, 'xenofile name matches directory/filename';
         my $evaluated = 0;
         for my $case (@ABIS) {
             my $probe_ctx = Xeno::Recipe::Context->new(
-                recipe   => $recipe,
+                xenofile => $xenofile,
                 abi      => $case->{abi},
                 host_abi => $case->{host},
-                options  => ( $recipe->coerce_options( {}, $case->{abi}, $case->{host} ) )[0]
+                options  => ( $xenofile->coerce_options( {}, $case->{abi}, $case->{host} ) )[0]
             );
-            my @cands = $recipe->matching_versions( undef, $probe_ctx );
-            if ( @cands || !$recipe->available_versions ) {
-                my $ev = eval { $recipe->evaluate( $case->{abi}, host_abi => $case->{host} ) };
+            my @cands = $xenofile->matching_versions( undef, $probe_ctx );
+            if ( @cands || !$xenofile->available_versions ) {
+                my $ev = eval { $xenofile->evaluate( $case->{abi}, host_abi => $case->{host} ) };
                 is $@, '', "evaluate on $case->{label} succeeded";
                 ok ref($ev) eq 'HASH',                                "evaluate on $case->{label} returned hashref";
                 ok defined( $ev->{version} ) && $ev->{version} ne '', "selected version on $case->{label}";
@@ -101,7 +101,7 @@ for my $rf (@recipe_files) {
                 $evaluated++;
             }
             else {
-                like dies { $recipe->evaluate( $case->{abi}, host_abi => $case->{host} ) }, qr/No matching version/,
+                like dies { $xenofile->evaluate( $case->{abi}, host_abi => $case->{host} ) }, qr/No matching version/,
                     "gated ABI $case->{label} cleanly rejects evaluation";
             }
         }
@@ -109,8 +109,8 @@ for my $rf (@recipe_files) {
     };
 }
 #
-if ( my ($ndk_rf) = grep { $_->{name} eq 'ndk' } @recipe_files ) {
-    subtest 'ndk recipe semantics (host versionfiles, URL transform, pathenvs, macOS arm64 check)' => sub {
+if ( my ($ndk_rf) = grep { $_->{name} eq 'ndk' } @xenofiles ) {
+    subtest 'ndk xenofile semantics (host versionfiles, URL transform, pathenvs, macOS arm64 check)' => sub {
         my $ndk = Xeno::Recipe->load_file( $ndk_rf->{path} );
         for my $pair (
             [ 'linux-x64-gnu',    'linux',   'r29-linux',   '4abbbcdc842f3d4879206e9695d52709603e52dd68d3c1fff04b3b5e7a308ecf' ],
@@ -135,8 +135,8 @@ if ( my ($ndk_rf) = grep { $_->{name} eq 'ndk' } @recipe_files ) {
     };
 }
 #
-if ( my ($filc_rf) = grep { $_->{name} eq 'filc' } @recipe_files ) {
-    subtest 'filc recipe semantics (linux-x64 gating + patchelf tool dep)' => sub {
+if ( my ($filc_rf) = grep { $_->{name} eq 'filc' } @xenofiles ) {
+    subtest 'filc xenofile semantics (linux-x64 gating + patchelf tool dep)' => sub {
         my $filc = Xeno::Recipe->load_file( $filc_rf->{path} );
         my $lin  = Xeno::ABI->parse('linux-x64-gnu');
         my $ev   = $filc->evaluate( $lin, host_abi => $lin );

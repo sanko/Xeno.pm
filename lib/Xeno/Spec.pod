@@ -83,7 +83,7 @@ Expected parameters:
 =item C<name> - Required package name string matching C<@scope/pkg> or a standard identifier (letters, digits,
 underscores, dots, plus signs, colons, slashes, and hyphens).
 
-=item C<provider> - Optional provider name string (like C<'recipe'>, C<'xrepo'>, or C<'github'>). Lowercased on
+=item C<provider> - Optional provider name string (like C<'xeno'>, C<'xrepo'>, or C<'github'>). Lowercased on
 storage; dies if it contains invalid characters.
 
 =item C<version> - Optional version constraint string or L<Xeno::Version::Constraint> object. Defaults to C<undef>

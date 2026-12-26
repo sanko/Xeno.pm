@@ -15,7 +15,7 @@ subtest 'find_meta and missing x_xeno' => sub {
     is Xeno::Meta->find_meta($tmp),       $meta_path, 'find_meta locates META.json';
     is Xeno::Meta->from_file($meta_path), undef,      'from_file returns undef when x_xeno absent';
 };
-subtest 'x_xeno parsing, relative recipes_dir, and target filtering' => sub {
+subtest 'x_xeno parsing, relative xeno_dir, and target filtering' => sub {
     my $tmp       = tempdir( CLEANUP => 1 );
     my $meta_path = File::Spec->catfile( $tmp, 'META.json' );
     write_json $meta_path,
@@ -24,7 +24,7 @@ subtest 'x_xeno parsing, relative recipes_dir, and target filtering' => sub {
         version => '0.01',
         x_xeno  => {
             schema_version => 1,
-            recipes_dir    => 'recipes',
+            xeno_dir       => 'xenofiles',
             requires       => [
                 'dist::libsdl3@^3.4',
                 { spec => 'wayland@>=1.20', when => { plat  => 'linux' } },
@@ -36,7 +36,7 @@ subtest 'x_xeno parsing, relative recipes_dir, and target filtering' => sub {
         };
     my $meta = Xeno::Meta->from_file($meta_path);
     isa_ok $meta, 'Xeno::Meta';
-    is $meta->recipes_dir, File::Spec->catdir( $tmp, 'recipes' ), 'relative recipes_dir resolved against META.json directory';
+    is $meta->xeno_dir, File::Spec->catdir( $tmp, 'xenofiles' ), 'relative xeno_dir resolved against META.json directory';
     my $host    = Xeno::ABI->parse('linux-x64-gnu');
     my $lin_arm = Xeno::ABI->parse('linux-a64-gnu');
     my $win_st  = Xeno::ABI->parse('windows-x64-msvc-msvc-static');

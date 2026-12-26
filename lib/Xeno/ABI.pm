@@ -355,7 +355,7 @@ class Xeno::ABI v0.0.1 {
         $host //= __CLASS__->host_abi();
         return true if $os ne $host->os;
         return true if $arch ne $host->arch;
-        return true if $os eq 'linux' && $libc ne $host->libc;
+        return true if ( $os eq 'linux' || $os eq 'windows' ) && $libc ne $host->libc;
         return false;
     }
 
