@@ -637,6 +637,15 @@ class Xeno::Build {
         die $@ . $fail_hint->( $build_stage, $@ ) unless $build_ok;
         $self->unnest_destdir( $work->{stage} );
         my $scanned = $self->scan_stage( $work->{stage}, $abi, $ctx->kind );
+        if ( $abi->os eq 'openbsd' && $ctx->kind eq 'library' ) {
+            for my $so ( $scanned->{shared_libs}->@* ) {
+                my $base = basename($so);
+                if ( $base =~ /\A(lib.+?\.so)\.\d+(?:\.\d+)*\z/ ) {
+                    my $link = File::Spec->catfile( dirname($so), $1 );
+                    symlink $base, $link unless -e $link;
+                }
+            }
+        }
         $self->fixup_apple_rpaths( $ctx, $scanned->{shared_libs} );
         my sub _resolve_stage_path ( $stage, $p ) {
             return undef unless defined($p) && $p ne '';
