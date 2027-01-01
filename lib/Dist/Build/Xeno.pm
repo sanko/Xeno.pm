@@ -1,6 +1,6 @@
 use lib '../../../lib';
 
-package Dist::Build::Xeno v0.0.3 {
+package Dist::Build::Xeno v0.0.4 {
     use v5.40;
     use experimental qw[builtin];
     use parent 'ExtUtils::Builder::Planner::Extension';

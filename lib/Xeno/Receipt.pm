@@ -1,6 +1,6 @@
 use v5.40;
 use experimental qw[class builtin];
-class Xeno::Receipt v0.0.3 {
+class Xeno::Receipt v0.0.4 {
     use Config qw[%Config];
     use Xeno::Util;
     #
@@ -142,6 +142,9 @@ class Xeno::Receipt v0.0.3 {
     # FFI helpers
     method ffi_libs ()           { $shared_libs->@* }
     method primary_shared_lib () { $shared_libs->[0] }
+    #
+    method is_system ()  { $source eq 'system'  ? true : false }
+    method is_sandbox () { $source eq 'sandbox' ? true : false }
 
     # Compiler / linker projections
     method cflags_list (%opts) {

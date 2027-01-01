@@ -1,6 +1,6 @@
 use v5.40;
 use experimental qw[class builtin];
-class Xeno::Fetch v0.0.3 {
+class Xeno::Fetch v0.0.4 {
     use Archive::Tar;
     use Digest::SHA;
     use File::Basename qw[basename dirname];
@@ -313,7 +313,10 @@ class Xeno::Fetch v0.0.3 {
 
     method _extract_tar ( $archive, $dest_dir, $strip, $exclude_res = [] ) {
         my $tar     = Archive::Tar->new;
-        my $read_ok = eval { $tar->read($archive) };
+        my $read_ok = do {
+            local $Archive::Tar::WARN = 0;
+            eval { $tar->read($archive) };
+        };
         return $self->_extract_external( $archive, $dest_dir, 'tar', $strip, $exclude_res ) unless $read_ok;
         my @extracted;
         for my $entry ( $tar->get_files ) {
@@ -486,7 +489,7 @@ class Xeno::Fetch v0.0.3 {
 
     method _extract_external ( $archive, $dest_dir, $format, $strip, $exclude_res = [] ) {
         my $has_ex = $exclude_res && @$exclude_res;
-        if ( $format eq 'tar.bz2' || $format eq 'tar.xz' || $format eq 'tar.zst' ) {
+        if ( $format eq 'tar' || $format eq 'tar.gz' || $format eq 'tar.bz2' || $format eq 'tar.xz' || $format eq 'tar.zst' ) {
             if ( my $tar = find_bin( 'tar', $os ) ) {
                 if ($has_ex) {
                     my $tmp_dir = "$dest_dir.xeno-tar.$$." . ( ++$TMP_SEQ );

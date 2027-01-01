@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Tool::Xmake v0.0.3 {
+class Xeno::Tool::Xmake v0.0.4 {
     use File::Spec;
     #
     my sub norm_opt_list ($v) {
@@ -16,7 +16,16 @@ class Xeno::Tool::Xmake v0.0.3 {
             return map { ref($_) eq 'ARRAY' ? @$_ : $_ } grep {defined} @res;
         }
         return $args_spec->@* if ref($args_spec) eq 'ARRAY';
-        return ()             if ref($args_spec) eq 'HASH';
+        if ( ref($args_spec) eq 'HASH' ) {
+            my @out;
+            for my $k ( sort keys $args_spec->%* ) {
+                my $v = $args_spec->{$k};
+                next unless defined $v;
+                my $val = builtin::is_bool($v) ? ( $v ? 'y' : 'n' ) : "$v";
+                push @out, "--$k=$val";
+            }
+            return @out;
+        }
         return ($args_spec);
     }
     my sub append_env_flags ( $env_href, $var, @flags ) {

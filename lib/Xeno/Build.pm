@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Build v0.0.3 {
+class Xeno::Build v0.0.4 {
     use Config qw[%Config];
     use Digest::SHA;
     use File::Basename qw[basename dirname];
@@ -668,6 +668,12 @@ class Xeno::Build v0.0.3 {
                 $resolved_env{$ek} = $ev;
             }
         }
+        my @resolved_bin
+            = Xeno::Util::dedup_first( grep {defined} map { _resolve_stage_path( $work->{stage}, $_ ) } $ctx->bin_dirs, $scanned->{bin_dirs}->@* );
+        my @resolved_inc = Xeno::Util::dedup_first( grep {defined} map { _resolve_stage_path( $work->{stage}, $_ ) } $ctx->include_dirs,
+            $scanned->{include_dirs}->@* );
+        my @resolved_lib
+            = Xeno::Util::dedup_first( grep {defined} map { _resolve_stage_path( $work->{stage}, $_ ) } $ctx->lib_dirs, $scanned->{lib_dirs}->@* );
         my @explicit_libs = ( ( $eval->{explicit_libs} // [] )->@*, $ctx->libs );
         my @base_libs     = @explicit_libs ? @explicit_libs : $scanned->{libs}->@*;
         my @sys_libs      = ( ( $eval->{syslinks} // [] )->@*, $ctx->syslinks );
@@ -689,6 +695,9 @@ class Xeno::Build v0.0.3 {
             lib_dirs          => [ Xeno::Util::dedup_first( $ctx->lib_dirs,     $scanned->{lib_dirs}->@* ) ],
             pkgconfig_dirs    => $scanned->{pkgconfig_dirs},
             cmake_prefix_dirs => $scanned->{cmake_prefix_dirs},
+            bin_dirs          => \@resolved_bin,
+            include_dirs      => \@resolved_inc,
+            lib_dirs          => \@resolved_lib,
             cflags            => [ Xeno::Util::dedup_first( ( $eval->{cflags} // [] )->@*, $ctx->cflags ) ],
             defines           => [ Xeno::Util::dedup_first( ( $eval->{defines} // [] )->@*, $ctx->defines ) ],
             ldflags           => [ Xeno::Util::dedup_first( ( $eval->{ldflags} // [] )->@*, $ctx->ldflags ) ],
@@ -702,6 +711,7 @@ class Xeno::Build v0.0.3 {
             env               => \%resolved_env,
             components        => $node->{components} // $eval->{components} // {}
         );
+
         if ( defined $xenofile->test_hook && !$opts{skip_test} ) {
             $on_event->( 'log', $node, 'running test verification...' ) if $on_event;
             my $test_ctx = Xeno::Build::Context->new(

@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Tool::Make v0.0.3 {
+class Xeno::Tool::Make v0.0.4 {
     use File::Spec;
     #
     my sub norm_opt_list ($v) {

@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Provider v0.0.3 {
+class Xeno::Provider v0.0.4 {
     use File::Basename qw[dirname];
     use File::Spec;
     use Xeno::Util;
@@ -315,16 +315,18 @@ class Xeno::Provider v0.0.3 {
                             = ( -f File::Spec->catfile( $hdir, 'python.exe' ) )    ? '<launcher_dir>\\python.exe' :
                             ( -f File::Spec->catfile( $r->prefix, 'python.exe' ) ) ? '<launcher_dir>\\..\\python.exe' :
                             undef;
-                        my $orig_len = length($old);
-                        my $eol      = $3;
-                        my $target   = '#!"' . $py_rel . '"' . $2;
-                        if ( length($target) + length($eol) <= $orig_len ) {
-                            my $pad_len = $orig_len - length($target) - length($eol);
-                            my $new     = $target . ( ' ' x $pad_len ) . $eol;
-                            my $pos     = index( $bytes, $old );
-                            if ( $pos >= 0 ) {
-                                substr( $bytes, $pos, $orig_len, $new );
-                                eval { Xeno::Util::write_bytes( $hit, $bytes ) };
+                        if ( defined $py_rel ) {
+                            my $orig_len = length($old);
+                            my $eol      = $3;
+                            my $target   = '#!"' . $py_rel . '"' . $2;
+                            if ( length($target) + length($eol) <= $orig_len ) {
+                                my $pad_len = $orig_len - length($target) - length($eol);
+                                my $new     = $target . ( ' ' x $pad_len ) . $eol;
+                                my $pos     = index( $bytes, $old );
+                                if ( $pos >= 0 ) {
+                                    substr( $bytes, $pos, $orig_len, $new );
+                                    eval { Xeno::Util::write_bytes( $hit, $bytes ) };
+                                }
                             }
                         }
                     }

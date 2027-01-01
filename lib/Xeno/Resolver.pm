@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Resolver v0.0.3 {
+class Xeno::Resolver v0.0.4 {
     use builtin qw[load_module];
     use Xeno::ABI;
     use Xeno::Capabilities;
@@ -210,6 +210,13 @@ class Xeno::Resolver v0.0.3 {
             explicit_options => $explicit
         );
         my $res = eval { $xenofile->fetch_hook->( $ctx, { spec => $spec } ) };
+        return undef unless defined $res;
+        my $probe = $self->_make_probe($abi);
+
+        if ( $res isa Xeno::Receipt ) {
+            my $r = ( $res->name // '' ) eq $spec->name ? $res : Xeno::Receipt->new( %{ $res->to_hash }, name => $spec->name );
+            return $probe->_receipt_satisfies( $r, $spec, allow_unverified_options => true ) ? $r : undef;
+        }
         return undef unless ref($res) eq 'HASH';
         my $k = $res->{kind} // $kind // $xenofile->kind;
         my $r = Xeno::Receipt->new(
@@ -233,7 +240,6 @@ class Xeno::Resolver v0.0.3 {
             shared_libs       => $res->{shared_libs}       // [],
             static_libs       => $res->{static_libs}       // []
         );
-        my $probe = $self->_make_probe($abi);
         return $probe->_receipt_satisfies( $r, $spec, allow_unverified_options => true ) ? $r : undef;
     }
 

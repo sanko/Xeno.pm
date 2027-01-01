@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::ABI v0.0.3 {
+class Xeno::ABI v0.0.4 {
     use Config;
     use overload
         '""' => sub ( $self, @ ) { $self->abi_key },
@@ -465,6 +465,23 @@ class Xeno::ABI v0.0.3 {
     method termux_prefix () {
         return undef unless $is_termux;
         return $ENV{PREFIX} // '/data/data/com.termux/files/usr';
+    }
+
+    method ndk_version () {
+        for my $var (qw[ANDROID_NDK_VER ANDROID_NDK_VERSION]) {
+            my $v = $ENV{$var};
+            return trim($v) if defined $v && $v =~ /\d/;
+        }
+        require File::Spec;
+        require Xeno::Util;
+        my @roots = grep { defined && $_ ne '' && -d $_ } @ENV{qw[ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK NDK_ROOT NDK_HOME]};
+        for my $root (@roots) {
+            my $props = File::Spec->catfile( $root, 'source.properties' );
+            next unless -f $props;
+            my $txt = eval { Xeno::Util::read_text($props) } // next;
+            return $1 if $txt =~ /^\s*Pkg\.Revision\s*=\s*([^\s#]+)/m;
+        }
+        return undef;
     }
 
     method to_hash () {
