@@ -24,13 +24,18 @@
    "prereqs" : {
       "configure" : {
          "requires" : {
-            "Module::Build::Tiny" : "0.034",
+        "Dist::Build": "0.028",
             "perl" : "v5.40.0"
          }
       },
       "runtime" : {
-         "requires" : {
-            "Data::Dump" : "0"
+"recommends": {
+        "Affix": "0",
+        "Dist::Build": "0.028",
+        "IO::Socket::SSL": "0"
+      },
+      "requires": {
+        "perl": "v5.40.0",            "Data::Dump" : "0"
          }
       },
       "test" : {
@@ -283,7 +288,7 @@
          "version" : "v0.0.3"
       }
    },
-   "release_status" : "stable",
+   "release_status" : "testing",
    "resources" : {
       "bugtracker" : {
          "web" : "https://github.com/sanko/Xeno.pm/issues"
