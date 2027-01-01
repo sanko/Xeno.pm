@@ -15,7 +15,7 @@ Xeno::Tool::Xmake - Xmake configure, build, and install driver helper
     $xmake->run_all( $ctx, ['--tests=n'] );
 
     # Or run the three phases separately
-    $xmake->configure( $ctx, ['--vers=3.4.8'] );
+    $xmake->configure( $ctx, { vers => '3.4.8', tests => false } );
     $xmake->build( $ctx, jobs => 4 );
     $xmake->install($ctx);
 
@@ -28,7 +28,7 @@ and C<LDFLAGS>.
 
 =head1 METHODS
 
-=head2 C<new()>
+=head2 C<new( )>
 
     my $xmake = Xeno::Tool::Xmake->new;
 
@@ -60,8 +60,9 @@ Expected parameters:
 
 =item C<$ctx> - Required L<Xeno::Build::Context>.
 
-=item C<$driver_args> - Optional extra Xmake config arguments (arrayref, coderef receiving C<$ctx>, or single scalar;
-hashrefs are ignored).
+=item C<$driver_args> - Optional extra Xmake config arguments: an arrayref, a coderef receiving C<$ctx>, a single
+scalar, or a hashref (serialized to C<--key=value> flags, with booleans formatted as C<y>/C<n> and C<undef> values
+skipped).
 
 =item C<subdir> - Optional subdirectory inside C<< $ctx->src_dir >> containing C<xmake.lua>.
 

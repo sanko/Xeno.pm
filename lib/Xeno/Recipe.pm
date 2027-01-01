@@ -385,9 +385,9 @@ class Xeno::Recipe v0.0.4 {
         else {
             my @local_dirs = $opts{xeno_dirs} ? $opts{xeno_dirs}->@* : ();
             if ( !@local_dirs ) {
-                if ( defined $ENV{XENO_RECIPES} && $ENV{XENO_RECIPES} ne '' ) {
+                if ( defined $ENV{XENO_FILES} && $ENV{XENO_FILES} ne '' ) {
                     my $sep = Xeno::Util::is_windows_os($^O) ? ';' : ':';
-                    push @local_dirs, grep { $_ ne '' } split /\Q$sep\E/, $ENV{XENO_RECIPES};
+                    push @local_dirs, grep { $_ ne '' } split /\Q$sep\E/, $ENV{XENO_FILES};
                 }
                 push @local_dirs, File::Spec->catdir( '.', 'xenofiles' );
             }

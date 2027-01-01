@@ -61,10 +61,11 @@ C<:dsl> is imported automatically for package C<main> under C<-e> or C<->).
 
 The C<:dsl> export tag gives you:
 
-    install  resolve  receipt
-    xs_args  xs_args_from_meta
-    mb_args  mb_args_from_meta
-    env      activate_env
+    install     resolve     receipt
+    ffi_libs
+    xs_args     xs_args_from_meta
+    mb_args     mb_args_from_meta
+    env         activate_env
 
 All the other public methods work as class methods on C<Xeno> or instance methods on a C<Xeno> object.
 
@@ -96,7 +97,7 @@ Once installed, just type C<xeno help> for more.
 
 =head1 PACKAGE SPECS & VERSIONS
 
-Xeno manages packes using a single compact string format parsed by L<Xeno::Spec>:
+Xeno manages packages using a single compact string format parsed by L<Xeno::Spec>:
 
     [provider::]name[/comp1,comp2][@version][options]
 
@@ -239,7 +240,7 @@ defaults).
 
 =item C<XENO_CACHE> - Changes where downloaded archives, raw xenofiles, and cloned xenofile repos are cached.
 
-=item C<XENO_RECIPES> - A C<:> (or C<;> on Windows) separated list of local xenofile directories to check first.
+=item C<XENO_FILES> - A C<:> (or C<;> on Windows) separated list of local xenofile directories to check first.
 
 =item C<XENO_REPO_URL>, C<XENO_REPO_BRANCH>, C<XENO_REPO_REV>, C<XENO_RAW_URL> - Point the default xenofile repository
 at your own fork, branch, pinned revision, or raw mirror.

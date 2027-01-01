@@ -239,6 +239,18 @@ These take no parameters and return copies so you can't accidentally mutate the 
 
 Convenience alias for C<shared_libs()>, handy for L<FFI::Platypus> or L<Affix>. Takes no parameters.
 
+=head2 C<is_system()>
+
+    if ( $r->is_system ) { ... }
+
+Returns true when C<source> is C<'system'> (probed from the host OS). Takes no parameters.
+
+=head2 C<is_sandbox()>
+
+    if ( $r->is_sandbox ) { ... }
+
+Returns true when C<source> is C<'sandbox'> (built or staged by Xeno). Takes no parameters.
+
 =head2 C<primary_shared_lib()>
 
     my $lib = $r->primary_shared_lib;

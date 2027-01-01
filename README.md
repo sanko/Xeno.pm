@@ -58,10 +58,11 @@ I've included a cli wrapper in `xeno` but there are two ways to call into `Xeno`
     The `:dsl` export tag gives you:
 
     ```
-    install  resolve  receipt
-    xs_args  xs_args_from_meta
-    mb_args  mb_args_from_meta
-    env      activate_env
+    install     resolve     receipt
+    ffi_libs
+    xs_args     xs_args_from_meta
+    mb_args     mb_args_from_meta
+    env         activate_env
     ```
 
     All the other public methods work as class methods on `Xeno` or instance methods on a `Xeno` object.
@@ -94,7 +95,7 @@ Once installed, just type `xeno help` for more.
 
 # PACKAGE SPECS & VERSIONS
 
-Xeno manages packes using a single compact string format parsed by [Xeno::Spec](https://metacpan.org/pod/Xeno%3A%3ASpec):
+Xeno manages packages using a single compact string format parsed by [Xeno::Spec](https://metacpan.org/pod/Xeno%3A%3ASpec):
 
 ```
 [provider::]name[/comp1,comp2][@version][options]
@@ -228,7 +229,7 @@ sources, and already-synced repositories.
 - `XENO_DATA_HOME` - Moves the store root to `$XENO_DATA_HOME/store` (otherwise Xeno follows XDG/AppData
 defaults).
 - `XENO_CACHE` - Changes where downloaded archives, raw xenofiles, and cloned xenofile repos are cached.
-- `XENO_RECIPES` - A `:` (or `;` on Windows) separated list of local xenofile directories to check first.
+- `XENO_FILES` - A `:` (or `;` on Windows) separated list of local xenofile directories to check first.
 - `XENO_REPO_URL`, `XENO_REPO_BRANCH`, `XENO_REPO_REV`, `XENO_RAW_URL` - Point the default xenofile repository
 at your own fork, branch, pinned revision, or raw mirror.
 - `XENO_BINARY_CACHE` - A comma- or semicolon-separated list of local directories or HTTP/file URLs checked for

@@ -18,7 +18,7 @@ Xeno::Fetch - HTTP/HTTPS downloads, SHA-256 checks, Git checkouts, and safe arch
         'https://zlib.net/zlib-1.3.1.tar.gz',
         $src_dir,
         sha256           => '9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23',
-        strip_components => 1,
+        strip_components => 1
     );
 
     # Fetch JSON from an API
@@ -54,7 +54,7 @@ external C<tar>/decompressor/C<7z> fallbacks for C<.tar.bz2>, C<.tar.xz>, C<.tar
 
     my $fetch = Xeno::Fetch->new(
         download_dir => '/tmp/xeno-dl',
-        offline      => false,
+        offline      => false
     );
 
 Creates a new fetcher instance.
@@ -222,7 +222,7 @@ Expected parameters:
         $src_dir,
         tag        => '11.0.2',
         depth      => 1,
-        submodules => true,
+        submodules => true
     );
 
 Shallow-clones a Git repository into C<$dest_dir>, handling branches, tags, and full commit SHAs (skipping C<--branch>
@@ -253,7 +253,7 @@ Defaults to true.
         'zlib-1.3.1.tar.gz',
         $src_dir,
         strip_components => 1,
-        excludes         => ['**/test/**'],
+        excludes         => ['**/test/**']
     );
 
 Safely extracts an archive into C<$dest_dir>. Returns the list of extracted relative paths for pure-Perl tar/zip paths
@@ -283,7 +283,7 @@ C<?>) to skip during extraction.
         $url,
         $src_dir,
         sha256           => $hex,
-        strip_components => 1,
+        strip_components => 1
     );
 
 Calls C<fetch()> and then C<extract()>.

@@ -16,10 +16,10 @@ BEGIN {
     $TMP                 = tempdir( CLEANUP => 1 );
     $ENV{XENO_DATA_HOME} = File::Spec->catdir( $TMP, 'data' );
     $ENV{XENO_CACHE}     = File::Spec->catdir( $TMP, 'cache' );
-    $ENV{XENO_RECIPES}   = File::Spec->catdir( $TMP, 'xenofiles' );
+    $ENV{XENO_FILES}     = File::Spec->catdir( $TMP, 'xenofiles' );
     $ENV{XENO_NO_SYSTEM} = 1;
     $ENV{XENO_OFFLINE}   = 1;
-    make_path( $ENV{XENO_RECIPES} );
+    make_path( $ENV{XENO_FILES} );
 }
 #
 use Xeno::ABI;
@@ -48,7 +48,7 @@ subtest 'import and split_like_shell' => sub {
         [ '-I/path with spaces/inc', '-DFOO=bar baz', '-lfoo bar' ], 'handles double quotes, single quotes, and escaped spaces';
 };
 subtest 'use_xeno resolves Xeno xenofile and returns Dist::Build::XS options' => sub {
-    my $xenofile_path = File::Spec->catfile( $ENV{XENO_RECIPES}, 'mylib.pl' );
+    my $xenofile_path = File::Spec->catfile( $ENV{XENO_FILES}, 'mylib.pl' );
     write_file( $xenofile_path, <<~'RECIPE' );
         use v5.40;
         use File::Path qw[make_path];

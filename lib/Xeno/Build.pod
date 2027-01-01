@@ -13,13 +13,13 @@ Xeno::Build - Sandboxed build engine and plan executor
 
     my $builder = Xeno::Build->new(
         store => $store,
-        jobs  => 8,
+        jobs  => 8
     );
 
     my $built = $builder->build_plan(
         $plan,
         pin_roots         => true,
-        parallel_packages => 4,
+        parallel_packages => 4
     );
 
     my $receipt = $built->{roots}[0];
@@ -62,7 +62,7 @@ C<parallel_packages> is greater than 1 (as long as no custom C<cmd_runner> is at
         fetcher            => $fetcher,
         jobs               => 4,
         cmd_runner         => $runner,
-        provider_installer => sub ( $node, $deps, $tools ) { ... },
+        provider_installer => sub ( $node, $deps, $tools ) { ... }
     );
 
 Creates a new build engine instance.
@@ -114,6 +114,11 @@ Constructs the merged environment hashref for a build starting from C<%ENV>. Dep
 order so earlier deps win; tool C<bin_dirs> are prepended to C<PATH>; dependency C<pkgconfig_dirs> go onto
 C<PKG_CONFIG_PATH>; and C<cmake_prefix_dirs> plus dependency C<prefix> paths go onto C<CMAKE_PREFIX_PATH>. On native
 Windows it also prepends a tiny temporary C<rm.bat> shim to C<PATH> so Unix-style Makefiles don't trip on C<rm -rf>.
+
+On native (non-cross) BSD builds, existing host system C<pkgconfig> directories (FreeBSD/DragonFly
+C<libdata/pkgconfig>, OpenBSD, and NetBSD) are appended after store C<pkgconfig_dirs> and C<PKG_CONFIG_PATH> so
+sandboxed C<pkg-config> can resolve C<Requires.private> entries for base-system libraries while store dependencies keep
+precedence.
 
 Expected parameters:
 
@@ -247,11 +252,13 @@ for autotools, make, meson, ninja, and xmake.
         dep_receipts  => \@deps,
         tool_receipts => \@tools,
         force         => false,
-        skip_test     => false,
+        skip_test     => false
     );
 
 Builds a single xenofile-backed plan node from fetch through promotion and returns the resulting L<Xeno::Receipt>. If a
-matching slot already exists and C<force> isn't true, returns the cached receipt immediately.
+matching slot already exists and C<force> isn't true, returns the cached receipt immediately. Relative C<bin_dirs>,
+C<include_dirs>, and C<lib_dirs> (for example from C<add_includedirs 'include/freetype2'>) are resolved against C<<
+$work->{stage} >> when building the draft receipt and rewritten to C<${prefix}> on promotion.
 
 Expected parameters:
 
@@ -284,7 +291,7 @@ Defaults to false.
         pin_roots         => true,
         binary_caches     => ['./bincache'],
         parallel_packages => 4,
-        on_event          => sub ( $ev, $node, $detail ) { ... },
+        on_event          => sub ( $ev, $node, $detail ) { ... }
     );
 
 Walks a resolver plan hashref and fulfills every node—reusing store slots (C<reuse_store>) and system packages

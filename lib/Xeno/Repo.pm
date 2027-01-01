@@ -77,7 +77,7 @@ class Xeno::Repo v0.0.4 {
             my @dirs;
             if ($use_default_paths) {
                 my $sep = Xeno::Util::is_windows_os($^O) ? ';' : ':';
-                push @dirs, grep { $_ ne '' } split( /\Q$sep\E/, $ENV{XENO_RECIPES} // '' );
+                push @dirs, grep { $_ ne '' } split( /\Q$sep\E/, $ENV{XENO_FILES} // '' );
                 push @dirs, './xenofiles';
             }
             $local_dirs = \@dirs;

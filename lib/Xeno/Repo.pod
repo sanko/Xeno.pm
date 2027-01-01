@@ -41,9 +41,9 @@ directory tree (by the first alphanumeric character, or C<_> for anything else):
     <base>/<pkg>.pl           (or .pm)
 
 When you ask for a package, C<find_xenofile()> checks your local override directories first (including
-C<$ENV{XENO_RECIPES}> and C<./xenofiles>), then cached raw xenofile downloads, then already-cloned Git repositories,
-then an on-demand shallow Git clone (if online and C<git> is available), and finally raw HTTP/HTTPS endpoints if
-allowed (or when C<git> isn't installed).
+C<$ENV{XENO_FILES}> and C<./xenofiles>), then cached raw xenofile downloads, then already-cloned Git repositories, then
+an on-demand shallow Git clone (if online and C<git> is available), and finally raw HTTP/HTTPS endpoints if allowed (or
+when C<git> isn't installed).
 
 Repository definitions can be persisted to C<< <cache_dir>/repos.json >>.
 
@@ -69,7 +69,7 @@ Expected parameters:
 =item C<cache_dir> - Optional cache root directory string. Defaults to L<Xeno::Util/default_cache_dir>.
 
 =item C<local_dirs> - Optional arrayref of local xenofile directory paths. If omitted and C<use_default_paths> is true,
-populates from C<$ENV{XENO_RECIPES}> (split on C<:> / C<;>) plus C<'./xenofiles'>.
+populates from C<$ENV{XENO_FILES}> (split on C<:> / C<;>) plus C<'./xenofiles'>.
 
 =item C<repos> - Optional arrayref of repository spec hashrefs (C<name>, C<url>, C<branch>, C<rev>, C<raw_url>). If
 omitted, loads C<repos.json> if it exists, otherwise configures the default C<xenofiles/xenofiles> repo (honoring
