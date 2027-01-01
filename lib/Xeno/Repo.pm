@@ -326,8 +326,8 @@ class Xeno::Repo v0.0.3 {
                         warn "Warning: failed to update repo '$entry->{name}': $@";
                 }
                 if ( -d $dir ) {
-                    my $sub_recipes = File::Spec->catdir( $dir, 'recipes' );
-                    my $root        = -d $sub_recipes ? $sub_recipes : $dir;
+                    my $sub_xenofiles = File::Spec->catdir( $dir, 'xenofiles' );
+                    my $root          = -d $sub_xenofiles ? $sub_xenofiles : $dir;
                     for my $path (
                         File::Spec->catfile( $root, $shard, $pkg, 'xenofile.pl' ),
                         File::Spec->catfile( $root, $shard, $pkg, "$pkg.pl" ),

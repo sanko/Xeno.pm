@@ -872,12 +872,6 @@ class Xeno::Resolver v0.0.3 {
                 };
             }
         }
-        if ( !defined $prov && @$fallback_providers ) {
-            for my $fp (@$fallback_providers) {
-                my $cand = $self->_try_provider_node( $fp, $name, $role, $abi, $con, $exp_opts, $req->{key}, $kind, {}, false );
-                return $cand if defined $cand;
-            }
-        }
         if ( !defined $prov && $role eq 'tool' ) {
             my $boot = $self->_resolve_tool_bootstrap($req);
             return $boot if defined $boot;
