@@ -73,10 +73,11 @@ class Xeno::Tool::Cmake v0.0.3 {
         my $b_path = to_cmake_path( $ctx->build_dir, $cmake );
         my $p_path = to_cmake_path( $ctx->stage_dir, $cmake );
         my @cfg    = ( $cmake, '-S', $s_path, '-B', $b_path );
-        push @cfg, "-DCMAKE_BUILD_TYPE=$build_type"                            unless grep {/\A-DCMAKE_BUILD_TYPE=/} @extra_args;
-        push @cfg, "-DCMAKE_INSTALL_PREFIX=$p_path"                            unless grep {/\A-DCMAKE_INSTALL_PREFIX=/} @extra_args;
-        push @cfg, '-DCMAKE_INSTALL_LIBDIR=lib'                                unless grep {/\A-DCMAKE_INSTALL_LIBDIR=/} @extra_args;
-        push @cfg, '-DBUILD_SHARED_LIBS=' . ( $ctx->is_shared ? 'ON' : 'OFF' ) unless grep {/\A-DBUILD_SHARED_LIBS=/} @extra_args;
+        push @cfg, "-DCMAKE_BUILD_TYPE=$build_type"         unless grep                     {/\A-DCMAKE_BUILD_TYPE=/} @extra_args;
+        push @cfg, "-DCMAKE_INSTALL_PREFIX=$p_path"         unless grep                     {/\A-DCMAKE_INSTALL_PREFIX=/} @extra_args;
+        push @cfg, '-DCMAKE_INSTALL_LIBDIR=lib'             unless grep                     {/\A-DCMAKE_INSTALL_LIBDIR=/} @extra_args;
+        push @cfg, '-DCMAKE_INSTALL_RPATH_USE_LINK_PATH=ON' unless $abi->is_windows || grep {/\A-DCMAKE_INSTALL_RPATH_USE_LINK_PATH=/} @extra_args;
+        push @cfg, '-DBUILD_SHARED_LIBS=' . ( $ctx->is_shared ? 'ON' : 'OFF' ) unless grep  {/\A-DBUILD_SHARED_LIBS=/} @extra_args;
         my $gen = $opts{generator} // $src_meta->{cmake_generator} // $ctx->option('cmake_generator')
             // ( $ctx->policy('package.cmake_generator.ninja') ? 'Ninja' : undef );
 
