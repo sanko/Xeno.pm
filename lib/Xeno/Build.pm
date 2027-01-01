@@ -905,7 +905,7 @@ class Xeno::Build v0.0.3 {
                                 close $rh;
                                 my $res_r = eval {
                                     my @dep_r  = _collect_dep_receipts( $key, $plan, \%receipts );
-                                    my @tool_r = map { $receipts{ $_->{key} } } grep { $_->{role} eq 'tool' } ( $node->{edges} // [] )->@*;
+                                    my @tool_r = _collect_tool_receipts( $key, $plan, \%receipts );
                                     if ( $node->{action} eq 'provider_install' ) {
                                         die "No provider_installer configured for '$node->{provider}::$node->{name}'\n"
                                             unless defined $provider_installer;
