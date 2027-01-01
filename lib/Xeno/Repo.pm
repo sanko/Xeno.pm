@@ -181,6 +181,12 @@ class Xeno::Repo v0.0.3 {
             _run_git_checked( "git clone failed for repository '$entry->{name}' ($entry->{url})", @clone );
         }
         elsif ( $opts{update} && !$offline && !$opts{offline} ) {
+            my ( $cur_url, $urc ) = Xeno::Util::capture_cmd( $git_bin, '-C', $git_dir, 'remote', 'get-url', 'origin' );
+            chomp $cur_url if defined $cur_url;
+            if ( $urc == 0 && defined($cur_url) && $cur_url ne '' && $cur_url ne $git_url ) {
+                remove_tree($dir);
+                return $self->sync_repo( $entry, %opts );
+            }
             _run_git_checked( "git pull failed for repository '$entry->{name}'", $git_bin, '-C', $git_dir, 'pull', '--quiet', '--ff-only' );
         }
         if ( defined $entry->{rev} && !$offline && !$opts{offline} ) {
@@ -307,15 +313,21 @@ class Xeno::Repo v0.0.3 {
 
         # If a repo has a Git URL but hasn't been cloned yet, try auto-syncing it shallowly on-demand
         if ( !$offline && !$opts{offline} && defined($git_bin) ) {
+            state %pulled_this_run;
             for my $entry ( $repos->@* ) {
                 next unless defined $entry->{url} && $entry->{url} ne '';
                 my $dir = $self->repo_dir( $entry->{name} );
                 if ( !-d File::Spec->catdir( $dir, '.git' ) ) {
-                    eval { $self->sync_repo( $entry, offline => false ) };
+                    eval { $self->sync_repo( $entry, offline => false ); 1 } or warn "Warning: failed to sync repo '$entry->{name}': $@";
+                    $pulled_this_run{$dir} = true;
+                }
+                elsif ( !$pulled_this_run{$dir}++ ) {
+                    eval { $self->sync_repo( $entry, offline => false, update => true ); 1 } or
+                        warn "Warning: failed to update repo '$entry->{name}': $@";
                 }
                 if ( -d $dir ) {
-                    my $sub_xenofiles = File::Spec->catdir( $dir, 'xenofiles' );
-                    my $root          = -d $sub_xenofiles ? $sub_xenofiles : $dir;
+                    my $sub_recipes = File::Spec->catdir( $dir, 'recipes' );
+                    my $root        = -d $sub_recipes ? $sub_recipes : $dir;
                     for my $path (
                         File::Spec->catfile( $root, $shard, $pkg, 'xenofile.pl' ),
                         File::Spec->catfile( $root, $shard, $pkg, "$pkg.pl" ),
