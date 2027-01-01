@@ -126,6 +126,8 @@ class Xeno::Probe v0.0.4 {
             push @dirs, "$root/usr/X11R7/lib/pkgconfig",    "$root/usr/X11R7/share/pkgconfig" if $target_abi->os eq 'netbsd';
             push @dirs, "$root/usr/X11R6/lib/pkgconfig",    "$root/usr/X11R6/share/pkgconfig" if $target_abi->os eq 'openbsd';
             push @dirs, "$root/usr/local/lib/64/pkgconfig", "$root/usr/lib/64/pkgconfig"      if $target_abi->is_sunos;
+            push @dirs, "$root/usr/local/libdata/pkgconfig", "$root/usr/libdata/pkgconfig"
+                if $target_abi->os eq 'freebsd' || $target_abi->os eq 'dragonfly';
         }
         elsif ( $target_abi->is_mingw && defined $ENV{MINGW_PREFIX} && $ENV{MINGW_PREFIX} ne '' ) {
             push @dirs, File::Spec->catdir( $ENV{MINGW_PREFIX}, 'lib', 'pkgconfig' ), File::Spec->catdir( $ENV{MINGW_PREFIX}, 'share', 'pkgconfig' );
@@ -635,6 +637,9 @@ class Xeno::Probe v0.0.4 {
             for my $ext (@exts) {
                 my $cand = File::Spec->catfile( $dir, "$name$ext" );
                 if ( -f $cand && !-d $cand && ( -x $cand || ( $is_exe_os && $ext ne '' ) ) ) {
+
+                    # Skip Strawberry Perl's pure-Perl pkg-config.bat (rejected by Meson)
+                    next if $is_win && lc($name) eq 'pkg-config' && $cand =~ /strawberry[\\\/].*pkg-config\.bat\z/i;
                     $exe = $cand;
                     last;
                 }

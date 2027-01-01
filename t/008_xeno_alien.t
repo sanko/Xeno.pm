@@ -122,7 +122,10 @@ subtest 'class Alien::DemoCls : isa(Xeno::Alien)' => sub {
 subtest 'Alien::Build alienfile integration (share + post-gc independence)' => sub {
     skip_all 'Alien::Build and Test::Alien::Build are required for alienfile test'
         unless eval { require Alien::Build; require Test::Alien::Build; 1 };
-    my $af_tmp    = tempdir( CLEANUP => 1 );
+    my $af_tmp = tempdir( CLEANUP => 1 );
+    local $ENV{TEMP}   = $af_tmp;
+    local $ENV{TMP}    = $af_tmp;
+    local $ENV{TMPDIR} = $af_tmp;
     my $af_rdir   = File::Spec->catdir( $af_tmp, 'xenofiles' );
     my $af_sdir   = File::Spec->catdir( $af_tmp, 'store' );
     my $ab_root   = File::Spec->catdir( $af_tmp, '_alien' );

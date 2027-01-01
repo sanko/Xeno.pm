@@ -1265,8 +1265,8 @@ class Xeno::Resolver v0.0.4 {
             my $tool_errs = $node->{tool_errors} // {};
             my $drv_check = { ok => true };
             if ($preflight) {
-                my @avail_tools
-                    = map { $nodes{ $_->{key} }{name} } grep { $_->{role} eq 'tool' && exists $nodes{ $_->{key} } } ( $node->{edges} // [] )->@*;
+                my @avail_tools = grep { defined && $_ ne '' }
+                    map { $nodes{ $_->{key} }{name} } grep { $_->{role} eq 'tool' && defined $nodes{ $_->{key} } } ( $node->{edges} // [] )->@*;
                 $drv_check = $caps->can_run_driver( $eff_driver, kind => $node->{kind}, available_tools => \@avail_tools );
             }
             my $check_err;

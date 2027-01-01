@@ -110,6 +110,22 @@ class Xeno::Build v0.0.4 {
             my @cur = defined( $env{CMAKE_PREFIX_PATH} ) && $env{CMAKE_PREFIX_PATH} ne '' ? split( /\Q$host_sep\E/, $env{CMAKE_PREFIX_PATH} ) : ();
             $env{CMAKE_PREFIX_PATH} = join( $host_sep, Xeno::Util::dedup_first( @cmake_dirs, @cur ) );
         }
+        my @sys_pc_dirs;
+        if ( !$abi->is_cross( Xeno::ABI->host_abi ) && !$abi->is_windows ) {
+            if ( $host_os eq 'freebsd' || $host_os eq 'dragonfly' ) {
+                @sys_pc_dirs = grep { -d $_ } qw[/usr/local/libdata/pkgconfig /usr/libdata/pkgconfig];
+            }
+            elsif ( $host_os eq 'openbsd' ) {
+                @sys_pc_dirs = grep { -d $_ } qw[/usr/local/lib/pkgconfig /usr/lib/pkgconfig /usr/X11R6/lib/pkgconfig /usr/X11R6/share/pkgconfig];
+            }
+            elsif ( $host_os eq 'netbsd' ) {
+                @sys_pc_dirs = grep { -d $_ } qw[/usr/pkg/lib/pkgconfig /usr/X11R7/lib/pkgconfig /usr/lib/pkgconfig];
+            }
+        }
+        if ( @pc_dirs || @sys_pc_dirs ) {
+            my @cur = defined( $env{PKG_CONFIG_PATH} ) && $env{PKG_CONFIG_PATH} ne '' ? split( /\Q$host_sep\E/, $env{PKG_CONFIG_PATH} ) : ();
+            $env{PKG_CONFIG_PATH} = join( $host_sep, Xeno::Util::dedup_first( @pc_dirs, @cur, @sys_pc_dirs ) );
+        }
         return \%env;
     }
 
