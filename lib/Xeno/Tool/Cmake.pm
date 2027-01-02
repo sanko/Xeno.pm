@@ -101,6 +101,16 @@ class Xeno::Tool::Cmake v0.0.4 {
                 $gen = 'MinGW Makefiles';
             }
         }
+        if ( $abi->is_windows && !$abi->is_mingw ) {
+            if ( !grep {/\A-DCMAKE_C_COMPILER=/} @extra_args ) {
+                my $cl = find_in_env_path( 'cl.exe', $ctx->env, $ctx->host_abi ) // find_in_env_path( 'cl', $ctx->env, $ctx->host_abi );
+                push @extra_args, "-DCMAKE_C_COMPILER=$cl" if defined $cl;
+            }
+            if ( !grep {/\A-DCMAKE_CXX_COMPILER=/} @extra_args ) {
+                my $cl = find_in_env_path( 'cl.exe', $ctx->env, $ctx->host_abi ) // find_in_env_path( 'cl', $ctx->env, $ctx->host_abi );
+                push @extra_args, "-DCMAKE_CXX_COMPILER=$cl" if defined $cl;
+            }
+        }
         if ( defined $gen ) {
             push @cfg, '-G', $gen;
             if ( $gen eq 'MinGW Makefiles' ) {

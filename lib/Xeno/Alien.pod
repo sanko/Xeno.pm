@@ -19,7 +19,7 @@ Xeno::Alien - Drop-in Alien::Base compatibility shim backed by Xeno
     use v5.40;
     use parent 'Xeno::Alien';
     sub xeno_spec     ($class) { 'mylib@^2.0[+tls]' }
-    sub xeno_instance ($class) { Xeno->new( xeno_dirs => ['./xenofilexenofiles'] ) }
+    sub xeno_instance ($class) { Xeno->new( xeno_dirs => ['./xenofiles'] ) }
     1;
 
     # Or use an instance on the fly without defining a package
@@ -75,7 +75,7 @@ Expected parameters:
 
     use Xeno::Alien 'zlib@^1.3';
     use Xeno::Alien 'sdl3@^3.4',
-        xeno_dirs           => ['./xenofilexenofiles'],
+        xeno_dirs           => ['./xenofiles'],
         no_system           => true,
         abi                 => 'linux-x64-gnu',
         inline_auto_include => ['SDL3/SDL.h'];
