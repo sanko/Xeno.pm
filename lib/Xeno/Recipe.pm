@@ -52,6 +52,7 @@ class Xeno::Recipe v0.0.4 {
     field $top_incdirs_spec   : param = [];
     field $top_links_spec     : param = [];
     field $linkgroups_spec    : param = [];
+    field $resources_spec     : param = [];
     field $on_load_hooks      : param = [];
     field $on_component_hooks : param = {};
     field $source_hook        : param : reader = undef;
@@ -437,6 +438,7 @@ class Xeno::Recipe v0.0.4 {
             cmake_args         => [ $cmake_args_spec->@* ],
             syslinks           => [ $syslinks_spec->@* ],
             frameworks         => [ $frameworks_spec->@* ],
+            resources          => [ $resources_spec->@* ],
             top_cflags         => [ $top_cflags_spec->@* ],
             top_cxxflags       => [ $top_cxxflags_spec->@* ],
             top_defines        => [ $top_defines_spec->@* ],
@@ -483,6 +485,7 @@ class Xeno::Recipe v0.0.4 {
             cmake_args         => [],
             syslinks           => [],
             frameworks         => [],
+            resources          => [],
             top_cflags         => [],
             top_cxxflags       => [],
             top_defines        => [],
@@ -576,7 +579,7 @@ class Xeno::Recipe v0.0.4 {
                     unshift @{ $CURRENT_DEF->{url_aliases}{$al} }, $b->{url_aliases}{$al}->@*;
                 }
                 for my $k (
-                    qw[prereqs extsources patches cmake_args syslinks frameworks top_cflags top_cxxflags top_defines top_ldflags top_incdirs top_links linkgroups on_load]
+                    qw[prereqs extsources patches cmake_args syslinks frameworks resources top_cflags top_cxxflags top_defines top_ldflags top_incdirs top_links linkgroups on_load]
                 ) {
                     unshift @{ $CURRENT_DEF->{$k} }, $b->{$k}->@*;
                 }
@@ -725,6 +728,34 @@ class Xeno::Recipe v0.0.4 {
                     push @{ $CURRENT_DEF->{patches} }, { ver_pattern => $ver_pat, constraint => $constraint, spec => $p };
                 }
             };
+            *{"${pkg}::add_resources"} = sub ( $ver_pat, $res_name, $url, @rest ) {
+                die "Resource version pattern must be non-empty\n" unless defined $ver_pat  && $ver_pat  =~ /\S/;
+                die "Resource name must be non-empty\n"            unless defined $res_name && $res_name =~ /\S/;
+                die "Resource URL must be non-empty\n"             unless defined $url      && $url      =~ /\S/;
+                my ( $ref_or_sha, %opts );
+                if ( @rest && defined $rest[0] && !ref( $rest[0] ) && @rest % 2 == 1 ) {
+                    $ref_or_sha = shift @rest;
+                }
+                if ( @rest == 1 && ref( $rest[0] ) eq 'HASH' ) {
+                    %opts = $rest[0]->%*;
+                }
+                elsif (@rest) {
+                    die "Odd number of options in add_resources\n" unless @rest % 2 == 0;
+                    %opts = @rest;
+                }
+                my $constraint = ( $ver_pat eq '*' ) ? undef : Xeno::Version::Constraint->parse($ver_pat);
+                my %spec       = ( name => $res_name, %opts );
+                if ( looks_like_git_url($url) ) {
+                    $spec{git_url} = $url;
+                    $spec{ref} //= $ref_or_sha if defined $ref_or_sha;
+                }
+                else {
+                    $spec{url} = $url;
+                    $spec{sha256}           //= $ref_or_sha if defined $ref_or_sha;
+                    $spec{strip_components} //= 1;
+                }
+                push @{ $CURRENT_DEF->{resources} }, { ver_pattern => $ver_pat, constraint => $constraint, spec => \%spec };
+            };
             my $component = sub ( $cname, %spec ) {
                 die "Component name must match [A-Za-z0-9._+-]+\n" unless defined $cname && $cname =~ /\A[A-Za-z0-9._+-]+\z/;
                 push @{ $CURRENT_DEF->{component_order} }, $cname unless exists $CURRENT_DEF->{components}{$cname};
@@ -832,6 +863,7 @@ class Xeno::Recipe v0.0.4 {
             cmake_args_spec    => $def->{cmake_args},
             syslinks_spec      => $def->{syslinks},
             frameworks_spec    => $def->{frameworks},
+            resources_spec     => ( $def->{resources} // [] ),
             top_cflags_spec    => $def->{top_cflags},
             top_cxxflags_spec  => $def->{top_cxxflags},
             top_defines_spec   => $def->{top_defines},
@@ -1212,6 +1244,21 @@ class Xeno::Recipe v0.0.4 {
         return $out;
     }
 
+    method resolve_resources ( $ver, $ctx ) {
+        my @out;
+        for my $re ( $resources_spec->@* ) {
+            if ( defined $re->{constraint} ) {
+                next unless $ver !~ /\A#/ && $re->{constraint}->satisfies($ver);
+            }
+            next unless eval_when( $re->{spec}{when}, $ctx );
+            my %rs = $re->{spec}->%*;
+            delete $rs{when};
+            $rs{url} =~ s/\$\((?:version|ver)\)/$ver/g if defined $rs{url};
+            push @out, \%rs;
+        }
+        return \@out;
+    }
+
     method resolve_sources ( $ver, $ctx, $state = undef ) {
         $state //= $self->_effective_source_state($ctx);
         my $eff_sd = $state->{sourcedir};
@@ -1359,16 +1406,22 @@ class Xeno::Recipe v0.0.4 {
             elsif ( $t eq 'recommends' )    { $ctx->add_recommends( $pr->{spec}, ( $pr->{private} ? ( private => true ) : () ) ) }
             elsif ( $t eq 'conflicts' )     { $ctx->add_conflicts( $pr->{spec} ) }
         }
-        my $patches  = $self->resolve_patches( $ver, $ctx, [ $ctx->patches ] );
-        my $eff_hash = $xeno_hash // '';
-        if ( $patches->@* ) {
-            my @ids = map {
-                join( ':',
-                    defined $_->{sha256} ? $_->{sha256} : defined $_->{url} ? "url:$_->{url}" : defined $_->{path} ? "path:$_->{path}" : '',
-                    ( $_->{reverse} ? 'reverse' : 'forward' ),
-                    ( $_->{strip}  // 1 ),
-                    ( $_->{subdir} // '' ) )
-            } $patches->@*;
+        my $patches   = $self->resolve_patches( $ver, $ctx, [ $ctx->patches ] );
+        my $resources = $self->resolve_resources( $ver, $ctx );
+        my $eff_hash  = $xeno_hash // '';
+        if ( $patches->@* || $resources->@* ) {
+            my @ids = (
+                (
+                    map {
+                        join( ':',
+                            defined $_->{sha256} ? $_->{sha256} : defined $_->{url} ? "url:$_->{url}" : defined $_->{path} ? "path:$_->{path}" : '',
+                            ( $_->{reverse} ? 'reverse' : 'forward' ),
+                            ( $_->{strip}  // 1 ),
+                            ( $_->{subdir} // '' ) )
+                    } $patches->@*
+                ),
+                ( map { join( ':', 'res', $_->{name}, ( $_->{sha256} // $_->{ref} // '' ), ( $_->{url} // $_->{git_url} // '' ) ) } $resources->@* )
+            );
             $eff_hash = sha256_hex( join( "\n", $eff_hash, @ids ) );
         }
         my $eff_driver   = ( $sources->@* && ref( $sources->[0] ) eq 'HASH' && defined $sources->[0]{driver} ) ? $sources->[0]{driver} : $driver;
@@ -1402,6 +1455,7 @@ class Xeno::Recipe v0.0.4 {
             driver_args        => $eff_drv_args,
             sources            => $sources,
             patches            => $patches,
+            resources          => $resources,
             extsources         => \@exts,
             options            => $ctx->options,
             explicit_options   => $ctx->explicit_options,

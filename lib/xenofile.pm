@@ -92,7 +92,7 @@ package xenofile v0.0.4 {
                 set_policy driver add_schemes set_base add_urls add_configs add_config add_version
                 add_versions add_versionfiles add_deps add_tool_deps add_recommends add_conflicts
                 add_extsources add_patches add_component add_components default_components
-                add_cmake_args add_syslinks add_frameworks add_cflags add_cxxflags add_cxflags
+                add_cmake_args add_syslinks add_frameworks add_resources add_cflags add_cxxflags add_cxflags
                 add_defines add_ldflags add_includedirs add_links add_linkgroups add_linkorders
                 on_load on_component on_source on_download on_check on_fetch on_prepare
                 on_configure on_install on_test on_fail]

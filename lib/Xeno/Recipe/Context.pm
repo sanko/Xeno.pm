@@ -368,6 +368,11 @@ class Xeno::Recipe::Context v0.0.4 {
     method deps ()  { $deps->@* }
     method tools () { $tools->@* }
 
+    method toolchain ($name) {
+        return $abi->ndk_info if defined $name && lc($name) eq 'ndk';
+        return undef;
+    }
+
     method tool ($tool_name) {
         for my $t ( $tools->@* ) {
             return $t if $t->name eq $tool_name;

@@ -33,6 +33,7 @@ class Xeno::Build::Context v0.0.4 {
     field $policies   : param = {};
     field $driver     : param : reader = undef;
     field $source     : param : reader = undef;
+    field $resources  : param = {};
     field $cflags       = [];
     field $cxxflags     = [];
     field $defines      = [];
@@ -95,6 +96,9 @@ class Xeno::Build::Context v0.0.4 {
     method policies ()    { +{ $policies->%* } }
     method policy ($k)    { $policies->{$k} }
     method link_groups () { $link_groups->@* }
+    method resources ()   { +{ $resources->%* } }
+    method resource_dir ($name) { $resources->{$name} }
+    method resourcefile ($name) { $resources->{$name} }
 
     method receipt_env () {
         +{  map {
@@ -120,6 +124,11 @@ class Xeno::Build::Context v0.0.4 {
     method syslinks () { $syslinks->@* }
     method deps ()     { $deps->@* }
     method tools ()    { $tools->@* }
+
+    method toolchain ($name) {
+        return $abi->ndk_info if defined $name && lc($name) eq 'ndk';
+        return undef;
+    }
 
     method set_env ( $k, $v ) {
         $env->{$k} = $v;

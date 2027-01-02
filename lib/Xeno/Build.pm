@@ -561,6 +561,34 @@ class Xeno::Build v0.0.4 {
                 }
             }
         }
+        my %resource_dirs;
+        my $resources = $node->{resources} // $eval->{resources} // [];
+        if (@$resources) {
+            $on_event->( 'log', $node, 'fetching resources...' ) if $on_event;
+            for my $res (@$resources) {
+                my $rdir = File::Spec->catdir( $work->{root}, 'resources', $res->{name} );
+                Xeno::Util::ensure_dir($rdir);
+                if ( defined $res->{git_url} ) {
+                    $fetcher->checkout_git(
+                        $res->{git_url}, $rdir,
+                        ref        => $res->{ref},
+                        depth      => $res->{depth}      // 1,
+                        submodules => $res->{submodules} // true
+                    );
+                }
+                elsif ( defined $res->{url} ) {
+                    $fetcher->fetch_and_extract(
+                        $res->{url}, $rdir,
+                        sha256           => $res->{sha256},
+                        filename         => $res->{filename},
+                        strip_components => $res->{strip_components} // 1,
+                        format           => $res->{format},
+                        excludes         => $res->{excludes}
+                    );
+                }
+                $resource_dirs{ $res->{name} } = $rdir;
+            }
+        }
         my $first_src       = $acquired_src        // ( $node->{sources} // [] )->[0];
         my $eff_driver      = $eval->{driver}      // $xenofile->driver;
         my $eff_driver_args = $eval->{driver_args} // $xenofile->driver_args;
@@ -601,7 +629,8 @@ class Xeno::Build v0.0.4 {
             receipt_env => $eval->{env} // {},
             pathenvs    => $node->{pathenvs} // $eval->{pathenvs} // {},
             driver      => $eff_driver,
-            source      => $first_src
+            source      => $first_src,
+            resources   => \%resource_dirs
         );
         $ctx->add_cflags( ( $eval->{cflags}             // [] )->@* ) if ( $eval->{cflags}       // [] )->@*;
         $ctx->add_cxxflags( ( $eval->{cxxflags}         // [] )->@* ) if ( $eval->{cxxflags}     // [] )->@*;
@@ -706,9 +735,9 @@ class Xeno::Build v0.0.4 {
             xeno_hash         => $eff_xeno_hash,
             commit            => $commit,
             prefix            => $work->{stage},
-            bin_dirs          => [ Xeno::Util::dedup_first( $ctx->bin_dirs,     $scanned->{bin_dirs}->@* ) ],
-            include_dirs      => [ Xeno::Util::dedup_first( $ctx->include_dirs, $scanned->{include_dirs}->@* ) ],
-            lib_dirs          => [ Xeno::Util::dedup_first( $ctx->lib_dirs,     $scanned->{lib_dirs}->@* ) ],
+            bin_dirs          => \@resolved_bin,
+            include_dirs      => \@resolved_inc,
+            lib_dirs          => \@resolved_lib,
             pkgconfig_dirs    => $scanned->{pkgconfig_dirs},
             cmake_prefix_dirs => $scanned->{cmake_prefix_dirs},
             bin_dirs          => \@resolved_bin,
@@ -754,7 +783,8 @@ class Xeno::Build v0.0.4 {
                 receipt     => $draft,
                 driver      => $eff_driver,
                 source      => $first_src,
-                strict_test => ( $opts{strict_test} // false )
+                strict_test => ( $opts{strict_test} // false ),
+                resources   => \%resource_dirs
             );
             my $test_ok = eval { $xenofile->test_hook->($test_ctx); 1 };
             die $@ . $fail_hint->( 'test', $@ ) unless $test_ok;

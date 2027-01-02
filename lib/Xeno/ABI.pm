@@ -484,6 +484,45 @@ class Xeno::ABI v0.0.4 {
         return undef;
     }
 
+    method ndk_info () {
+        require File::Spec;
+        my $root;
+        for my $var (qw[ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK NDK_ROOT NDK_HOME]) {
+            my $d = $ENV{$var};
+            if ( defined $d && $d ne '' && -d $d ) {
+                $root = $d;
+                last;
+            }
+        }
+        my $ver = $self->ndk_version;
+        my $sdk;
+        for my $var (qw[ANDROID_NDK_API_LEVEL ANDROID_API NDK_SDKVER]) {
+            my $v = $ENV{$var};
+            if ( defined $v && $v =~ /(\d+)/ ) {
+                $sdk = int($1);
+                last;
+            }
+        }
+        my ( $bindir, $sysroot_dir );
+        if ( defined $root ) {
+            my $host_tag = $^O eq 'MSWin32' ? 'windows-x86_64' : $^O eq 'darwin' ? 'darwin-x86_64' : 'linux-x86_64';
+            my $pre      = File::Spec->catdir( $root, 'toolchains', 'llvm', 'prebuilt', $host_tag );
+            if ( !-d $pre && $^O eq 'darwin' ) {
+                my $arm_pre = File::Spec->catdir( $root, 'toolchains', 'llvm', 'prebuilt', 'darwin-arm64' );
+                $pre = $arm_pre if -d $arm_pre;
+            }
+            if ( -d $pre ) {
+                my $b = File::Spec->catdir( $pre, 'bin' );
+                my $s = File::Spec->catdir( $pre, 'sysroot' );
+                $bindir      = $b if -d $b;
+                $sysroot_dir = $s if -d $s;
+            }
+        }
+        $sysroot_dir //= $sysroot if defined $sysroot && -d $sysroot;
+        return undef unless defined $root || defined $ver || defined $sdk || defined $sysroot_dir;
+        return { root => $root, bindir => $bindir, sysroot => $sysroot_dir, ndkver => $ver, ndk_sdkver => $sdk };
+    }
+
     method to_hash () {
         return {
             abi_key    => $self->abi_key,

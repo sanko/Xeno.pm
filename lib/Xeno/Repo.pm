@@ -187,7 +187,22 @@ class Xeno::Repo v0.0.4 {
                 remove_tree($dir);
                 return $self->sync_repo( $entry, %opts );
             }
-            _run_git_checked( "git pull failed for repository '$entry->{name}'", $git_bin, '-C', $git_dir, 'pull', '--quiet', '--ff-only' );
+            my $pulled = eval {
+                _run_git_checked( "git pull failed for repository '$entry->{name}'", $git_bin, '-C', $git_dir, 'pull', '--quiet', '--ff-only' );
+                1;
+            };
+            if ( !$pulled ) {
+                my $err = $@;
+                if ( !defined $entry->{rev} ) {
+                    my $branch = $entry->{branch} // 'main';
+                    _run_git_checked( "git fetch failed for repository '$entry->{name}'",
+                        $git_bin, '-C', $git_dir, 'fetch', '--quiet', '--depth=1', 'origin', $branch );
+                    _run_git_checked( "git reset failed for repository '$entry->{name}'", $git_bin, '-C', $git_dir, 'reset', '--hard', 'FETCH_HEAD' );
+                }
+                else {
+                    die $err;
+                }
+            }
         }
         if ( defined $entry->{rev} && !$offline && !$opts{offline} ) {
             eval { _run_git_checked( '', $git_bin, '-C', $git_dir, 'fetch', '--quiet', '--depth=1', 'origin', $entry->{rev} ) };
