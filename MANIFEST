@@ -128,6 +128,7 @@ lib/Xeno/Version/Constraint.pm
 lib/Xeno/Version/Constraint.pod
 lib/xenofile.pm
 lib/xenofile.pod
+planner/scriptdir.pl
 script/xeno
 t/000_xeno.t
 t/001_xeno_api.t

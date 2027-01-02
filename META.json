@@ -4,7 +4,7 @@
       "Sanko Robinson"
    ],
    "description" : "It's scoop, brew, vcpgk, cmake, apt, and more all in a single wrapper",
-   "dynamic_config" : 1,
+   "dynamic_config" : 0,
    "generated_by" : "App::mii v1.0.0",
    "keywords" : [],
    "license" : [
@@ -289,7 +289,7 @@
          "version" : "v0.0.4"
       }
    },
-   "release_status" : "testing",
+   "release_status" : "stable",
    "resources" : {
       "bugtracker" : {
          "web" : "https://github.com/sanko/Xeno.pm/issues"

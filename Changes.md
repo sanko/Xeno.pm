@@ -22,7 +22,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Xeno::Recipe::Context`: `add_patches()` / `patches()`, `find_package()`, and `ndk_version()` helpers
 - `Xeno::Build::Context`: `xmake_install()`, `library_deps()`, and `ndk_version()` helpers
 - `Xeno::Receipt`: `is_system()` and `is_sandbox()` convenience accessors
--
 
 ## [v0.0.3] - 2026-12-26
 
