@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Tool::Meson v0.0.3 {
+class Xeno::Tool::Meson v0.0.4 {
     use File::Path qw[make_path];
     use File::Spec;
     use Xeno::Util;
@@ -83,16 +83,23 @@ class Xeno::Tool::Meson v0.0.3 {
         $ctx = ctx_with_env_flags( $ctx, %opts );
         $ctx = $ctx->_with_msvc_env() unless $ctx->cmd_runner;
         $ctx = $ctx->_with_zig_cc()   unless $ctx->cmd_runner;
-        my $src_meta   = ref( $ctx->source ) eq 'HASH' ? $ctx->source : {};
-        my $subdir     = $opts{subdir};
-        my $src_root   = defined $subdir ? File::Spec->catdir( $ctx->src_dir, $subdir ) : $ctx->src_dir;
+        my $src_meta = ref( $ctx->source ) eq 'HASH' ? $ctx->source : {};
+        my $subdir   = $opts{subdir};
+        my $src_root = defined $subdir ? File::Spec->catdir( $ctx->src_dir, $subdir ) : $ctx->src_dir;
+        if ( !defined $ctx->env->{PKG_CONFIG} ) {
+            my $pc = $ctx->tool_bin('pkgconf') // $ctx->tool_bin('pkg-config');
+            if ( defined $pc && $pc !~ /strawberry.*pkg-config\.bat\z/i ) {
+                $ctx = $ctx->_with_driver_opts( env => { PKG_CONFIG => $pc } );
+            }
+        }
         my $meson      = $self->meson_bin($ctx);
         my $build_type = $opts{build_type} // ( $ctx->is_debug ? 'debug' : 'release' );
         my $def_lib    = $ctx->is_shared ? 'shared' : 'static';
-        my @cfg        = (
-            $meson, 'setup', $ctx->build_dir, $src_root, '--prefix=' . $ctx->stage_dir,
-            '--libdir=lib', "--buildtype=$build_type", "--default-library=$def_lib"
-        );
+        my @extra      = ( eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} ) );
+        my @cfg        = ( $meson, 'setup', $ctx->build_dir, $src_root, '--prefix=' . $ctx->stage_dir );
+        push @cfg, '--libdir=lib'               unless grep {/\A(?:-D|--)?libdir=/} @extra;
+        push @cfg, "--buildtype=$build_type"    unless grep {/\A(?:-D|--)?buildtype=/} @extra;
+        push @cfg, "--default-library=$def_lib" unless grep {/\A(?:-D|--)?default[_-]library=/} @extra;
 
         if ( $ctx->is_cross ) {
             my $cross_file = $opts{cross_file} // $src_meta->{cross_file} // $ctx->option('cross_file');
@@ -100,9 +107,9 @@ class Xeno::Tool::Meson v0.0.3 {
                 $cross_file = File::Spec->catfile( $ctx->build_dir, 'xeno-cross.ini' );
                 $self->write_cross_file( $ctx, $cross_file );
             }
-            push @cfg, "--cross-file=$cross_file";
+            push @cfg, "--cross-file=$cross_file" unless grep {/\A--cross-file=/} @extra;
         }
-        push @cfg, eval_driver_args( $driver_args, $ctx ), norm_opt_list( $opts{configs} );
+        push @cfg, @extra;
         return $ctx->run(@cfg);
     }
 

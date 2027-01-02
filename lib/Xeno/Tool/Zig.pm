@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Tool::Zig v0.0.3 {
+class Xeno::Tool::Zig v0.0.4 {
     use File::Spec;
     use Xeno::Util;
     #

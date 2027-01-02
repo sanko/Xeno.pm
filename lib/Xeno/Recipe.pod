@@ -59,10 +59,11 @@ C<authors( @list )>, C<kind( $kind )>
 
 Set basic package metadata. Valid kinds are C<'library'>, C<'header_only'>, C<'binary'>, C<'toolchain'>, and C<'meta'>.
 
-=item C<github( 'owner/repo' )>, C<git_url( $url )>, C<set_sourcedir( $dir )>, C<set_policy( $key, $val )>
+=item C<github( 'owner/repo' )>, C<git_url( $url )>, C<set_sourcedir( $dir )>, C<set_policy( $key, $val, when => $pred )>
 
 C<github> automatically populates default C<homepage> and C<git_url> if you haven't set them. C<set_sourcedir> points
-at a local source directory instead of downloading archives.
+at a local source directory instead of downloading archives. C<set_policy> accepts an optional trailing C<< when =>
+$pred >> (or C<< { when => $pred } >>) to apply the policy conditionally during C<on_load>.
 
 =item C<driver( $name, @args )>
 
@@ -87,8 +88,8 @@ next to the current xenofile first, then normal search paths).
 =item C<add_urls( @urls_or_pairs, ... )>
 
 Adds URL templates using C<$(version)> or C<$(ver)> placeholders. Supports plain lists, aliased C<< alias => $url >>
-pairs, and optional trailing C<alias>, C<when>, or C<version> (a transform coderef C<< sub ($ver, $ctx) { ... } >>)
-metadata.
+pairs, and optional trailing C<alias>, C<when>, C<version> (a transform coderef C<< sub ($ver, $ctx) { ... } >>),
+C<excludes>, C<submodules>, or C<depth> metadata.
 
 =item C<add_version( ... )> / C<add_versions( ... )>
 
@@ -113,7 +114,9 @@ Helper builders returning hashref entries for GitHub release assets or tag tarba
 =item C<add_config( $name, ... )> / C<add_configs( $name, ... )>
 
 Declares a xenofile option with C<type> (C<'bool'>, C<'tristate'>, C<'enum'>, C<'path'>, or C<'string'>), C<default>
-(value or coderef taking C<$ctx>), C<values> (for enums), C<readonly>, and C<description>/C<desc>. Built-in options
+(value or coderef taking C<$ctx>), C<values> (for enums), C<readonly>, C<when>, and C<description>/C<desc>. Multiple
+conditional rules for the same option name are kept in declaration order and evaluated via C<effective_options_spec()>;
+conditional overrides won't clobber an existing unconditional default shown in C<options_spec()>. Built-in options
 C<shared>, C<build_type>, C<mode>, C<pic>, C<lto>, C<asan>, C<vs_runtime>, and C<runtimes> are also accepted without
 needing explicit declarations.
 
@@ -258,7 +261,7 @@ Expected parameters:
 
 =item C<dist_xeno_dirs> - Optional arrayref of explicit distribution xenofile directories.
 
-=item C<xeno_dirs> - Optional arrayref of local xenofile directories (defaults to C<$ENV{XENO_DIR}> plus
+=item C<xeno_dirs> - Optional arrayref of local xenofile directories (defaults to C<$ENV{XENO_FILES}> plus
 C<'./xenofiles'>).
 
 =item C<repo_dir> - Optional repository directory string (pass C<''> to skip repo lookup). Defaults to
@@ -349,12 +352,30 @@ Expected parameters:
 
 =back
 
+=head2 C<effective_options_spec( $abi, $host_abi )>
+
+    my $spec = $xenofile->effective_options_spec( $target_abi, $host_abi );
+
+Evaluates conditional C<add_configs> rules in declaration order against C<$abi> and C<$host_abi>, returning the merged
+effective option-schema hashref for that target.
+
+Expected parameters:
+
+=over
+
+=item C<$abi> - Optional target L<Xeno::ABI>. Defaults to C<< Xeno::ABI->host_abi >>.
+
+=item C<$host_abi> - Optional host L<Xeno::ABI>. Defaults to C<< Xeno::ABI->host_abi >>.
+
+=back
+
 =head2 C<coerce_options( $user_opts, $abi, $host_abi )>
 
     my ( $coerced, $explicit ) = $xenofile->coerce_options( { shared => 'yes' }, $abi );
 
-Applies option defaults (evaluating coderef defaults if needed), coerces booleans/tristates, validates enums and
-readonly options, and rejects unknown options. Returns C<( \%coerced, \%explicit )>.
+Applies option defaults from C<effective_options_spec( $abi, $host_abi )> (evaluating coderef defaults if needed),
+coerces booleans/tristates, validates enums and readonly options, and rejects unknown options. Returns C<( \%coerced,
+\%explicit )>.
 
 Expected parameters:
 
@@ -406,12 +427,13 @@ Expected parameters:
 
 =back
 
-=head2 C<resolve_patches( $ver, $ctx )>
+=head2 C<resolve_patches( $ver, $ctx, $extra )>
 
-    my $patches = $xenofile->resolve_patches( '1.3.1', $ctx );
+    my $patches = $xenofile->resolve_patches( '1.3.1', $ctx, [ $ctx->patches ] );
 
-Collects matching patches for C<$ver>, expands relative globs next to the xenofile, and fills in SHA-256 checksums for
-local patch files, patch directories, and inline patch content. Returns an arrayref of patch hashrefs.
+Collects matching patches for C<$ver> (including any dynamic patches passed via C<$extra>), expands relative globs next
+to the xenofile, and fills in SHA-256 checksums for local patch files, patch directories, and inline patch content.
+Returns an arrayref of patch hashrefs.
 
 Expected parameters:
 
@@ -421,6 +443,8 @@ Expected parameters:
 
 =item C<$ctx> - Required L<Xeno::Recipe::Context>.
 
+=item C<$extra> - Optional arrayref of additional patch entries (such as those queued via L<Xeno::Recipe::Context/add_patches> in C<on_load>). Defaults to C<[]>.
+
 =back
 
 =head2 C<evaluate( $target_abi, %opts )>
@@ -428,8 +452,8 @@ Expected parameters:
     my $eval = $xenofile->evaluate( $abi, constraint => '^1.3', options => { shared => true } );
 
 Runs the full evaluation phase: coerces options, invokes C<on_source> if present, picks a version, runs C<on_load> and
-C<on_component> hooks, resolves sources, dependencies, patches (folding patch digests into C<xeno_hash>), external
-sources, policies, flags, and components.
+C<on_component> hooks, resolves sources, dependencies, patches (including dynamic C<< $ctx->patches >> from C<on_load>,
+folding patch digests into C<xeno_hash>), external sources, policies, flags, and components.
 
 Returns a rich hashref consumed by L<Xeno::Resolver> and L<Xeno::Build>.
 

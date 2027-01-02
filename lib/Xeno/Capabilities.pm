@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Capabilities v0.0.3 {
+class Xeno::Capabilities v0.0.4 {
     use Config qw[%Config];
     use File::Basename qw[dirname];
     use File::Spec;
@@ -56,7 +56,7 @@ class Xeno::Capabilities v0.0.3 {
 
     method _cbuilder_probe ($want_cxx) {
         return false unless eval { require ExtUtils::CBuilder; 1 };
-        local %ENV = $env->%*;
+        local %ENV = map { defined $env->{$_} ? ( $_ => $env->{$_} ) : () } keys $env->%*;
         my $cb = eval { ExtUtils::CBuilder->new( quiet => 1 ) } // return false;
         open my $old_err, '>&', \*STDERR;
         open STDERR,      '>',  File::Spec->devnull;
@@ -261,7 +261,7 @@ class Xeno::Capabilities v0.0.3 {
         my $d           = lc( $driver     // 'custom' );
         my $kind        = lc( $opts{kind} // 'library' );
         my $header_only = ( $kind eq 'header_only' || $kind eq 'meta' );
-        my %tools       = map { $_ => true } ( $opts{available_tools} // [] )->@*;
+        my %tools       = map { $_ => true } grep { defined && $_ ne '' } ( $opts{available_tools} // [] )->@*;
         my @missing;
         if ( $d eq 'archive' || $d eq 'binary' || $d eq 'header_only' ) {
             return { ok => true, missing => [], hints => [] };

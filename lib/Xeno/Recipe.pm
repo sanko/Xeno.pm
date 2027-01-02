@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Recipe v0.0.3 {
+class Xeno::Recipe v0.0.4 {
     use Digest::SHA qw[sha256_hex];
     use File::Basename qw[basename dirname];
     use File::Find;
@@ -31,6 +31,7 @@ class Xeno::Recipe v0.0.3 {
     field $schemes            : param = [];
     field $policies_spec      : param = {};
     field $options_spec       : param = {};
+    field $option_rules       : param = [];
     field $versions_spec      : param = {};
     field $version_order      : param = [];
     field $url_aliases        : param = {};
@@ -51,6 +52,7 @@ class Xeno::Recipe v0.0.3 {
     field $top_incdirs_spec   : param = [];
     field $top_links_spec     : param = [];
     field $linkgroups_spec    : param = [];
+    field $resources_spec     : param = [];
     field $on_load_hooks      : param = [];
     field $on_component_hooks : param = {};
     field $source_hook        : param : reader = undef;
@@ -232,11 +234,16 @@ class Xeno::Recipe v0.0.3 {
                 exists $args[-1]{when}       ||
                 exists $args[-1]{version}    ||
                 exists $args[-1]{version_fn} ||
-                exists $args[-1]{excludes} )
+                exists $args[-1]{excludes}   ||
+                exists $args[-1]{submodules} ||
+                exists $args[-1]{depth} )
         ) {
             %meta = %{ pop @args };
         }
-        while ( @args >= 2 && !ref( $args[-2] ) && defined( $args[-2] ) && $args[-2] =~ /\A(?:alias|when|version|version_fn|excludes)\z/ ) {
+        while ( @args >= 2 &&
+            !ref( $args[-2] ) &&
+            defined( $args[-2] ) &&
+            $args[-2] =~ /\A(?:alias|when|version|version_fn|excludes|submodules|depth)\z/ ) {
             my $v = pop @args;
             my $k = pop @args;
             $meta{$k} = $v;
@@ -247,12 +254,16 @@ class Xeno::Recipe v0.0.3 {
                 defined( $meta{when} )       ||
                 defined( $meta{version} )    ||
                 defined( $meta{version_fn} ) ||
-                defined( $meta{excludes} );
+                defined( $meta{excludes} )   ||
+                exists( $meta{submodules} )  ||
+                defined( $meta{depth} );
             my %h = ref($item) eq 'HASH' ? %$item : ( url => $item );
             $h{when}       //= $meta{when}                         if defined $meta{when};
             $h{version_fn} //= delete $h{version}                  if exists $h{version};
             $h{version_fn} //= $meta{version_fn} // $meta{version} if defined( $meta{version_fn} ) || defined( $meta{version} );
             $h{excludes}   //= $meta{excludes}                     if defined $meta{excludes};
+            $h{submodules} //= $meta{submodules}                   if exists $meta{submodules};
+            $h{depth}      //= $meta{depth}                        if defined $meta{depth};
             return \%h;
         };
         if ( defined $meta{alias} ) {
@@ -375,9 +386,9 @@ class Xeno::Recipe v0.0.3 {
         else {
             my @local_dirs = $opts{xeno_dirs} ? $opts{xeno_dirs}->@* : ();
             if ( !@local_dirs ) {
-                if ( defined $ENV{XENO_RECIPES} && $ENV{XENO_RECIPES} ne '' ) {
+                if ( defined $ENV{XENO_FILES} && $ENV{XENO_FILES} ne '' ) {
                     my $sep = Xeno::Util::is_windows_os($^O) ? ';' : ':';
-                    push @local_dirs, grep { $_ ne '' } split /\Q$sep\E/, $ENV{XENO_RECIPES};
+                    push @local_dirs, grep { $_ ne '' } split /\Q$sep\E/, $ENV{XENO_FILES};
                 }
                 push @local_dirs, File::Spec->catdir( '.', 'xenofiles' );
             }
@@ -394,21 +405,22 @@ class Xeno::Recipe v0.0.3 {
 
     method _clone_def () {
         return {
-            name        => $name,
-            description => $description,
-            homepage    => $homepage,
-            license     => $license,
-            authors     => [ $authors->@* ],
-            kind        => $kind,
-            github      => $github,
-            git_url     => $git_url,
-            driver      => $driver,
-            driver_args => $driver_args,
-            sourcedir   => $sourcedir,
-            schemes     => [ $schemes->@* ],
-            policies    => +{ $policies_spec->%* },
-            options     => +{ map { $_ => +{ $options_spec->{$_}->%* } } keys $options_spec->%* },
-            versions    => +{
+            name         => $name,
+            description  => $description,
+            homepage     => $homepage,
+            license      => $license,
+            authors      => [ $authors->@* ],
+            kind         => $kind,
+            github       => $github,
+            git_url      => $git_url,
+            driver       => $driver,
+            driver_args  => $driver_args,
+            sourcedir    => $sourcedir,
+            schemes      => [ $schemes->@* ],
+            policies     => +{ $policies_spec->%* },
+            options      => +{ map { $_ => +{ $options_spec->{$_}->%* } } keys $options_spec->%* },
+            option_rules => [ map { [ $_->[0], +{ $_->[1]->%* } ] } $option_rules->@* ],
+            versions     => +{
                 map {
                     my $b = $versions_spec->{$_};
                     $_ => { order => [ $b->{order}->@* ], entries => +{ map { $_ => [ $b->{entries}{$_}->@* ] } keys $b->{entries}->%* } }
@@ -426,6 +438,7 @@ class Xeno::Recipe v0.0.3 {
             cmake_args         => [ $cmake_args_spec->@* ],
             syslinks           => [ $syslinks_spec->@* ],
             frameworks         => [ $frameworks_spec->@* ],
+            resources          => [ $resources_spec->@* ],
             top_cflags         => [ $top_cflags_spec->@* ],
             top_cxxflags       => [ $top_cxxflags_spec->@* ],
             top_defines        => [ $top_defines_spec->@* ],
@@ -458,6 +471,7 @@ class Xeno::Recipe v0.0.3 {
             schemes            => [],
             policies           => {},
             options            => {},
+            option_rules       => [],
             versions           => {},
             version_order      => [],
             url_aliases        => {},
@@ -471,6 +485,7 @@ class Xeno::Recipe v0.0.3 {
             cmake_args         => [],
             syslinks           => [],
             frameworks         => [],
+            resources          => [],
             top_cflags         => [],
             top_cxxflags       => [],
             top_defines        => [],
@@ -496,12 +511,29 @@ class Xeno::Recipe v0.0.3 {
                 push @{ $CURRENT_DEF->{authors} }, map { ref($_) eq 'ARRAY' ? @$_ : $_ } @vals if @vals;
                 return @{ $CURRENT_DEF->{authors} };
             };
-            *{"${pkg}::author"}         = *{"${pkg}::authors"};
-            *{"${pkg}::kind"}           = sub ( $v = undef ) { $CURRENT_DEF->{kind}      = $v if defined $v; $CURRENT_DEF->{kind} };
-            *{"${pkg}::github"}         = sub ( $v = undef ) { $CURRENT_DEF->{github}    = $v if defined $v; $CURRENT_DEF->{github} };
-            *{"${pkg}::git_url"}        = sub ( $v = undef ) { $CURRENT_DEF->{git_url}   = $v if defined $v; $CURRENT_DEF->{git_url} };
-            *{"${pkg}::set_sourcedir"}  = sub ( $d = undef ) { $CURRENT_DEF->{sourcedir} = $d if defined $d; $CURRENT_DEF->{sourcedir} };
-            *{"${pkg}::set_policy"}     = sub ( $k,  $v = true ) { $CURRENT_DEF->{policies}{$k} = $v };
+            *{"${pkg}::author"}        = *{"${pkg}::authors"};
+            *{"${pkg}::kind"}          = sub ( $v = undef ) { $CURRENT_DEF->{kind}      = $v if defined $v; $CURRENT_DEF->{kind} };
+            *{"${pkg}::github"}        = sub ( $v = undef ) { $CURRENT_DEF->{github}    = $v if defined $v; $CURRENT_DEF->{github} };
+            *{"${pkg}::git_url"}       = sub ( $v = undef ) { $CURRENT_DEF->{git_url}   = $v if defined $v; $CURRENT_DEF->{git_url} };
+            *{"${pkg}::set_sourcedir"} = sub ( $d = undef ) { $CURRENT_DEF->{sourcedir} = $d if defined $d; $CURRENT_DEF->{sourcedir} };
+            *{"${pkg}::set_policy"}    = sub ( $k, $v = true, @rest ) {
+                my $when;
+                if ( @rest >= 2 && defined $rest[-2] && !ref( $rest[-2] ) && $rest[-2] eq 'when' ) {
+                    $when = pop @rest;
+                    pop @rest;
+                }
+                elsif ( @rest == 1 && ref( $rest[0] ) eq 'HASH' && exists $rest[0]{when} ) {
+                    $when = $rest[0]{when};
+                }
+                if ( defined $when ) {
+                    push @{ $CURRENT_DEF->{on_load} }, sub ($ctx) {
+                        $ctx->set_policy( $k, $v ) if eval_when( $when, $ctx );
+                    };
+                }
+                else {
+                    $CURRENT_DEF->{policies}{$k} = $v;
+                }
+            };
             *{"${pkg}::github_release"} = sub ( $fn, %o ) { return { github_release => $fn, %o } };
             *{"${pkg}::github_archive"} = sub (%o) { return { github_archive => ( $o{tag} // '$(version)' ), strip_components => 1, %o } };
             *{"${pkg}::driver"}         = sub ( $d = undef, @args ) {
@@ -534,6 +566,7 @@ class Xeno::Recipe v0.0.3 {
                 $CURRENT_DEF->{authors}  = [ $b->{authors}->@*, $CURRENT_DEF->{authors}->@* ];
                 $CURRENT_DEF->{policies} = +{ $b->{policies}->%*, $CURRENT_DEF->{policies}->%* };
                 $CURRENT_DEF->{options}{$_} //= $b->{options}{$_} for keys $b->{options}->%*;
+                unshift @{ $CURRENT_DEF->{option_rules} }, $b->{option_rules}->@*;
 
                 for my $v ( $b->{version_order}->@* ) {
                     if ( !exists $CURRENT_DEF->{versions}{$v} ) {
@@ -546,7 +579,7 @@ class Xeno::Recipe v0.0.3 {
                     unshift @{ $CURRENT_DEF->{url_aliases}{$al} }, $b->{url_aliases}{$al}->@*;
                 }
                 for my $k (
-                    qw[prereqs extsources patches cmake_args syslinks frameworks top_cflags top_cxxflags top_defines top_ldflags top_incdirs top_links linkgroups on_load]
+                    qw[prereqs extsources patches cmake_args syslinks frameworks resources top_cflags top_cxxflags top_defines top_ldflags top_incdirs top_links linkgroups on_load]
                 ) {
                     unshift @{ $CURRENT_DEF->{$k} }, $b->{$k}->@*;
                 }
@@ -586,7 +619,8 @@ class Xeno::Recipe v0.0.3 {
                 $norm->{when}        //= $opt_when     if defined $opt_when;
                 $norm->{type}        //= builtin::is_bool( $norm->{default} ) ? 'bool' : 'string';
                 die "Invalid option type '$norm->{type}' for '$opt_name'\n" unless $VALID_OPT_TYPES{ $norm->{type} };
-                $CURRENT_DEF->{options}{$opt_name} = $norm;
+                $CURRENT_DEF->{options}{$opt_name} = $norm                  unless defined $norm->{when} && exists $CURRENT_DEF->{options}{$opt_name};
+                push @{ $CURRENT_DEF->{option_rules} }, [ $opt_name, $norm ];
             };
             *{"${pkg}::add_configs"} = $add_configs;
             *{"${pkg}::add_config"}  = $add_configs;
@@ -694,6 +728,34 @@ class Xeno::Recipe v0.0.3 {
                     push @{ $CURRENT_DEF->{patches} }, { ver_pattern => $ver_pat, constraint => $constraint, spec => $p };
                 }
             };
+            *{"${pkg}::add_resources"} = sub ( $ver_pat, $res_name, $url, @rest ) {
+                die "Resource version pattern must be non-empty\n" unless defined $ver_pat  && $ver_pat  =~ /\S/;
+                die "Resource name must be non-empty\n"            unless defined $res_name && $res_name =~ /\S/;
+                die "Resource URL must be non-empty\n"             unless defined $url      && $url      =~ /\S/;
+                my ( $ref_or_sha, %opts );
+                if ( @rest && defined $rest[0] && !ref( $rest[0] ) && @rest % 2 == 1 ) {
+                    $ref_or_sha = shift @rest;
+                }
+                if ( @rest == 1 && ref( $rest[0] ) eq 'HASH' ) {
+                    %opts = $rest[0]->%*;
+                }
+                elsif (@rest) {
+                    die "Odd number of options in add_resources\n" unless @rest % 2 == 0;
+                    %opts = @rest;
+                }
+                my $constraint = ( $ver_pat eq '*' ) ? undef : Xeno::Version::Constraint->parse($ver_pat);
+                my %spec       = ( name => $res_name, %opts );
+                if ( looks_like_git_url($url) ) {
+                    $spec{git_url} = $url;
+                    $spec{ref} //= $ref_or_sha if defined $ref_or_sha;
+                }
+                else {
+                    $spec{url} = $url;
+                    $spec{sha256}           //= $ref_or_sha if defined $ref_or_sha;
+                    $spec{strip_components} //= 1;
+                }
+                push @{ $CURRENT_DEF->{resources} }, { ver_pattern => $ver_pat, constraint => $constraint, spec => \%spec };
+            };
             my $component = sub ( $cname, %spec ) {
                 die "Component name must match [A-Za-z0-9._+-]+\n" unless defined $cname && $cname =~ /\A[A-Za-z0-9._+-]+\z/;
                 push @{ $CURRENT_DEF->{component_order} }, $cname unless exists $CURRENT_DEF->{components}{$cname};
@@ -787,6 +849,7 @@ class Xeno::Recipe v0.0.3 {
             schemes            => $def->{schemes},
             policies_spec      => $def->{policies},
             options_spec       => $def->{options},
+            option_rules       => ( $def->{option_rules} // [] ),
             versions_spec      => $def->{versions},
             version_order      => $def->{version_order},
             url_aliases        => $def->{url_aliases},
@@ -800,6 +863,7 @@ class Xeno::Recipe v0.0.3 {
             cmake_args_spec    => $def->{cmake_args},
             syslinks_spec      => $def->{syslinks},
             frameworks_spec    => $def->{frameworks},
+            resources_spec     => ( $def->{resources} // [] ),
             top_cflags_spec    => $def->{top_cflags},
             top_cxxflags_spec  => $def->{top_cxxflags},
             top_defines_spec   => $def->{top_defines},
@@ -994,11 +1058,28 @@ class Xeno::Recipe v0.0.3 {
         return $matched[0];
     }
 
+    method effective_options_spec ( $abi = undef, $host_abi = undef ) {
+        my %eff;
+        my $rules = $option_rules->@* ? $option_rules : [ map { [ $_, $options_spec->{$_} ] } sort keys $options_spec->%* ];
+        my $ctx;
+        for my $pair (@$rules) {
+            my ( $k, $meta ) = @$pair;
+            if ( defined $meta->{when} ) {
+                $ctx //= Xeno::Recipe::Context->new( xenofile => $self, abi => $abi // Xeno::ABI->host_abi,
+                    host_abi => $host_abi // Xeno::ABI->host_abi );
+                next unless eval_when( $meta->{when}, $ctx );
+            }
+            $eff{$k} = +{ $meta->%* };
+        }
+        return \%eff;
+    }
+
     method coerce_options ( $user_opts = {}, $abi = undef, $host_abi = undef ) {
         die "coerce_options() expects a HASH ref\n" unless ref($user_opts) eq 'HASH';
+        my $eff_spec = $self->effective_options_spec( $abi, $host_abi );
         my ( %coerced, %explicit );
         my $tmp_ctx;
-        for my ( $k, $meta )( $options_spec->%* ) {
+        for my ( $k, $meta )( $eff_spec->%* ) {
             next unless exists $meta->{default};
             my $t = $meta->{type};
             my $d = $meta->{default};
@@ -1010,7 +1091,7 @@ class Xeno::Recipe v0.0.3 {
             $coerced{$k} = !defined($d) ? undef : $t eq 'bool' ? coerce_bool( $d, $k ) : $t eq 'tristate' ? coerce_tristate( $d, $k ) : $d;
         }
         for my ( $k, $v )( $user_opts->%* ) {
-            if ( !exists $options_spec->{$k} ) {
+            if ( !exists $eff_spec->{$k} ) {
                 if ( $k eq 'build_type' || $k eq 'mode' ) {
                     $coerced{$k}  = "$v";
                     $explicit{$k} = true;
@@ -1028,7 +1109,7 @@ class Xeno::Recipe v0.0.3 {
                 }
                 die "Unknown option '$k' for xenofile '$name'\n";
             }
-            my $meta = $options_spec->{$k};
+            my $meta = $eff_spec->{$k};
             my $t    = $meta->{type};
             my $val;
             if ( $t eq 'bool' ) {
@@ -1089,9 +1170,10 @@ class Xeno::Recipe v0.0.3 {
             return ()                                                                             unless @templates;
             my @expanded;
             for my $tpl (@templates) {
-                my ( $u, $vfn, $ex, $sc )
-                    = ref($tpl) eq 'HASH' ? ( $tpl->{url}, $tpl->{version_fn}, $tpl->{excludes}, $tpl->{strip_components} ) :
-                    ( $tpl, undef, undef, undef );
+                my ( $u, $vfn, $ex, $sc, $subm, $depth )
+                    = ref($tpl) eq 'HASH' ?
+                    ( $tpl->{url}, $tpl->{version_fn}, $tpl->{excludes}, $tpl->{strip_components}, $tpl->{submodules}, $tpl->{depth} ) :
+                    ( $tpl, undef, undef, undef, undef, undef );
                 my $eff_ver = defined($vfn) ? $vfn->( $ver, $ctx ) : $ver;
                 my @urls;
                 if ( ref($u) eq 'CODE' ) {
@@ -1102,12 +1184,24 @@ class Xeno::Recipe v0.0.3 {
                     @urls = ( $u =~ s/\$\((?:version|ver)\)/$eff_ver/gr );
                 }
                 for my $eu (@urls) {
-                    push @expanded, { url => $eu, sha256 => $entry, strip_components => $sc // 1, ( defined $ex ? ( excludes => $ex ) : () ) };
+                    push @expanded,
+                        {
+                        url              => $eu,
+                        sha256           => $entry,
+                        strip_components => $sc // 1,
+                        ( defined $ex    ? ( excludes => $ex )    : () ), ( defined $subm ? ( submodules => $subm ) : () ),
+                        ( defined $depth ? ( depth    => $depth ) : () )
+                        };
                 }
             }
             return () unless @expanded;
             if ( $alias eq 'github' || $alias eq 'git' || looks_like_git_url( $expanded[0]{url} ) ) {
-                return { git_url => $expanded[0]{url}, ref => $entry };
+                return {
+                    git_url => $expanded[0]{url},
+                    ref     => $entry,
+                    ( defined $expanded[0]{submodules} ? ( submodules => $expanded[0]{submodules} ) : () ),
+                    ( defined $expanded[0]{depth}      ? ( depth      => $expanded[0]{depth} )      : () )
+                };
             }
             my @non_git_exp = grep { !looks_like_git_url( $_->{url} ) } @expanded;
             @expanded = @non_git_exp if @non_git_exp;
@@ -1148,6 +1242,21 @@ class Xeno::Recipe v0.0.3 {
             defined $git_url &&
             ( defined $out->{tag} || defined $out->{ref} || defined $out->{commit} || defined $out->{branch} );
         return $out;
+    }
+
+    method resolve_resources ( $ver, $ctx ) {
+        my @out;
+        for my $re ( $resources_spec->@* ) {
+            if ( defined $re->{constraint} ) {
+                next unless $ver !~ /\A#/ && $re->{constraint}->satisfies($ver);
+            }
+            next unless eval_when( $re->{spec}{when}, $ctx );
+            my %rs = $re->{spec}->%*;
+            delete $rs{when};
+            $rs{url} =~ s/\$\((?:version|ver)\)/$ver/g if defined $rs{url};
+            push @out, \%rs;
+        }
+        return \@out;
     }
 
     method resolve_sources ( $ver, $ctx, $state = undef ) {
@@ -1193,10 +1302,10 @@ class Xeno::Recipe v0.0.3 {
         return @out;
     }
 
-    method resolve_patches ( $ver, $ctx ) {
+    method resolve_patches ( $ver, $ctx, $extra = [] ) {
         my @out;
         my $base_dir = defined($file_path) ? dirname($file_path) : undef;
-        for my $pe ( $patches_spec->@* ) {
+        for my $pe ( $patches_spec->@*, ( ref($extra) eq 'ARRAY' ? $extra->@* : () ) ) {
             if ( defined $pe->{constraint} ) {
                 next unless $ver !~ /\A#/ && $pe->{constraint}->satisfies($ver);
             }
@@ -1297,16 +1406,22 @@ class Xeno::Recipe v0.0.3 {
             elsif ( $t eq 'recommends' )    { $ctx->add_recommends( $pr->{spec}, ( $pr->{private} ? ( private => true ) : () ) ) }
             elsif ( $t eq 'conflicts' )     { $ctx->add_conflicts( $pr->{spec} ) }
         }
-        my $patches  = $self->resolve_patches( $ver, $ctx );
-        my $eff_hash = $xeno_hash // '';
-        if ( $patches->@* ) {
-            my @ids = map {
-                join( ':',
-                    defined $_->{sha256} ? $_->{sha256} : defined $_->{url} ? "url:$_->{url}" : defined $_->{path} ? "path:$_->{path}" : '',
-                    ( $_->{reverse} ? 'reverse' : 'forward' ),
-                    ( $_->{strip}  // 1 ),
-                    ( $_->{subdir} // '' ) )
-            } $patches->@*;
+        my $patches   = $self->resolve_patches( $ver, $ctx, [ $ctx->patches ] );
+        my $resources = $self->resolve_resources( $ver, $ctx );
+        my $eff_hash  = $xeno_hash // '';
+        if ( $patches->@* || $resources->@* ) {
+            my @ids = (
+                (
+                    map {
+                        join( ':',
+                            defined $_->{sha256} ? $_->{sha256} : defined $_->{url} ? "url:$_->{url}" : defined $_->{path} ? "path:$_->{path}" : '',
+                            ( $_->{reverse} ? 'reverse' : 'forward' ),
+                            ( $_->{strip}  // 1 ),
+                            ( $_->{subdir} // '' ) )
+                    } $patches->@*
+                ),
+                ( map { join( ':', 'res', $_->{name}, ( $_->{sha256} // $_->{ref} // '' ), ( $_->{url} // $_->{git_url} // '' ) ) } $resources->@* )
+            );
             $eff_hash = sha256_hex( join( "\n", $eff_hash, @ids ) );
         }
         my $eff_driver   = ( $sources->@* && ref( $sources->[0] ) eq 'HASH' && defined $sources->[0]{driver} ) ? $sources->[0]{driver} : $driver;
@@ -1340,6 +1455,7 @@ class Xeno::Recipe v0.0.3 {
             driver_args        => $eff_drv_args,
             sources            => $sources,
             patches            => $patches,
+            resources          => $resources,
             extsources         => \@exts,
             options            => $ctx->options,
             explicit_options   => $ctx->explicit_options,

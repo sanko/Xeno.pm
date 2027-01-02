@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Tool::Python v0.0.3 {
+class Xeno::Tool::Python v0.0.4 {
     use Xeno::Util;
     #
     method python_bin ($ctx) {

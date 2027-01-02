@@ -443,6 +443,14 @@ C<-static> on non-MinGW targets). Takes no parameters.
 Returns C<$ENV{PREFIX}> (or C<'/data/data/com.termux/files/usr'>) when C<is_termux> is true, and C<undef> otherwise.
 Takes no parameters.
 
+=head2 C<ndk_version()>
+
+    my $ndk = $abi->ndk_version;
+
+Detects the Android NDK version string by checking C<$ENV{ANDROID_NDK_VER}>, C<$ENV{ANDROID_NDK_VERSION}>, and then
+C<Pkg.Revision> in C<source.properties> under C<$ENV{ANDROID_NDK_HOME}>, C<$ENV{ANDROID_NDK_ROOT}>,
+C<$ENV{ANDROID_NDK}>, C<$ENV{NDK_ROOT}>, or C<$ENV{NDK_HOME}>. Returns C<undef> if none is found. Takes no parameters.
+
 =head2 C<to_hash()>
 
     my $data = $abi->to_hash;

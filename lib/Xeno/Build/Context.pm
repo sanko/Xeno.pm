@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Build::Context v0.0.3 {
+class Xeno::Build::Context v0.0.4 {
     use Config qw[%Config];
     use Cwd;
     use File::Path qw[make_path remove_tree];
@@ -33,6 +33,7 @@ class Xeno::Build::Context v0.0.3 {
     field $policies   : param = {};
     field $driver     : param : reader = undef;
     field $source     : param : reader = undef;
+    field $resources  : param = {};
     field $cflags       = [];
     field $cxxflags     = [];
     field $defines      = [];
@@ -95,6 +96,9 @@ class Xeno::Build::Context v0.0.3 {
     method policies ()    { +{ $policies->%* } }
     method policy ($k)    { $policies->{$k} }
     method link_groups () { $link_groups->@* }
+    method resources ()   { +{ $resources->%* } }
+    method resource_dir ($name) { $resources->{$name} }
+    method resourcefile ($name) { $resources->{$name} }
 
     method receipt_env () {
         +{  map {
@@ -120,6 +124,11 @@ class Xeno::Build::Context v0.0.3 {
     method syslinks () { $syslinks->@* }
     method deps ()     { $deps->@* }
     method tools ()    { $tools->@* }
+
+    method toolchain ($name) {
+        return $abi->ndk_info if defined $name && lc($name) eq 'ndk';
+        return undef;
+    }
 
     method set_env ( $k, $v ) {
         $env->{$k} = $v;
@@ -153,6 +162,23 @@ class Xeno::Build::Context v0.0.3 {
         my $first = $deps->[0];
         return @{$deps} > 1 ? $first->combine( @{$deps}[ 1 .. $#$deps ] ) : $first;
     }
+
+    method library_deps ( $pkg_name = undef ) {
+        return $self->deps unless defined $pkg_name;
+        my $root      = $self->dep($pkg_name) // return ();
+        my %by_digest = map { defined( $_->digest ) ? ( $_->digest => $_ ) : () } $deps->@*;
+        my ( %seen, @queue, @out );
+        $seen{ $root->digest } = true if defined $root->digest;
+        @queue = $root->dependencies;
+        while ( my $entry = shift @queue ) {
+            my $dig = ref($entry) eq 'HASH' ? ( $entry->{digest} // $entry->{id} ) : $entry;
+            next unless defined $dig && $dig ne '' && !$seen{$dig}++;
+            my $r = $by_digest{$dig} // next;
+            push @out,   $r;
+            push @queue, $r->dependencies;
+        }
+        return @out;
+    }
     method cflags ()       { $cflags->@* }
     method cxxflags ()     { $cxxflags->@* }
     method defines ()      { $defines->@* }
@@ -164,6 +190,7 @@ class Xeno::Build::Context v0.0.3 {
     method bin_dirs ()     { $bin_dirs->@* }
     method shared_libs ()  { $shared_libs->@* }
     method static_libs ()  { $static_libs->@* }
+    method ndk_version ()  { $abi->ndk_version }
     method add_cflags       (@v) { push @$cflags,       @v; }
     method add_cxxflags     (@v) { push @$cxxflags,     @v; }
     method add_cxflags      (@v) { push @$cflags,       @v; push @$cxxflags, @v; }
@@ -314,6 +341,17 @@ class Xeno::Build::Context v0.0.3 {
         my $b   = $builder // Xeno::Build->new( cmd_runner => $cmd_runner );
         my $ctx = %opts ? $self->_with_driver_opts(%opts) : $self;
         return $b->run_driver( 'cmake', $ctx, $configs, %opts );
+    }
+
+    method xmake_install ( $configs = [], %opts ) {
+        if ( !ref($configs) && defined($configs) ) {
+            %opts    = ( $configs, %opts );
+            $configs = delete $opts{configs} // [];
+        }
+        require Xeno::Build;
+        my $b   = $builder // Xeno::Build->new( cmd_runner => $cmd_runner );
+        my $ctx = %opts ? $self->_with_driver_opts(%opts) : $self;
+        return $b->run_driver( 'xmake', $ctx, $configs, %opts );
     }
 
     method run_driver ( $driver_name, $driver_args = undef, %opts ) {
@@ -629,9 +667,25 @@ class Xeno::Build::Context v0.0.3 {
             $target = $cand if -e $cand;
         }
         my $content = Xeno::Util::read_bytes($target);
-        my $re      = $opts{plain}         ? qr/\Q$pattern\E/                     : ( ref($pattern) eq 'Regexp' ? $pattern : qr/$pattern/ );
-        my $global  = exists $opts{global} ? $opts{global}                        : true;
-        my $count   = $global              ? ( $content =~ s/$re/$replacement/g ) : ( $content =~ s/$re/$replacement/ );
+        my $re      = $opts{plain}         ? qr/\Q$pattern\E/ : ( ref($pattern) eq 'Regexp' ? $pattern : qr/$pattern/ );
+        my $global  = exists $opts{global} ? $opts{global}    : true;
+        my $count;
+        if ( ref($replacement) eq 'CODE' ) {
+            $count = $global ? ( $content =~ s/$re/$replacement->()/ge ) : ( $content =~ s/$re/$replacement->()/e );
+        }
+        elsif ( !$opts{plain} && defined $replacement && $replacement =~ /\$(?:[1-9]|&)/ ) {
+            my $expand = sub (@caps) {
+                return $replacement =~ s{\$([1-9]|&)}{
+                        my $k = $1;
+                        $k eq '&' ? ( $caps[0] // '' ) : ( $caps[$k] // '' )
+                    }ger;
+            };
+            $count = $global ? ( $content =~ s/$re/$expand->( $&, $1, $2, $3, $4, $5, $6, $7, $8, $9 )/ge ) :
+                ( $content =~ s/$re/$expand->( $&, $1, $2, $3, $4, $5, $6, $7, $8, $9 )/e );
+        }
+        else {
+            $count = $global ? ( $content =~ s/$re/$replacement/g ) : ( $content =~ s/$re/$replacement/ );
+        }
         Xeno::Util::write_bytes( $target, $content ) if $count;
         return $count ? $count : 0;
     }

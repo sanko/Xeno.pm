@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Alien v0.0.3 {
+class Xeno::Alien v0.0.4 {
     use builtin qw[blessed];
     use Xeno;
     use Xeno::ABI;

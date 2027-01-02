@@ -29,8 +29,8 @@ Xeno::Probe - Read-only host and sysroot package detection (pkg-config, CMake, A
 C<Xeno::Probe> checks what's already installed on your machine (or inside a cross-compilation C<sysroot>) without
 modifying anything. It knows how to parse C<.pc> files directly in Perl (no C<pkg-config> binary required), find
 C<*Config.cmake> / C<*ConfigVersion.cmake> packages (with an optional C<cmake --find-package> fallback), inspect
-installed C<Alien::*> modules, locate executables on C<PATH>, and scan raw header/library directories across Linux
-multiarch, Homebrew, BSD X11, Termux, MinGW, and Windows layouts.
+installed C<Alien::*> modules, locate executables on C<PATH>, and scan raw header/library directory layouts across
+Linux multiarch, Homebrew, BSD X11, FreeBSD/DragonFly C<libdata/pkgconfig>, Termux, MinGW, and Windows.
 
 When C<target_abi> is a cross target without a C<sysroot>, probes return C<undef> right away so host libraries never
 leak into a cross build.
@@ -43,7 +43,7 @@ leak into a cross build.
         target_abi        => $target_abi,
         host_abi          => $host_abi,
         pkgconfig_dirs    => ['/custom/lib/pkgconfig'],
-        run_version_probe => false,
+        run_version_probe => false
     );
 
 Creates a probe instance. All parameters are optional.
@@ -175,6 +175,9 @@ Searches C<PATH> (or sysroot bin dirs / Termux prefix) for executable C<$name> (
 Windows/Cygwin/MSYS) and optionally runs C<--version> to grab a version string. Returns a C<binary> system
 L<Xeno::Receipt> or C<undef>.
 
+On native Windows, when probing C<'pkg-config'>, Strawberry Perl's pure-Perl C<pkg-config.bat> wrapper is skipped so
+Meson/CMake builds don't reuse a broken shim (real C<pkg-config.exe> binaries are still reused).
+
 Expected parameters:
 
 =over
@@ -192,7 +195,7 @@ Expected parameters:
     my $receipt = $probe->probe_system(
         'zlib',
         includes => ['zlib.h'],
-        links    => ['z'],
+        links    => ['z']
     );
 
 Directly checks whether every listed header exists in the include search paths and whether matching shared or static

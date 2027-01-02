@@ -76,6 +76,8 @@ C<is_static()>, C<is_termux()>, and C<is_debug()>.
 =item C<is_plat( @plats )>, C<is_arch( @archs )>, C<is_subhost( @hosts )> - Match target OS/arch or build host
 (including subhosts like C<'msys'> and C<'cygwin'>).
 
+=item C<ndk_version()> - Detects the Android NDK version string via L<Xeno::ABI/ndk_version>.
+
 =back
 
 =head2 Option Helpers
@@ -137,6 +139,24 @@ C<add_env( $k, @vals )>.
 
 =item Dynamic source helpers (for C<on_source>, returning C<$self>): C<add_urls( @args )>, C<add_versions( @args )>,
 and C<add_version( @args )>.
+
+=back
+
+=head2 Patch & Probe Helpers
+
+=over
+
+=item C<patches()> - Returns the list of dynamic patch entries queued via C<add_patches()>. Takes no parameters.
+
+=item C<add_patches( $ver_pattern, @entries, %opts )> - Dynamically queues patches (for example inside C<on_load>)
+using the same syntax and options as L<Xeno::Recipe/add_patches> (C<strip>, C<when>, C<reverse>, C<sha256>, C<format>,
+C<archive>, and C<subdir>). Entries are merged by L<Xeno::Recipe/resolve_patches> and folded into C<xeno_hash>. Returns
+C<$self>.
+
+=item C<find_package( $spec_or_str, %opts )> - Runs a read-only L<Xeno::Probe> lookup (handy inside C<on_fetch>, e.g.
+C<< $ctx->find_package('pkgconfig::libbrotlidec') >>) and returns a L<Xeno::Receipt> or C<undef>. Accepts optional
+C<abi>, C<host_abi>, C<kind>, C<pkgconfig_dirs>, C<cmake_dirs>, C<include_dirs>, C<lib_dirs>, C<bin_dirs>, and
+C<allow_unverified_options>.
 
 =back
 

@@ -166,7 +166,9 @@ Expected parameters:
     my $hit = $resolver->probe_satisfied( $spec, $abi );
 
 Checks whether C<$spec> is already satisfied by the store first, or (unless C<no_system> is set) by a direct system
-probe, a xenofile's read-only C<extsources>, or its C<fetch_hook>. Returns a L<Xeno::Receipt> or C<undef>.
+probe, a xenofile's read-only C<extsources>, or its C<fetch_hook>. An C<on_fetch> hook may return either a metadata
+hashref or a L<Xeno::Receipt> directly (whose C<name> is normalized to C<< $spec->name >>). Returns a L<Xeno::Receipt>
+or C<undef>.
 
 Expected parameters:
 
@@ -210,7 +212,7 @@ Expected parameters:
     my @groups = $resolver->search( ['sdl*', 'xrepo::fmt'], all => true );
 
 Runs one or more search queries against xenofiles and/or explicit C<provider::query> providers. When C<all> is true (or
-denofiles returned nothing), also queries C<fallback_providers>. Returns a list of C<< { query => $q, results => \@hits
+zenofiles returned nothing), also queries C<fallback_providers>. Returns a list of C<< { query => $q, results => \@hits
 } >> hashrefs.
 
 Expected parameters:

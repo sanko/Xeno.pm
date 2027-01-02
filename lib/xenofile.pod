@@ -96,7 +96,10 @@ L<Xeno::CLI>:
 =item C<--abi>, C<--plat>, C<--arch>, C<--linkage>, C<--no-system>, C<--color> / C<--no-color> - Hoisted as global
 L<Xeno::CLI> options.
 
-=item Everything else (C<--dry-run>, C<--force>, C<--menu>, C<-k>, C<-t>, C<--with>, C<--without>, C<--json>, C<--skip-unsupported>, etc.)
+=item C<--skip-unsupported> - Exits C<0> with a C<SKIP:> line if the package doesn't support the current host/target
+(matching unsupported C<on_check> failures, no matching version, or no matching C<urls>).
+
+=item Everything else (C<--dry-run>, C<--force>, C<--menu>, C<-k>, C<-t>, C<--with>, C<--without>, C<--json>, etc.)
 is forwarded straight to the selected subcommand.
 
 =back

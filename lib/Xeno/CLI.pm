@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::CLI v0.0.3 {
+class Xeno::CLI v0.0.4 {
     use Encode;
     use Getopt::Long   qw[GetOptionsFromArray :config no_auto_abbrev no_ignore_case pass_through];
     use File::Basename qw[basename];
@@ -878,8 +878,8 @@ class Xeno::CLI v0.0.3 {
         if ( $menu && $ux->is_interactive && @specs == 1 ) {
             my $root_key  = ( $plan->{roots} // [] )->[0];
             my $root_node = defined($root_key) ? $plan->{nodes}{$root_key} : undef;
-            if ( defined($root_node) && defined $root_node->{xeno} && %{ $root_node->{xeno}->options_spec } ) {
-                my $ospec = $root_node->{xeno}->options_spec;
+            if ( defined($root_node) && defined $root_node->{xenofile} && %{ $root_node->{xenofile}->options_spec } ) {
+                my $ospec = $root_node->{xenofile}->options_spec;
                 my @tree_items;
                 for my $k ( sort keys %$ospec ) {
                     my $meta = $ospec->{$k};
@@ -1819,7 +1819,7 @@ class Xeno::CLI v0.0.3 {
         $driver  //= ( defined $github ? 'cmake' : 'custom' );
         $version //= '1.0.0';
         if ( !defined $out_file ) {
-            if ( -d './xenofilexenofiles' ) {
+            if ( -d './xenofiles' ) {
                 my $shard = Xeno::Recipe->shard_for($name);
                 $out_file = File::Spec->catfile( 'xenofiles', $shard, $name, 'xenofile.pl' );
             }

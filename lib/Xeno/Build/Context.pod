@@ -13,7 +13,7 @@ Xeno::Build::Context - Build, install, and test context passed to xenofile hooks
 
         my @cfg = (
             '-DBUILD_SHARED_LIBS=' . ( $ctx->is_shared ? 'ON' : 'OFF' ),
-            ( $ctx->option('tls') ? '-DENABLE_TLS=ON' : '-DENABLE_TLS=OFF' ),
+            ( $ctx->option('tls') ? '-DENABLE_TLS=ON' : '-DENABLE_TLS=OFF' )
         );
         $ctx->cmake_install(\@cfg);
     };
@@ -24,7 +24,7 @@ Xeno::Build::Context - Build, install, and test context passed to xenofile hooks
                 #include <zlib.h>
                 int main(void) { return zlibVersion() ? 0 : 1; }
                 C
-            run => true,
+            run => false
         );
     };
 
@@ -33,8 +33,8 @@ Xeno::Build::Context - Build, install, and test context passed to xenofile hooks
 Whenever a xenofile's C<on_download>, C<on_prepare>, C<on_configure>, C<on_install>, or C<on_test> hook runs, Xeno
 hands it a C<Xeno::Build::Context> as C<$ctx>. It bundles up everything you need inside a sandboxed build: target and
 host ABIs, resolved options and policies, directory paths, dependencies, tools, driver shortcuts (C<cmake_install>,
-C<meson_install>, C<autotools_install>), command runners, file helpers, receipt metadata setters, and C/C++
-compile/link snippet testers.
+C<meson_install>, C<autotools_install>), C<xmake_install>, command runners, file helpers, receipt metadata setters, and
+C/C++ compile/link snippet testers.
 
 =head1 METHODS
 
@@ -145,6 +145,8 @@ C<'apple'>, C<'bsd'>, or C<'posix'>).
 =item C<is_subhost( @hosts )> - Checks the build host (including subhosts like C<'msys'> or C<'cygwin'>) via
 L<Xeno::Util/is_subhost>.
 
+=item C<ndk_version()> - Detects the Android NDK version string via L<Xeno::ABI/ndk_version>.
+
 =back
 
 =head2 Options, Policies & Environment
@@ -190,6 +192,8 @@ L<Xeno::Util/is_subhost>.
 =item C<dep( $pkg_name )> - Looks up a dependency receipt by exact name (required string), returning C<undef> if absent.
 
 =item C<dep_closure()> - Combines all dependency receipts into a single L<Xeno::Receipt> (or returns C<undef> if there are no deps). Takes no parameters.
+
+=item C<library_deps( $pkg_name )> - Returns transitive dependency L<Xeno::Receipt> objects reachable from C<$pkg_name> in BFS order (walking each receipt's C<dependencies> digests against C<deps>). If C<$pkg_name> is omitted, returns C<deps()>.
 
 =item C<tools()> - Returns the list of host build-tool L<Xeno::Receipt> objects. Takes no parameters.
 
@@ -312,6 +316,23 @@ Expected parameters:
 
 =back
 
+=head2 C<xmake_install( $configs, %opts )>
+
+    $ctx->xmake_install( { enable_tools => true } );
+
+Same shorthand pattern as C<cmake_install()>, invoking the C<xmake> driver. Hashrefs are serialized to C<--key=value>
+flags (with booleans formatted as C<y>/C<n>).
+
+Expected parameters:
+
+=over
+
+=item C<$configs> - Optional arrayref, hashref, coderef, or string of extra xmake arguments. Defaults to C<[]>.
+
+=item C<%opts> - Optional driver options forwarded to L<Xeno::Tool::Xmake>.
+
+=back
+
 =head2 C<run_in( $dir, @cmd )>
 
     $ctx->run_in( $ctx->src_dir, 'python3', 'configure.py' );
@@ -362,12 +383,12 @@ Expected parameters:
 
     $ctx->check_csnippets(
         'int main(void) { return 0; }',
-        run => true,
+        run => true
     );
 
     $ctx->check_csnippets(
         { header_ok => "#include <foo.h>\nint main(void){return 0;}\n" },
-        compile_only => true,
+        compile_only => false
     );
 
 Compiles (and by default links) one or more C test snippets against the staged package and its dependencies using
@@ -538,7 +559,8 @@ Expected parameters:
 =head2 C<replace_in_file( $file, $pattern, $replacement, %opts )>
 
     my $n = $ctx->replace_in_file( 'Makefile', '-O2', '-O3', plain => true );
-    $ctx->replace_in_file( 'CMakeLists.txt', qr/cmake_minimum_required\([^)]+\)/, 'cmake_minimum_required(VERSION 3.16)' );
+    $ctx->replace_in_file( 'freetype2.pc', qr/-lfreetype(\r?\n)/, '-lfreetyped$1' );
+    $ctx->replace_in_file( 'CMakeLists.txt', qr/foo(\d+)/, sub { 'bar' . ( $1 + 1 ) } );
 
 Reads C<$file> (falling back to C<< <src_dir>/$file >> if relative and not found as-is), runs a substitution, writes
 the file back only if something changed, and returns the replacement count.
@@ -551,9 +573,10 @@ Expected parameters:
 
 =item C<$pattern> - Required plain string or compiled C<Regexp>.
 
-=item C<$replacement> - Required replacement string.
+=item C<$replacement> - Required replacement string or coderef. When C<plain> is false, string replacements expand C<$1>–C<$9> and C<$&> match backreferences.
 
-=item C<plain> - Optional boolean; when true, escapes C<$pattern> with C<quotemeta> instead of treating it as a regex. Defaults to false.
+=item C<plain> - Optional boolean; when true, escapes C<$pattern> with C<quotemeta> instead of treating it as a regex
+and skips backreference expansion. Defaults to false.
 
 =item C<global> - Optional boolean; when true, replaces all occurrences (C</s>/C<g>). Defaults to true.
 

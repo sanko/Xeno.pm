@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Repo v0.0.3 {
+class Xeno::Repo v0.0.4 {
     use File::Basename qw[basename];
     use File::Path qw[make_path remove_tree];
     use File::Spec;
@@ -77,7 +77,7 @@ class Xeno::Repo v0.0.3 {
             my @dirs;
             if ($use_default_paths) {
                 my $sep = Xeno::Util::is_windows_os($^O) ? ';' : ':';
-                push @dirs, grep { $_ ne '' } split( /\Q$sep\E/, $ENV{XENO_RECIPES} // '' );
+                push @dirs, grep { $_ ne '' } split( /\Q$sep\E/, $ENV{XENO_FILES} // '' );
                 push @dirs, './xenofiles';
             }
             $local_dirs = \@dirs;
@@ -187,7 +187,22 @@ class Xeno::Repo v0.0.3 {
                 remove_tree($dir);
                 return $self->sync_repo( $entry, %opts );
             }
-            _run_git_checked( "git pull failed for repository '$entry->{name}'", $git_bin, '-C', $git_dir, 'pull', '--quiet', '--ff-only' );
+            my $pulled = eval {
+                _run_git_checked( "git pull failed for repository '$entry->{name}'", $git_bin, '-C', $git_dir, 'pull', '--quiet', '--ff-only' );
+                1;
+            };
+            if ( !$pulled ) {
+                my $err = $@;
+                if ( !defined $entry->{rev} ) {
+                    my $branch = $entry->{branch} // 'main';
+                    _run_git_checked( "git fetch failed for repository '$entry->{name}'",
+                        $git_bin, '-C', $git_dir, 'fetch', '--quiet', '--depth=1', 'origin', $branch );
+                    _run_git_checked( "git reset failed for repository '$entry->{name}'", $git_bin, '-C', $git_dir, 'reset', '--hard', 'FETCH_HEAD' );
+                }
+                else {
+                    die $err;
+                }
+            }
         }
         if ( defined $entry->{rev} && !$offline && !$opts{offline} ) {
             eval { _run_git_checked( '', $git_bin, '-C', $git_dir, 'fetch', '--quiet', '--depth=1', 'origin', $entry->{rev} ) };
@@ -326,8 +341,8 @@ class Xeno::Repo v0.0.3 {
                         warn "Warning: failed to update repo '$entry->{name}': $@";
                 }
                 if ( -d $dir ) {
-                    my $sub_recipes = File::Spec->catdir( $dir, 'recipes' );
-                    my $root        = -d $sub_recipes ? $sub_recipes : $dir;
+                    my $sub_xenofiles = File::Spec->catdir( $dir, 'xenofiles' );
+                    my $root          = -d $sub_xenofiles ? $sub_xenofiles : $dir;
                     for my $path (
                         File::Spec->catfile( $root, $shard, $pkg, 'xenofile.pl' ),
                         File::Spec->catfile( $root, $shard, $pkg, "$pkg.pl" ),

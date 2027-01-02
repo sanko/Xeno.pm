@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Build v0.0.3 {
+class Xeno::Build v0.0.4 {
     use Config qw[%Config];
     use Digest::SHA;
     use File::Basename qw[basename dirname];
@@ -109,6 +109,22 @@ class Xeno::Build v0.0.3 {
         if (@cmake_dirs) {
             my @cur = defined( $env{CMAKE_PREFIX_PATH} ) && $env{CMAKE_PREFIX_PATH} ne '' ? split( /\Q$host_sep\E/, $env{CMAKE_PREFIX_PATH} ) : ();
             $env{CMAKE_PREFIX_PATH} = join( $host_sep, Xeno::Util::dedup_first( @cmake_dirs, @cur ) );
+        }
+        my @sys_pc_dirs;
+        if ( !$abi->is_cross( Xeno::ABI->host_abi ) && !$abi->is_windows ) {
+            if ( $host_os eq 'freebsd' || $host_os eq 'dragonfly' ) {
+                @sys_pc_dirs = grep { -d $_ } qw[/usr/local/libdata/pkgconfig /usr/libdata/pkgconfig];
+            }
+            elsif ( $host_os eq 'openbsd' ) {
+                @sys_pc_dirs = grep { -d $_ } qw[/usr/local/lib/pkgconfig /usr/lib/pkgconfig /usr/X11R6/lib/pkgconfig /usr/X11R6/share/pkgconfig];
+            }
+            elsif ( $host_os eq 'netbsd' ) {
+                @sys_pc_dirs = grep { -d $_ } qw[/usr/pkg/lib/pkgconfig /usr/X11R7/lib/pkgconfig /usr/lib/pkgconfig];
+            }
+        }
+        if ( @pc_dirs || @sys_pc_dirs ) {
+            my @cur = defined( $env{PKG_CONFIG_PATH} ) && $env{PKG_CONFIG_PATH} ne '' ? split( /\Q$host_sep\E/, $env{PKG_CONFIG_PATH} ) : ();
+            $env{PKG_CONFIG_PATH} = join( $host_sep, Xeno::Util::dedup_first( @pc_dirs, @cur, @sys_pc_dirs ) );
         }
         return \%env;
     }
@@ -545,6 +561,34 @@ class Xeno::Build v0.0.3 {
                 }
             }
         }
+        my %resource_dirs;
+        my $resources = $node->{resources} // $eval->{resources} // [];
+        if (@$resources) {
+            $on_event->( 'log', $node, 'fetching resources...' ) if $on_event;
+            for my $res (@$resources) {
+                my $rdir = File::Spec->catdir( $work->{root}, 'resources', $res->{name} );
+                Xeno::Util::ensure_dir($rdir);
+                if ( defined $res->{git_url} ) {
+                    $fetcher->checkout_git(
+                        $res->{git_url}, $rdir,
+                        ref        => $res->{ref},
+                        depth      => $res->{depth}      // 1,
+                        submodules => $res->{submodules} // true
+                    );
+                }
+                elsif ( defined $res->{url} ) {
+                    $fetcher->fetch_and_extract(
+                        $res->{url}, $rdir,
+                        sha256           => $res->{sha256},
+                        filename         => $res->{filename},
+                        strip_components => $res->{strip_components} // 1,
+                        format           => $res->{format},
+                        excludes         => $res->{excludes}
+                    );
+                }
+                $resource_dirs{ $res->{name} } = $rdir;
+            }
+        }
         my $first_src       = $acquired_src        // ( $node->{sources} // [] )->[0];
         my $eff_driver      = $eval->{driver}      // $xenofile->driver;
         my $eff_driver_args = $eval->{driver_args} // $xenofile->driver_args;
@@ -585,7 +629,8 @@ class Xeno::Build v0.0.3 {
             receipt_env => $eval->{env} // {},
             pathenvs    => $node->{pathenvs} // $eval->{pathenvs} // {},
             driver      => $eff_driver,
-            source      => $first_src
+            source      => $first_src,
+            resources   => \%resource_dirs
         );
         $ctx->add_cflags( ( $eval->{cflags}             // [] )->@* ) if ( $eval->{cflags}       // [] )->@*;
         $ctx->add_cxxflags( ( $eval->{cxxflags}         // [] )->@* ) if ( $eval->{cxxflags}     // [] )->@*;
@@ -668,6 +713,12 @@ class Xeno::Build v0.0.3 {
                 $resolved_env{$ek} = $ev;
             }
         }
+        my @resolved_bin
+            = Xeno::Util::dedup_first( grep {defined} map { _resolve_stage_path( $work->{stage}, $_ ) } $ctx->bin_dirs, $scanned->{bin_dirs}->@* );
+        my @resolved_inc = Xeno::Util::dedup_first( grep {defined} map { _resolve_stage_path( $work->{stage}, $_ ) } $ctx->include_dirs,
+            $scanned->{include_dirs}->@* );
+        my @resolved_lib
+            = Xeno::Util::dedup_first( grep {defined} map { _resolve_stage_path( $work->{stage}, $_ ) } $ctx->lib_dirs, $scanned->{lib_dirs}->@* );
         my @explicit_libs = ( ( $eval->{explicit_libs} // [] )->@*, $ctx->libs );
         my @base_libs     = @explicit_libs ? @explicit_libs : $scanned->{libs}->@*;
         my @sys_libs      = ( ( $eval->{syslinks} // [] )->@*, $ctx->syslinks );
@@ -684,11 +735,14 @@ class Xeno::Build v0.0.3 {
             xeno_hash         => $eff_xeno_hash,
             commit            => $commit,
             prefix            => $work->{stage},
-            bin_dirs          => [ Xeno::Util::dedup_first( $ctx->bin_dirs,     $scanned->{bin_dirs}->@* ) ],
-            include_dirs      => [ Xeno::Util::dedup_first( $ctx->include_dirs, $scanned->{include_dirs}->@* ) ],
-            lib_dirs          => [ Xeno::Util::dedup_first( $ctx->lib_dirs,     $scanned->{lib_dirs}->@* ) ],
+            bin_dirs          => \@resolved_bin,
+            include_dirs      => \@resolved_inc,
+            lib_dirs          => \@resolved_lib,
             pkgconfig_dirs    => $scanned->{pkgconfig_dirs},
             cmake_prefix_dirs => $scanned->{cmake_prefix_dirs},
+            bin_dirs          => \@resolved_bin,
+            include_dirs      => \@resolved_inc,
+            lib_dirs          => \@resolved_lib,
             cflags            => [ Xeno::Util::dedup_first( ( $eval->{cflags} // [] )->@*, $ctx->cflags ) ],
             defines           => [ Xeno::Util::dedup_first( ( $eval->{defines} // [] )->@*, $ctx->defines ) ],
             ldflags           => [ Xeno::Util::dedup_first( ( $eval->{ldflags} // [] )->@*, $ctx->ldflags ) ],
@@ -702,6 +756,7 @@ class Xeno::Build v0.0.3 {
             env               => \%resolved_env,
             components        => $node->{components} // $eval->{components} // {}
         );
+
         if ( defined $xenofile->test_hook && !$opts{skip_test} ) {
             $on_event->( 'log', $node, 'running test verification...' ) if $on_event;
             my $test_ctx = Xeno::Build::Context->new(
@@ -728,7 +783,8 @@ class Xeno::Build v0.0.3 {
                 receipt     => $draft,
                 driver      => $eff_driver,
                 source      => $first_src,
-                strict_test => ( $opts{strict_test} // false )
+                strict_test => ( $opts{strict_test} // false ),
+                resources   => \%resource_dirs
             );
             my $test_ok = eval { $xenofile->test_hook->($test_ctx); 1 };
             die $@ . $fail_hint->( 'test', $@ ) unless $test_ok;
@@ -905,7 +961,7 @@ class Xeno::Build v0.0.3 {
                                 close $rh;
                                 my $res_r = eval {
                                     my @dep_r  = _collect_dep_receipts( $key, $plan, \%receipts );
-                                    my @tool_r = map { $receipts{ $_->{key} } } grep { $_->{role} eq 'tool' } ( $node->{edges} // [] )->@*;
+                                    my @tool_r = _collect_tool_receipts( $key, $plan, \%receipts );
                                     if ( $node->{action} eq 'provider_install' ) {
                                         die "No provider_installer configured for '$node->{provider}::$node->{name}'\n"
                                             unless defined $provider_installer;

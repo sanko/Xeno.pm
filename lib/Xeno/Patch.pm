@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Patch v0.0.3 {
+class Xeno::Patch v0.0.4 {
     use File::Basename qw[dirname];
     use File::Path qw[make_path];
     use File::Spec;

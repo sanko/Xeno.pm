@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Recipe::Context v0.0.3 {
+class Xeno::Recipe::Context v0.0.4 {
     use Config qw[%Config];
     use File::Basename;
     use File::Spec;
@@ -9,12 +9,13 @@ class Xeno::Recipe::Context v0.0.3 {
     use Xeno::Spec;
     use Xeno::Util;
     #
-    field $abi              : param : reader;
-    field $host_abi         : param : reader = undef;
-    field $version          : param : reader = undef;
-    field $source           : param : reader = undef;
-    field $xenofile         : param : reader = undef;
-    field $options          : param = {};
+    field $abi      : param : reader;
+    field $host_abi : param : reader = undef;
+    field $version  : param : reader = undef;
+    field $source   : param : reader = undef;
+    field $xenofile : param : reader = undef;
+    field $options  : param = {};
+    field $patches = [];
     field $explicit_options : param = {};
     field $env              : param = undef;
     field $cmd_runner       : param : reader = undef;
@@ -129,6 +130,8 @@ class Xeno::Recipe::Context v0.0.3 {
     method policies ()            { +{ $policies->%* } }
     method policy ($name)         { $policies->{$name} }
     method link_groups ()         { $link_groups->@* }
+    method patches ()             { $patches->@* }
+    method ndk_version ()         { $abi->ndk_version }
 
     method receipt_env () {
         +{  map {
@@ -206,6 +209,35 @@ class Xeno::Recipe::Context v0.0.3 {
         } @specs;
         return ( \@out, $private );
     }
+    my sub _looks_like_url ($s) {
+        return defined($s) && !ref($s) && $s =~ m{\A(?:https?|ftp|file)://}i;
+    }
+    my sub _parse_patch_specs (@list) {
+        my @out;
+        my $i = 0;
+        while ( $i < @list ) {
+            my $e = $list[$i];
+            if ( ref($e) eq 'ARRAY' ) {
+                push @out, _parse_patch_specs( $e->@* );
+                $i++;
+                next;
+            }
+            if ( ref($e) eq 'HASH' ) {
+                push @out, { $e->%* };
+                $i++;
+                next;
+            }
+            if ( defined $e && !ref($e) && $e =~ /\S/ ) {
+                my %p = _looks_like_url($e) ? ( url => $e ) : ( path => $e );
+                if ( $i + 1 < @list && defined $list[ $i + 1 ] && !ref( $list[ $i + 1 ] ) && $list[ $i + 1 ] =~ /\A[0-9a-fA-F]{64}\z/ ) {
+                    $p{sha256} = $list[ ++$i ];
+                }
+                push @out, \%p;
+            }
+            $i++;
+        }
+        return @out;
+    }
 
     method add_requires (@args) {
         my ( $specs, $private ) = parse_dep_args(@args);
@@ -265,6 +297,36 @@ class Xeno::Recipe::Context v0.0.3 {
     method add_versions (@args) { push @$source_vers, \@args; $self }
     method add_version  (@args) { push @$source_vers, \@args; $self }
 
+    method add_patches ( $ver_pat, @args ) {
+        die "Patch version pattern must be non-empty\n" unless defined $ver_pat && $ver_pat =~ /\S/;
+        my %opts;
+        if ( @args && ref( $args[-1] ) eq 'HASH' && !grep { exists $args[-1]{$_} } qw[path url content] ) {
+            %opts = %{ pop @args };
+        }
+        my %known = map { $_ => 1 } qw[strip when reverse sha256 format archive subdir];
+        while ( @args >= 2 && defined $args[-2] && !ref( $args[-2] ) && $known{ $args[-2] } ) {
+            my $value = pop @args;
+            my $key   = pop @args;
+            $opts{$key} = $value;
+        }
+        require Xeno::Version::Constraint;
+        my $constraint = ( $ver_pat eq '*' ) ? undef : Xeno::Version::Constraint->parse($ver_pat);
+        my @specs      = _parse_patch_specs(@args);
+        die "Patch directive for '$ver_pat' has no patch entries\n" unless @specs;
+        for my $p (@specs) {
+            $p->{strip} //= $opts{strip} // 1;
+            $p->{when}  //= $opts{when};
+            $p->{subdir} = $opts{subdir} if !defined $p->{subdir} && defined $opts{subdir};
+            for my $flag (qw[reverse archive format]) {
+                $p->{$flag} = $opts{$flag} if !exists $p->{$flag} && defined $opts{$flag};
+            }
+            $p->{sha256} //= $opts{sha256} if defined $opts{sha256};
+            die "Patch entry requires 'url', 'path', or 'content'\n" unless defined( $p->{url} ) || defined( $p->{path} ) || defined( $p->{content} );
+            push @$patches, { ver_pattern => $ver_pat, constraint => $constraint, spec => $p };
+        }
+        return $self;
+    }
+
     method add_pathenv ( $k, @dirs ) {
         return $self unless defined $k && $k ne '' && @dirs;
         my @cur = ref( $receipt_env->{$k} ) eq 'ARRAY' ? $receipt_env->{$k}->@* : ();
@@ -306,6 +368,11 @@ class Xeno::Recipe::Context v0.0.3 {
     method deps ()  { $deps->@* }
     method tools () { $tools->@* }
 
+    method toolchain ($name) {
+        return $abi->ndk_info if defined $name && lc($name) eq 'ndk';
+        return undef;
+    }
+
     method tool ($tool_name) {
         for my $t ( $tools->@* ) {
             return $t if $t->name eq $tool_name;
@@ -334,6 +401,24 @@ class Xeno::Recipe::Context v0.0.3 {
             return true if defined( $self->tool($n) ) || defined( $self->find_tool($n) );
         }
         return false;
+    }
+
+    method find_package ( $spec_or_str, %opts ) {
+        require Xeno::Probe;
+        my $spec  = $spec_or_str isa Xeno::Spec ? $spec_or_str : Xeno::Spec->parse($spec_or_str);
+        my $probe = Xeno::Probe->new(
+            target_abi => $opts{abi}      // $abi,
+            host_abi   => $opts{host_abi} // $host_abi,
+            ( defined $opts{pkgconfig_dirs} ? ( pkgconfig_dirs => $opts{pkgconfig_dirs} ) : () ),
+            ( defined $opts{cmake_dirs}     ? ( cmake_dirs     => $opts{cmake_dirs} )     : () ),
+            ( defined $opts{include_dirs}   ? ( include_dirs   => $opts{include_dirs} )   : () ),
+            ( defined $opts{lib_dirs} ? ( lib_dirs => $opts{lib_dirs} ) : () ), ( defined $opts{bin_dirs} ? ( bin_dirs => $opts{bin_dirs} ) : () )
+        );
+        return $probe->probe(
+            $spec,
+            kind => $opts{kind} // $self->kind,
+            ( exists $opts{allow_unverified_options} ? ( allow_unverified_options => $opts{allow_unverified_options} ) : () )
+        );
     }
 
     method _with_probe_env (%ov) {

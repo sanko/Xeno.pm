@@ -34,6 +34,11 @@ C<cross_file>)
 =item * Activating C<MSVC> / C<zig cc> environments and folding compiler/linker flags from C<$ctx> into C<CFLAGS>,
 C<CXXFLAGS>, and C<LDFLAGS>
 
+=item * Skipping duplicate default flags (C<--libdir>, C<--buildtype>, C<--default-library>, C<--cross-file>) when
+already supplied via C<-D> or C<--> in extra arguments
+
+=item * Setting C<PKG_CONFIG> to a resolved non-Strawberry C<pkg-config> / C<pkgconf> binary when unset
+
 =back
 
 =head1 METHODS
@@ -80,7 +85,10 @@ Expected parameters:
     $meson->setup( $ctx, ['-Ddocs=false'], build_type => 'debug' );
 
 Runs C<meson setup E<lt>bldE<gt> E<lt>srcE<gt> ...> with Xeno's defaults, optional C<--cross-file>, and any extra
-arguments you pass.
+arguments you pass. Default C<--libdir>, C<--buildtype>, C<--default-library>, and C<--cross-file> flags are omitted if
+equivalent C<-D> or C<--> options are already present in C<$driver_args> or C<configs>. If C<PKG_CONFIG> is unset, Xeno
+sets it to C<< $ctx->tool_bin('pkg-config') // $ctx->tool_bin('pkgconf') >> (ignoring Strawberry Perl's
+C<pkg-config.bat>).
 
 Expected parameters:
 

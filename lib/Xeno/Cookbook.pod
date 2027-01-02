@@ -602,7 +602,7 @@ patch or version files.
     xeno update
 
     # Or point directly via environment variables
-    XENO_RECIPES=./my-xenofiles:/opt/shared-xenofiles xeno install mylib
+    XENO_FILES=./my-xenofiles:/opt/shared-xenofiles xeno install mylib
     XENO_REPO_URL=https://github.com/myorg/xeno-xenofiles.git XENO_REPO_REV=v2026.10 xeno update
 
     # Or in Perl with raw HTTP fallback (great for slim containers without git)

@@ -1,7 +1,7 @@
 use v5.40;
 use experimental qw[class builtin];
 #
-class Xeno::Resolver v0.0.3 {
+class Xeno::Resolver v0.0.4 {
     use builtin qw[load_module];
     use Xeno::ABI;
     use Xeno::Capabilities;
@@ -210,6 +210,13 @@ class Xeno::Resolver v0.0.3 {
             explicit_options => $explicit
         );
         my $res = eval { $xenofile->fetch_hook->( $ctx, { spec => $spec } ) };
+        return undef unless defined $res;
+        my $probe = $self->_make_probe($abi);
+
+        if ( $res isa Xeno::Receipt ) {
+            my $r = ( $res->name // '' ) eq $spec->name ? $res : Xeno::Receipt->new( %{ $res->to_hash }, name => $spec->name );
+            return $probe->_receipt_satisfies( $r, $spec, allow_unverified_options => true ) ? $r : undef;
+        }
         return undef unless ref($res) eq 'HASH';
         my $k = $res->{kind} // $kind // $xenofile->kind;
         my $r = Xeno::Receipt->new(
@@ -233,7 +240,6 @@ class Xeno::Resolver v0.0.3 {
             shared_libs       => $res->{shared_libs}       // [],
             static_libs       => $res->{static_libs}       // []
         );
-        my $probe = $self->_make_probe($abi);
         return $probe->_receipt_satisfies( $r, $spec, allow_unverified_options => true ) ? $r : undef;
     }
 
@@ -872,12 +878,6 @@ class Xeno::Resolver v0.0.3 {
                 };
             }
         }
-        if ( !defined $prov && @$fallback_providers ) {
-            for my $fp (@$fallback_providers) {
-                my $cand = $self->_try_provider_node( $fp, $name, $role, $abi, $con, $exp_opts, $req->{key}, $kind, {}, false );
-                return $cand if defined $cand;
-            }
-        }
         if ( !defined $prov && $role eq 'tool' ) {
             my $boot = $self->_resolve_tool_bootstrap($req);
             return $boot if defined $boot;
@@ -1265,8 +1265,8 @@ class Xeno::Resolver v0.0.3 {
             my $tool_errs = $node->{tool_errors} // {};
             my $drv_check = { ok => true };
             if ($preflight) {
-                my @avail_tools
-                    = map { $nodes{ $_->{key} }{name} } grep { $_->{role} eq 'tool' && exists $nodes{ $_->{key} } } ( $node->{edges} // [] )->@*;
+                my @avail_tools = grep { defined && $_ ne '' }
+                    map { $nodes{ $_->{key} }{name} } grep { $_->{role} eq 'tool' && defined $nodes{ $_->{key} } } ( $node->{edges} // [] )->@*;
                 $drv_check = $caps->can_run_driver( $eff_driver, kind => $node->{kind}, available_tools => \@avail_tools );
             }
             my $check_err;
