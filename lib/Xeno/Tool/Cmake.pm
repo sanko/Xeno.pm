@@ -110,6 +110,21 @@ class Xeno::Tool::Cmake v0.0.4 {
                 my $cl = find_in_env_path( 'cl.exe', $ctx->env, $ctx->host_abi ) // find_in_env_path( 'cl', $ctx->env, $ctx->host_abi );
                 push @extra_args, "-DCMAKE_CXX_COMPILER=$cl" if defined $cl;
             }
+
+            # Prevent MSVC builds from finding and linking incompatible MinGW / Strawberry libraries
+            if ( !grep {/\A-DCMAKE_IGNORE_PATH=/} @extra_args ) {
+                my @ignore_dirs = grep { -d $_ } qw[
+                    C:/Strawberry/c
+                    C:/Strawberry/c/lib
+                    C:/Strawberry/c/include
+                ];
+                if ( defined $ENV{MINGW_PREFIX} && -d $ENV{MINGW_PREFIX} ) {
+                    push @ignore_dirs, $ENV{MINGW_PREFIX};
+                }
+                if (@ignore_dirs) {
+                    push @extra_args, '-DCMAKE_IGNORE_PATH=' . join( ';', @ignore_dirs );
+                }
+            }
         }
         if ( defined $gen ) {
             push @cfg, '-G', $gen;
